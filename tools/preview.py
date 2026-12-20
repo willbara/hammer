@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Capture UI previews from a configured Hammer test copy."""
+"""Capture the documentation screenshots from a configured Hammer test copy.
+
+Set HAMMER_HOME to a test copy and run this from the project folder. Images go to docs/screenshots.
+"""
 
 import os
+import sys
 import time
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
@@ -14,8 +21,9 @@ from app import PAGES, Hammer
 from nexus_downloads import Approvals
 
 home = os.getenv("HAMMER_HOME")
-if not home or Path(home).resolve() == (Path.home() / ".local/share/Hammer").resolve():
-    raise SystemExit("Point HAMMER_HOME at a test copy first.")
+live = Path(home).resolve() == (Path.home() / ".local/share/Hammer").resolve() if home else True
+if live and not os.getenv("HAMMER_SANDBOX"):
+    raise SystemExit("Point HAMMER_HOME at a test copy first. Set HAMMER_SANDBOX=1 only in a throwaway home.")
 # A Steam config next to the test copy keeps the previews away from the real one.
 if (Path(home).parent / "localconfig.vdf").is_file():
     steamlaunch.config_file = lambda: Path(home).parent / "localconfig.vdf"
@@ -31,7 +39,7 @@ win.lib.config["layout"] = "grid"
 
 def save(name):
     QTest.qWait(210 if win.inspecting else 50)
-    win.grab().save("previews/" + name + ".png")
+    win.grab().save(str(ROOT / "docs/screenshots" / (name + ".png")))
 
 
 for page, _ in PAGES:

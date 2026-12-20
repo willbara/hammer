@@ -9,11 +9,11 @@ python="${PYTHON:-python3}"
 app="$base/Hammer.AppDir"
 "$python" -m PyInstaller --noconfirm --onedir --name hammer --log-level WARN \
     --workpath "$base/work" --specpath "$base" --distpath "$app/usr" \
-    --add-data "$PWD/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter app.py
+    --paths src --add-data "$PWD/src/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter src/app.py
 mkdir -p "$app/usr/bin" "$app/usr/share/licenses/hammer"
 cp LICENSE "$app/usr/share/licenses/hammer/LICENSE"
 ln -sfn ../hammer/hammer "$app/usr/bin/hammer"
-cp assets/hammer.svg "$app/"
+cp src/assets/hammer.svg "$app/"
 cat > "$app/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -96,4 +96,6 @@ done < <(find "$app" -name '*.so*' -print0)
 
 export ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1
 "${APPIMAGETOOL:-appimagetool}" --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$base/Hammer-x86_64.AppImage"
-mv -f "$base/Hammer-x86_64.AppImage" "$PWD/Hammer-x86_64.AppImage"
+mkdir -p dist
+mv -f "$base/Hammer-x86_64.AppImage" dist/Hammer-x86_64.AppImage
+(cd dist && sha256sum Hammer-x86_64.AppImage > SHA256SUMS)

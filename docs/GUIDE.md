@@ -1,0 +1,121 @@
+# Hammer user guide
+
+[← Quick start](../README.md#quick-start) · [Library](#library) · [Nexus Mods](#nexus-mods) · [Profiles](#profiles) · [Troubleshooting](#troubleshooting) · [Development](#run-from-source)
+
+## Library
+
+[Installed](screenshots/installed.png) shows enabled and disabled mods. Select a card to open [Details](screenshots/details.png), or use its three-dot menu for [Actions](screenshots/actions.png). From there you can edit [mod settings](screenshots/mod-settings.png), add notes, change artwork or restore a mod.
+
+- **Install** by dropping folders, archives or a Vortex staging directory onto Hammer. Vortex imports copy the mods and leave the original deployment, rules and profiles alone. Review replacements carefully. Installing a replacement overwrites the whole mod folder.
+- **Enable or disable** several mods, then select **Apply changes** to save them together. Press **Ctrl+Z** to discard pending switches and order changes. This shortcut cannot undo an installation.
+- **Find a mod** by name, folder or author. Switch to [list view](screenshots/list.png) for a denser layout. Sorting this view leaves the game's load order alone.
+- **Moving from Servo?** Hammer doesn't need it. Hammer 1.15 copies the Nexus links of your installed mods and Servo's conflict rules about them into its own files once, then moves the old copies to `servo-legacy` in Hammer's data folder.
+
+### Load order
+
+In [Load order](screenshots/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. You can also drag cards on **Installed** when it is sorted by load order. Each card stays in its Enabled or Disabled group. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
+
+Auto-sort keeps your order and moves only the mods that your rules or their .mod files place elsewhere. Select **Sorting rules** on this page, or **Rules for this mod** in a mod's Actions, to add or remove rules: one mod loads before another, requires another, conflicts with another or is obsolete. Issues warns about broken rules.
+
+A **sort order file** such as `english_sort_order.txt` ranks mods by folder name, one per line, with `#` comment lines. Import one from **Sorting rules**, or drop the file or an archive containing it onto Hammer. Auto-sort then puts the listed mods first, in the file's order, followed by the rest. Rules still apply on top. Hammer keeps its own copy, which you can edit or remove in the same place. Auto Mod Loading (AML) can override this order. Check [AML rules](screenshots/aml.png) if the game loads mods in a different sequence.
+
+## Launch options
+
+**Launch modded** and **Launch vanilla** change the game's patch state before opening Steam. That state persists after exit. For vanilla play, disable any autopatcher in [Game tools](screenshots/game-tools.png) first. Unpatching requires a matching `bundle_database.data.bak`.
+
+- If a game update disabled mods, select **Turn mods on** or revisit [Game tools → Set up](screenshots/setup.png).
+- Quit Steam before saving [Steam launch options](screenshots/launch-options.png). Steam rewrites its settings on exit. Hammer keeps a copy of the previous file in `steam-backups`.
+- **Stop Darktide** asks the game to close. Forcing it to stop can lose unsaved progress.
+
+## Nexus Mods
+
+[Browse](screenshots/trending.png) lists Nexus Mods and opens on Trending. You can search Nexus, view details and switch lists without signing in. File listings, update checks, downloads and collections require a verified account.
+
+### Connect your account
+
+Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://www.nexusmods.com/settings/api-keys), paste it into Hammer and select **Log in**. Hammer keeps the key in memory unless you choose the desktop keyring, which requires `secret-tool`.
+
+### Update mods
+
+1. Open [Updates](screenshots/updates.png) and select **Check updates**. Hammer also checks the [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8).
+2. Choose the mods you want and select **Update selected**. Premium accounts can download directly. With a free account, choose **Open Nexus** for each file in [Nexus downloads](screenshots/nexus-downloads.png) and approve it in your browser using the same account.
+3. Review the versions and requirements, then select **Install**. If a link expires, request another or choose **Manual** and save the archive to your download folder.
+
+Use **Skip** to ignore one release or **Pin** to keep the current version until you unpin it. Find both under **Ignored updates**. If Hammer cannot identify a release, check [Files](screenshots/files.png) before choosing a download.
+
+### Browser links and collections
+
+**Settings → Nexus Mods → Register NXM** changes the desktop's default handler for Nexus links **across all games**. Hammer accepts Darktide links only. To keep your existing handler, use **Add mods → Paste NXM link**.
+
+Collections install into the active setup. Switch to a separate profile first if you want to keep the collection separate. Hammer skips custom collection installers and third-party overrides.
+
+## Profiles
+
+The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** saves the outgoing setup and makes a backup before loading the selected profile. **Sync** updates the saved copy of your active profile. **Reset to last sync** restores it.
+
+By default, each profile keeps its own mod options. Graphics settings, other game settings and Hammer notes are shared.
+
+- [Share](screenshots/share-profile.png) creates a code containing mod names, order, enabled states and Nexus pages. It contains no mod files.
+- **Import → Profile code** saves your setup, activates the imported profile and disables unlisted mods. Hammer can download missing Nexus mods. Install local mods separately.
+- **Export ZIP** includes files and can contain hidden files and local edits. Review the archive before sharing it.
+
+## Backups
+
+Use [Backups](screenshots/backups.png) to recover a single mod, a full snapshot, game settings or an earlier load order. Restoring creates a recovery backup first. Hammer asks before restoring game settings included in a snapshot.
+
+[Settings → Library](screenshots/library-settings.png) controls automatic backups and storage limits. Hammer keeps 15 automatic snapshots by default. Manual snapshots are separate.
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| A mod is missing or loads too early | Check [Issues](screenshots/issues.png) for missing requirements, duplicate entries and ordering problems. |
+| Two mods change the same behaviour | Open [Mod overlap](screenshots/overlap.png). Shared hooks are common. **May conflict** flags a mod that replaces a function outright. |
+| Darktide crashed | Open [Issues → Crashes](screenshots/crash.png). Review the evidence, recent changes and suggested checks before disabling a suspected mod. |
+| A bug has no obvious cause | Start **Problem finder** in Issues. Test each group in-game and answer **Still broken** or **Problem gone**. **Stop and restore** brings back your setup. |
+| Something changed unexpectedly | Search [Game tools → Hammer activity](screenshots/activity.png) for installs, updates, launches and errors. |
+
+Ignoring an issue suppresses its launch warning. Restore it from **Issues → Ignored**. Crash reports and overlap checks offer clues, and some problems involve several mods.
+
+## Settings and data
+
+Search [Settings](screenshots/settings.png) for any preference. [Appearance](screenshots/appearance.png) covers colours, scale, card size and reduced motion. If you keep Hammer in the system tray, select **Quit** from its tray menu to exit.
+
+Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/share/Hammer`. Open it from **Settings → Locations**. Exporting preferences excludes folder paths, login details, profiles and window size.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` | Open the [command bar](screenshots/command-bar.png) |
+| `Ctrl+F` | Focus search |
+| `Ctrl+O` | Choose archives |
+| `Ctrl+S` | Apply pending switches and load order |
+| `Ctrl+Z` | Discard pending switches and load order |
+| `F5` | Refresh |
+| `Esc` | Close a panel or menu, leave multi-selection or clear search |
+
+## Run from source
+
+With Python and PySide6 installed, run `python3 src/app.py` from the project folder. Run the tests with `python3 -m unittest discover -s tests -v`. The tests use temporary directories. The 7z fixture uses the system `7z` command when available.
+
+For an isolated manual test, set `HAMMER_HOME` to a temporary directory **and** set `game` in its `settings.json` to a test game folder. Changing `HAMMER_HOME` alone leaves game detection enabled.
+
+### Build the AppImage
+
+The packaged build uses Python 3.12, PySide6 6.8.3, PyInstaller 6.17, appimagetool and an x86-64 type 2 runtime. The [build script](../build.sh) uses `strip`, `readelf` and `ldd` to trim the package and check its shared libraries.
+
+```sh
+PYTHON=/path/to/venv/bin/python \
+APPIMAGETOOL=/path/to/appimagetool \
+RUNTIME=/path/to/runtime-x86_64 \
+LICENSES=/path/to/licenses ./build.sh
+```
+
+The AppImage and its `SHA256SUMS` file are written to `dist/`.
+
+With the isolated test setup above, run the packaged self-test to check the pages, settings tabs and archive import.
+
+```sh
+QT_QPA_PLATFORM=offscreen ./dist/Hammer-x86_64.AppImage --appimage-extract-and-run --self-test
+```

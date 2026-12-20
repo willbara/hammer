@@ -14,6 +14,9 @@ from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
+SRC = Path(__file__).resolve().parent.parent / "src"
+sys.path.insert(0, str(SRC))
+
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
@@ -2389,7 +2392,7 @@ class Fixture(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, "-c", script, str(self.cfg)],
                 env={**env, **extra},
-                cwd=Path(__file__).parent,
+                cwd=SRC,
                 capture_output=True,
                 text=True,
                 check=True,

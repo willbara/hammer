@@ -1,4 +1,15 @@
+# Build output
 .build/
-*.AppImage
+dist/
+
+# Python and tool caches
 __pycache__/
+*.pyc
 .ruff_cache/
+.venv/
+venv/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
