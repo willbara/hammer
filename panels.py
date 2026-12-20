@@ -551,7 +551,10 @@ class Panels:
             cover = Cover(self, n, info)
             body.addWidget(cover)
         body.addWidget(label(title, "sheetTitle", True))
-        summary = [info.get("category") or lib.category(n), lib.version(n) or info.get("version")]
+        summary = [
+            info.get("category") or lib.category(n),
+            lib.version(n) if installed else info.get("version"),
+        ]
         if installed:
             summary.append("Enabled" if n in lib.enabled else "Disabled")
         body.addWidget(label("   ·   ".join(filter(None, summary)), "muted", True))
@@ -563,6 +566,11 @@ class Panels:
             for key, value in [
                 ("Author", info.get("author")),
                 ("Folder", n if installed else ""),
+                ("Version from", lib.version_source(n) if installed else ""),
+                (
+                    "Mod declares",
+                    lib.declared.get(n) if installed and lib.declared.get(n) != lib.version(n) else "",
+                ),
                 ("Load order", str(lib.order.index(n) + 1) if n in lib.order else ""),
             ]:
                 if not value:

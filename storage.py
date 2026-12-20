@@ -12,7 +12,23 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from desktop import host_env
-from library import CUSTOM, DB, GLOBAL, ORDER, RULES, SYSTEM, atomic, dump, read, stamp, valid, validate_rules
+from library import (
+    CUSTOM,
+    DB,
+    GLOBAL,
+    ORDER,
+    PLUGIN_PATHS,
+    RULES,
+    SNAPSHOT_PATHS,
+    SYSTEM,
+    VERSION_FIELDS,
+    atomic,
+    dump,
+    read,
+    stamp,
+    valid,
+    validate_rules,
+)
 
 MAX_BYTES = 2 * 1024**3
 MAX_FILES = 50000
@@ -113,7 +129,7 @@ def pack(lib, dest, extras=()):
             for n in [*lib.folders, *extras]:
                 for path in walk(lib.mods / n):
                     add(path, path.relative_to(lib.game))
-            for rel in GLOBAL:
+            for rel in SNAPSHOT_PATHS:
                 p = lib.game / rel
                 if p.is_file():
                     safe_parent(lib, p)
@@ -121,7 +137,7 @@ def pack(lib, dest, extras=()):
             z.writestr(
                 "mods/" + ORDER, lib.raw if lib.raw is not None else lib.render(lib.order, lib.enabled)
             )
-            z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.order}))
+            z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.folders}))
         temp.replace(dest)
     return dest
 
@@ -233,7 +249,19 @@ class Plan:
             backup(lib, reason, remove.intersection(lib.broken))
             mapping = {lib.mods / n: None for n in remove}
             mapping.update({lib.mods / n: p for n, p in self.mods.items()})
-            mapping.update({lib.game / rel: p for rel, p in self.files.items()})
+            for rel, p in self.files.items():
+                base = rel.removesuffix(".disabled")
+                if base in PLUGIN_PATHS:
+                    disabled = base + ".disabled"
+                    if base in self.files and disabled in self.files:
+                        raise ValueError("Both enabled and disabled copies of the autopatcher are present.")
+                    if restore is not None:
+                        alternate = lib.game / (disabled if rel == base else base)
+                        if alternate.is_file():
+                            mapping[alternate]=None
+                    elif (lib.game/disabled).is_file():
+                        rel=disabled
+                mapping[lib.game / rel] = p
             if restore is not None:
                 raw = restore
             else:
@@ -248,10 +276,11 @@ class Plan:
                     raise OSError("Failed to verify saved order")
             for n in set(self.mods) | remove:
                 item = lib.meta.setdefault(n, {})
-                for k in ("version", "timestamp"):
+                for k in VERSION_FIELDS:
                     item.pop(k, None)
                 if versions and versions.get(n):
                     item["version"] = versions[n]
+                    item["version_source"] = "Snapshot"
             dump(lib.root / "metadata.json", lib.meta)
         for n, path in self.rules.items():
             target = lib.root / "rules" / n
@@ -286,7 +315,7 @@ def restore(lib, src, only=None):
             plan.mods = {only: plan.mods[only]}
             plan.install(lib, reason="Restore mod", versions=versions)
         else:
-            for rel in GLOBAL:
+            for rel in SNAPSHOT_PATHS:
                 if (root / rel).is_file():
                     plan.files[rel] = root / rel
             if any(n.lower() in SYSTEM and n not in SYSTEM for n in plan.mods):

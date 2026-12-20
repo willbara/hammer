@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 
 HOME = Path.home()
@@ -16,6 +17,7 @@ ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
 ORDER = "mod_load_order.txt"
 CORE = {"base": ("Darktide Mod Loader", 19), "dmf": ("Darktide Mod Framework", 8)}
 SYSTEM = set(CORE)
+VERSION_FIELDS = ("version", "timestamp", "version_digest", "version_source")
 RULES = "mandatory_obsolete_incompatible_dependencies.json"
 DB = "mod_database.json"
 CUSTOM = "english_sort_order.txt"
@@ -32,6 +34,10 @@ GLOBAL = [
     "binaries/_dt_mod_autopatch.dll",
     "binaries/plugins/_dt_mod_autopatch.dll",
 ]
+
+
+PLUGIN_PATHS = tuple(rel for rel in GLOBAL if rel.endswith(".dll"))
+SNAPSHOT_PATHS = [*GLOBAL, *(rel + ".disabled" for rel in PLUGIN_PATHS)]
 
 
 def read(path, default=""):
@@ -79,6 +85,85 @@ def valid(name):
         and not name.startswith((".", "#", "--"))
         and not re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
     )
+
+
+def folder_digest(folder):
+    """Identify installed content independently of timestamps and Git housekeeping."""
+    digest = sha256()
+    try:
+        for path in sorted(folder.rglob("*")):
+            relative = path.relative_to(folder)
+            if relative.parts[0] == ".git":
+                continue
+            if path.is_symlink():
+                return None
+            if path.is_dir():
+                continue
+            if not path.is_file():
+                return None
+            digest.update(os.fsencode(relative) + b"\0")
+            content = sha256()
+            with path.open("rb") as stream:
+                while chunk := stream.read(256 * 1024):
+                    content.update(chunk)
+            digest.update(content.digest())
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def version_text(value):
+    if type(value) not in (str, int, float):
+        return ""
+    text = str(value).strip()
+    return (
+        text
+        if text.isprintable() and len(text) <= 80 and text.lower() not in ("unknown", "n/a", "none")
+        else ""
+    )
+
+
+def declared_version(folder, manifest):
+    """Read explicit releases only, without loading or running any Lua."""
+
+    def small_file(path):
+        try:
+            return path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024 * 1024
+        except OSError:
+            return False
+
+    info = folder / "info.json"
+    if small_file(info) and (version := version_text(load(info).get("version"))):
+        return version, "info.json"
+    field = re.compile(r"""(?im)^\s*version\s*=\s*["']([^"'\r\n]+)["']""")
+    if (match := field.search(manifest)) and (version := version_text(match[1])):
+        return version, "Mod manifest"
+    root = folder / "scripts" / "mods" / folder.name
+    if any(parent.is_symlink() for parent in (root, root.parent, root.parent.parent)):
+        return "", ""
+    updater = root / "updater/version.lua"
+    if not updater.parent.is_symlink() and small_file(updater):
+        version = read(updater).strip()
+        if re.fullmatch(r"[vV]?\d[\w.+-]{0,79}", version):
+            return version, "Updater version"
+    main = root / (folder.name + ".lua")
+    if small_file(main):
+        block = re.search(r"(?m)^\s*mod\._info\s*=\s*\{([^{}]*)\}", read(main))
+        if block and (match := field.search(block[1])) and (version := version_text(match[1])):
+            return version, "Mod script"
+    return "", ""
+
+
+def release_order(version):
+    """Compare common numbered releases, including beta and release candidates."""
+    match = re.fullmatch(r"[vV]?(\d+(?:\.\d+)*)(?:[-._ ]?(alpha|beta|rc)[-._ ]?(\d*))?", version,re.I)
+    if not match:
+        return tuple(map(int,re.findall(r"\d+",version))), 3, 0
+    parts=list(map(int,match[1].split(".")))
+    while len(parts)>1 and parts[-1]==0:
+        parts.pop()
+    stage = {"alpha":0,"beta":1,"rc":2,"":3}[(match[2] or "").lower()]
+    return tuple(parts),stage,int(match[3] or "0")
 
 
 def detect():
@@ -266,26 +351,42 @@ class Library:
         return n in self.folders and (n != "base" or (self.game / "binaries/mod_loader").is_file())
 
     def version(self, n):
-        value = (
-            self.meta.get(n, {}).get("version")
-            or self.declared.get(n)
-            or self.versions.get(n, {}).get("version", "")
+        return (
+            version_text(self.meta.get(n, {}).get("version"))
+            or self.declared.get(n, "")
+            or version_text(self.versions.get(n, {}).get("version"))
         )
 
-        return "" if str(value).strip().lower() in ("unknown", "n/a", "none") else str(value).strip()
+    def version_source(self, n):
+        item = self.meta.get(n, {})
+        if version_text(item.get("version")):
+            return item.get("version_source") or (
+                "Nexus download" if item.get("timestamp") else "Saved version"
+            )
+        if n in self.declared:
+            return self.declared_sources[n]
+        if self.version(n):
+            return "Imported record"
+        return ""
 
     def update(self, n):
         if n in CORE and not self.core_installed(n):
             return False
         item = self.latest.get(n, {})
         v = self.version(n)
-        if not item.get("version") or item.get("ambiguous") or not v or item.get("version") == v:
+        if (
+            not item.get("version")
+            or item.get("ambiguous")
+            or not v
+            or v.startswith("Local ")
+            or item.get("version") == v
+        ):
             return False
-        old = self.meta.get(n, {}).get("timestamp", self.versions.get(n, {}).get("timestamp", 0))
-        if old and not self.declared.get(n) and n not in CORE:
-            return item.get("uploaded_timestamp", 0) > old
-        a, b = [tuple(map(int, re.findall(r"\d+", s))) for s in (item.get("version", ""), v)]
-        return a > b
+        record = self.meta.get(n, {})
+        old = record.get("timestamp") if record.get("version") else self.versions.get(n, {}).get("timestamp")
+        if old and item.get("uploaded_timestamp") and not self.declared.get(n) and n not in CORE:
+            return item["uploaded_timestamp"] > old
+        return release_order(str(item["version"])) > release_order(v)
 
     @property
     def ready(self):
@@ -315,11 +416,13 @@ class Library:
 
         self.constraints = {}
         self.declared = {}
+        self.declared_sources = {}
         self.links = {}
         self.problems = []
         self.order = []
         self.enabled = set()
         self.lines = []
+        self.order_comments = {}
         if self.mods.is_dir():
             for p in sorted(self.mods.iterdir(), key=lambda p: p.name.casefold()):
                 n = p.name
@@ -350,9 +453,14 @@ class Library:
                     self.links[n] = NEXUS + str(mid)
                 if parsed := parse(manifest):
                     self.constraints[n] = parsed
-                v = re.search(r"""(?im)^\s*version\s*=\s*["']([^"']+)""", manifest)
-                if v:
-                    self.declared[n] = v[1]
+                version, source = declared_version(p, manifest)
+                if version:
+                    self.declared[n] = version
+                    self.declared_sources[n] = source
+                item = self.meta.get(n, {})
+                if item.get("version_digest") and folder_digest(p) != item["version_digest"]:
+                    for k in VERSION_FIELDS:
+                        item.pop(k, None)
         self.raw = self.orderfile.read_bytes() if self.orderfile.exists() else None
         self.saved_dirs = set(self.folders)
         seen = set()
@@ -375,6 +483,9 @@ class Library:
                 )
                 continue
             self.order.append(n)
+            entry = s if on else s[2:].lstrip()
+            if "--" in entry:
+                self.order_comments[n]=entry[len(n):]
             self.lines.append(None)
             if on:
                 self.enabled.add(n)
@@ -399,10 +510,12 @@ class Library:
     def render(self, order, enabled):
         if len(set(order)) != len(order) or any(not valid(n) or n.lower() in SYSTEM for n in order):
             raise ValueError("Invalid load order")
-        values = iter([("" if n in enabled else "-- ") + n for n in order])
+        values = iter([("" if n in enabled else "-- ") + n + self.order_comments.get(n, "") for n in order])
         lines = [next(values, "") if s is None else s for s in self.lines]
         lines.extend(values)
-        return ("\r\n" if b"\r\n" in (self.raw or b"") else "\n").join(lines + [""])
+        original = self.raw or b""
+        bom = "\ufeff" if original.startswith(b"\xef\xbb\xbf") else ""
+        return bom + ("\r\n" if b"\r\n" in original else "\n").join(lines + [""])
 
     def apply(self):
         self.check()

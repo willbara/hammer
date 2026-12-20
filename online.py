@@ -41,9 +41,9 @@ def api(key, path, body=None):
         BASE + path,
         data=json.dumps(body).encode() if body else None,
         headers={
-            "User-Agent": "Hammer/1.3",
+            "User-Agent": "Hammer/1.4",
             "Application-Name": "Hammer",
-            "Application-Version": "1.3",
+            "Application-Version": "1.4",
             "Content-Type": "application/json",
             "Accept": "application/json",
         },
@@ -83,7 +83,7 @@ def download(key, mid, fid, params, path, progress):
     if urlparse(url).scheme != "https":
         raise ValueError("Expected an HTTPS Nexus mirror.")
     with (
-        urlopen(Request(url, headers={"User-Agent": "Hammer/1.3"}), timeout=30) as stream,
+        urlopen(Request(url, headers={"User-Agent": "Hammer/1.4"}), timeout=30) as stream,
         path.open("xb") as out,
     ):
         total = 0

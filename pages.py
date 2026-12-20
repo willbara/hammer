@@ -39,11 +39,14 @@ from library import (
     ORDER,
     RULES,
     SERVO,
+    SNAPSHOT_PATHS,
     atomic,
+    load,
     read,
     stamp,
     valid,
     validate_rules,
+    version_text,
 )
 
 
@@ -270,7 +273,15 @@ class Pages:
                 with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
                     for f in storage.walk(p / "mods"):
                         z.write(f, f.relative_to(p))
-                    for rel in GLOBAL:
+                    versions = {}
+                    for key, item in load(p/"nexus_versions.json").items():
+                        if not isinstance(item,dict):
+                            continue
+                        n = "base" if key=="19:base" else item.get("folder")
+                        if isinstance(n,str) and valid(n) and (v:=version_text(item.get("version"))):
+                            versions[n]=v
+                    z.writestr("hammer-versions.json",json.dumps(versions))
+                    for rel in SNAPSHOT_PATHS:
                         if (p / rel).is_file():
                             z.write(p / rel, rel)
                 tmp.rename(dest)
@@ -371,7 +382,7 @@ class Pages:
             names = []
             enabled = set()
             for s in read(f).splitlines():
-                n = s.strip().removeprefix("--").strip()
+                n = s.strip().removeprefix("--").split("--",1)[0].strip()
                 if n in l.order and n not in names:
                     names.append(n)
                     if not s.strip().startswith("--"):
@@ -400,6 +411,8 @@ class Pages:
 
     def mod_settings(self, n=None):
         path = self.lib.settings
+        if not path.is_file():
+            return self.message("Game settings unavailable","Start Darktide once or choose user_settings.config in Settings → Locations.\n\n" + str(path))
         original = path.read_bytes()
         text = original.decode("utf-8-sig")
         data = list(entries(text, n))
@@ -483,14 +496,15 @@ class Pages:
         dlg.exec()
 
     def editor(self, title, source, target, help_text, validator=None):
-        before = source.read_bytes() if source.exists() else b""
+        before = source.read_bytes() if source.exists() else None
+        output_before = target.read_bytes() if target.exists() else None
         dlg, l = self.dialog(title, 770)
         l.addWidget(label(help_text, "muted", True))
         find = QLineEdit()
         find.setPlaceholderText("Find text and press Enter…")
         l.addWidget(find)
         w = QPlainTextEdit()
-        w.setPlainText(before.decode("utf-8-sig"))
+        w.setPlainText((before or b"").decode("utf-8-sig"))
         w.setMinimumHeight(360)
         w.setLineWrapMode(QPlainTextEdit.NoWrap)
 
@@ -507,14 +521,18 @@ class Pages:
             text = w.toPlainText()
             if validator:
                 validator(text)
-            if source.exists() and source.read_bytes() != before:
+            if (source.read_bytes() if source.exists() else None) != before or (target.read_bytes() if target.exists() else None) != output_before:
                 raise ValueError("File changed outside Hammer.")
-            if target == self.lib.settings:
+            if target == self.lib.settings and target.exists():
                 self.back_settings()
             elif target.suffix == ".mod":
                 storage.backup(self.lib, "Manifest")
             elif target.exists():
-                atomic(self.lib.root / "rules-history" / (stamp() + " " + target.name), before)
+                atomic(self.lib.root / "rules-history" / (stamp() + " " + target.name), output_before)
+            if before and b"\r\n" in before:
+                text=text.replace("\n","\r\n")
+            if before and before.startswith(b"\xef\xbb\xbf"):
+                text="\ufeff"+text
             atomic(target, text)
             dlg.accept()
 
@@ -788,7 +806,7 @@ class Pages:
             ]
         )
         self.panel(
-            "Autopatcher", "Installed" if plugin else "Optional", actions, "check" if plugin else "box"
+            "Autopatcher", ("Disabled" if plugin.suffix==".disabled" else "Enabled") if plugin else "Optional", actions, "check" if plugin else "box"
         )
         self.section("Configuration")
         self.panel(
@@ -922,7 +940,7 @@ class Pages:
 
     def settings_page(self):
         l = self.lib
-        self.title.addWidget(label("Hammer   1.3", "muted"))
+        self.title.addWidget(label("Hammer   1.4", "muted"))
         tabs = row(space=6)
         for name, key in (
             ("General", "settings"),

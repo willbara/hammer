@@ -26,7 +26,7 @@ import desktop
 import storage
 from design import box, btn, icon, label, line, row
 from handoff import BrowserLinks, LinkRouter
-from library import NEXUS, ROOT, SYSTEM, Library, atomic, dump, read, stamp
+from library import NEXUS, ROOT, SYSTEM, VERSION_FIELDS, Library, atomic, dump, read, stamp
 from online import Online
 from pages import Pages
 from panels import Panels
@@ -937,7 +937,11 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             for k, w in fields.items():
                 val = w.text() if isinstance(w, QLineEdit) else w.toPlainText()
                 if val != (self.lib.version(n) if k == "version" else info.get(k, "")):
-                    self.lib.meta.setdefault(n, {})[k] = val.strip()
+                    entry = self.lib.meta.setdefault(n, {})
+                    if k == "version":
+                        for field in VERSION_FIELDS:
+                            entry.pop(field, None)
+                    entry[k] = val.strip()
             self.write_meta()
 
     def add_menu(self):

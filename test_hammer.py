@@ -570,6 +570,7 @@ class Fixture(unittest.TestCase):
         from online import GAME
 
         (self.game / "binaries/mod_loader").touch()
+        (self.mods/"base/base.mod").write_text("return {}")
         w = self.window()
         w.api_key = "demo"
         w.lib.meta["base"] = {"version": "unknown"}
@@ -824,3 +825,52 @@ class Fixture(unittest.TestCase):
         self.assertEqual(mirror.full_url, "https://example.org/file.zip")
         self.assertIsNone(mirror.get_header("Apikey"))
         self.assertEqual(dest.read_bytes(), b"fixture")
+
+    def test_detect_versions_without_executing_lua(self):
+        dump(self.mods / "First/info.json", {"version": "2.6.9"})
+        for name in ("Second", "Third"):
+            mod = self.mods / name
+            (mod / f"{name}.mod").write_text("return {}")
+            scripts = mod / "scripts/mods" / name
+            scripts.mkdir(parents=True)
+            if name == "Second":
+                (scripts / "updater").mkdir()
+                (scripts / "updater/version.lua").write_text("0.12.9\n")
+            else:
+                (scripts / "Third.lua").write_text(
+                    'mod._info = {\n title="Third",\n version = "1.7.6"\n}\nerror("never run")'
+                )
+        self.l.latest["First"] = {"version": "2.7.4"}
+        self.l.meta["First"] = {"version": "unknown"}
+        self.l.scan()
+        self.assertEqual(self.l.version("First"), "2.6.9")
+        self.assertEqual(self.l.version_source("First"), "info.json")
+        self.assertTrue(self.l.update("First"))
+        self.assertEqual(self.l.version("Second"), "0.12.9")
+        self.assertEqual(self.l.version("Third"), "1.7.6")
+        (scripts / "Third.lua").write_text('other = {\n version="3.2"\n}')
+        self.l.scan()
+        self.assertEqual(self.l.version("Third"), "")
+
+    def test_archive_version_requires_matching_content(self):
+        from library import folder_digest
+
+        folder = self.mods / "First"
+        self.l.meta["First"] = {
+            "version": "7",
+            "version_source": "Archive",
+            "version_digest": folder_digest(folder),
+            "notes": "Keep",
+        }
+        self.l.scan()
+        self.assertEqual(self.l.version("First"), "7")
+        self.assertEqual(self.l.version_source("First"), "Archive")
+        (folder / "helper.lua").write_text("return 1")
+        self.l.scan()
+        self.assertEqual(self.l.version("First"), "1.0")
+        self.assertEqual(self.l.meta["First"], {"notes": "Keep"})
+
+    def test_local_build_date_is_not_a_release(self):
+        self.l.meta["First"] = {"version": "Local 2026-11-07"}
+        self.l.latest["First"] = {"version": "2027.01.01"}
+        self.assertFalse(self.l.update("First"))
