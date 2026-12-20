@@ -26,6 +26,7 @@ import desktop
 import journal
 import storage
 from commandbar import Commands
+from crashpage import CrashPage
 from design import box, btn, icon, label, line, row
 from discover import Discover
 from handoff import BrowserLinks, LinkRouter
@@ -65,7 +66,17 @@ PAGES = [*NAVIGATION, ("Activity", "history"), ("Settings", "gear")]
 
 
 class Hammer(
-    BrowserLinks, Panels, QMainWindow, Pages, Preferences, Presence, Discover, Online, Health, Commands
+    BrowserLinks,
+    Panels,
+    QMainWindow,
+    Pages,
+    Preferences,
+    Presence,
+    Discover,
+    Online,
+    Health,
+    CrashPage,
+    Commands,
 ):
     def __init__(self, root=ROOT):
         super().__init__()
@@ -262,6 +273,7 @@ class Hammer(
             return
         self.lib = Library(self.lib.root)
         self.lib.listener = self.logged
+        self.cases.clear()
         self.lib.remember_catalogue()
         self.selection.clear()
         self.redraw()
@@ -460,7 +472,7 @@ class Hammer(
             if self.lib.pref("launch") == "vanilla":
                 modes.reverse()
             main = self.rail_item(*modes[0], "railLaunch")
-            self.play_row.addWidget(main, 1)
+            self.play_row.addWidget(main, 0 if self.small else 1)  # Sideways only
             if self.small:
                 self.play_row.addWidget(self.rail_item(*modes[1], "railPlain"))
             else:

@@ -41,6 +41,13 @@ def record(root, kind, text):
             f.write(f"{now}   [{kind}] {' '.join(str(text).split())}\n")
 
 
+def read_log(root):
+    try:
+        return (root / "activity.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def entries(text):
     """Every line as (date, time, kind, text), newest first."""
     result = []

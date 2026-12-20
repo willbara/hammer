@@ -28,7 +28,7 @@ import design as d
 import desktop
 import storage
 from design import box, btn, label, row
-from journal import KINDS, names
+from journal import KINDS, names, read_log
 from journal import entries as log_entries
 from library import (
     CORE,
@@ -328,7 +328,7 @@ class Pages:
             "order",
         )
         self.section("Mod snapshots")
-        self.backup_limit()
+        self.backup_limits()
         files = sorted((self.lib.root / "backups").glob("*.zip"), reverse=True)
         if not files:
             self.stack.addWidget(
@@ -1011,7 +1011,7 @@ class Pages:
         words = self.queries.get("Activity", "").casefold().split()
         found = [
             e
-            for e in log_entries(read(self.lib.root / "activity.log"))
+            for e in log_entries(read_log(self.lib.root))
             if (not self.log_kind or e[2] == self.log_kind)
             and all(w in f"{e[2]} {e[3]}".casefold() for w in words)
         ]

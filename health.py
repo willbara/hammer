@@ -5,16 +5,15 @@ import sys
 import time
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 
 import crashes
 import design as d
 import desktop
-import storage
 from design import box, btn, label, row
 from finder import Finder, valid
 from journal import names, span
-from library import VERSION, dump, load, nxid
+from library import dump, load, nxid
 
 WATCH = 3000
 PATIENCE = 90  # Seconds for Steam to open and start the launcher.
@@ -28,7 +27,7 @@ class Health:
         self.played = False
         self.watched = False
         self.mods_lost = False
-        self.crash = None
+        self.init_crashes()
         self.notices = set()
         state = load(self.lib.root / "finder.json")
         self.finder = Finder(state) if valid(state) else None
@@ -125,19 +124,15 @@ class Health:
         self.show_banner()
         # A session that ended before writing a log leaves an older crash as the newest one.
         if self.crash and self.crash.when.timestamp() >= self.game_since:
-            name = self.suspect(self.crash)
-            self.log(
-                "Problems",
-                "Darktide crashed"
-                + (
-                    f"   ·   The likely cause is {self.lib.title(name)}" if name else "   ·   No mod is named"
-                ),
-            )
-            self.alert(
-                "notify_game",
-                "Darktide crashed",
-                f"The likely cause is {self.lib.title(name)}." if name else "Open Hammer to see the details.",
-            )
+            found = self.crash_line(self.crash)
+            self.log("Problems", "Darktide crashed   ·   " + found)
+            self.alert("notify_game", "Darktide crashed", found + ". Open Hammer to see why.")
+        elif (
+            (last := crashes.latest(self.lib.settings.parent))
+            and last.kind == "frozen"
+            and last.when.timestamp() >= self.game_since
+        ):
+            self.log("Problems", "Darktide stopped without an ending   ·   Details are in Issues")
         if self.page == "Issues" and not self.steps:
             self.redraw()
 
@@ -197,11 +192,10 @@ class Health:
                 "target", "Problem finder", text, [btn("Continue", lambda: self.go("Issues"), "", "primary")]
             )
         elif self.crash:
-            name = self.suspect(self.crash)
             self.banner(
                 "bug",
                 "Darktide crashed",
-                f"The likely cause is {self.lib.title(name)}" if name else "Hammer could not name a mod",
+                self.crash_line(self.crash),
                 [
                     btn("", self.dismiss_crash, "close", "flat", "Dismiss"),
                     btn("See what happened", lambda: self.crash_report(self.crash), "", "primary"),
@@ -237,161 +231,7 @@ class Health:
         self.mods_lost = False
         self.show_banner()
 
-    # Crashes
-
-    def find_crash(self):
-        found = crashes.latest(self.lib.settings.parent)
-        self.crash = found if found and found.id != self.lib.config.get("crash_seen") else None
-
-    def dismiss_crash(self):
-        if self.crash:
-            self.config("crash_seen", self.crash.id)
-            self.crash = None
-            self.show_banner()
-
-    def suspect(self, crash):
-        return crashes.resolve(crash.suspect, self.lib.folders) or crash.suspect
-
-    def changed_after(self, n, crash):
-        """Whether any file of the mod is newer than the crash."""
-        if n not in self.lib.folders:
-            return False
-        try:
-            return any(p.stat().st_mtime > crash.when.timestamp() for p in storage.walk(self.lib.folders[n]))
-        except (OSError, ValueError):
-            return False
-
-    def crash_title(self, crash):
-        return {
-            "loader": "Mod loader failed to start",
-            "script": "Script error in the game",
-            "engine": "Engine error",
-        }.get(crash.kind) or self.lib.title(self.suspect(crash))
-
-    def crash_status(self, crash):
-        n = self.suspect(crash)
-        if crash.kind not in ("mod", "hint"):
-            return ""
-        if n not in self.lib.folders:
-            return "No longer installed"
-        if self.changed_after(n, crash):
-            return "Changed since the crash, so it may be fixed"
-        return "Still enabled" if n in self.lib.enabled else "Disabled"
-
-    def crash_when(self, crash):
-        return crash.when.strftime(self.lib.pref("date") + " at %H:%M")
-
-    def crash_section(self):
-        self.section("Crashes")
-        groups = {}
-        for crash in crashes.history(self.lib.settings.parent):
-            groups.setdefault((crash.kind, crash.suspect, crash.where or crash.error), []).append(crash)
-        if not groups:
-            self.panel("No crashes found", "Checked your last 40 game sessions.", [], "check")
-        for group in list(groups.values())[:3]:
-            crash = group[0]
-            n = self.suspect(crash)
-            times = f"{len(group)} crashes, last on " if len(group) > 1 else "Crashed on "
-            details = [times + self.crash_when(crash), self.crash_status(crash)]
-            actions = []
-            if n in self.lib.enabled and not self.changed_after(n, crash):
-                actions.append(btn("Disable", lambda n=n: self.disable_now(n), "power"))
-            actions.append(btn("Details", lambda c=crash: self.crash_report(c)))
-            self.panel(self.crash_title(crash), "   ·   ".join(filter(None, details)), actions, "bug")
-
-    def crash_error(self, crash):
-        if crash.error or not crash.stack:
-            return crash.error
-        called = crash.stack[0].rpartition("in function ")[2]
-        return f"The game stopped inside {called}, without an error message"
-
-    def crash_report(self, crash):
-        n = self.suspect(crash)
-        title = self.lib.title(n) if n else ""
-        explanation = {
-            "mod": f"{title} is the first mod in the error trail, so it is the likely cause. "
-            "A game update or another mod can also make it fail.",
-            "hint": f"The crash itself names no mod, but {title} reported an error in the seconds before it.",
-            "loader": "The mod loader stopped before any mod was loaded. It is usually outdated for the "
-            "current game version. Update Darktide Mod Loader and Darktide Mod Framework.",
-            "script": "A game script failed and the log names no mod. A mod can still be behind it. "
-            "The problem finder can tell you by testing.",
-            "engine": "The game engine stopped without any script details. Mods that change visuals, shader "
-            "caches, graphics drivers or the game itself can cause this.",
-        }[crash.kind]
-        dlg, l = self.dialog("Crash details", 640)
-        l.addWidget(label(self.crash_title(crash), "sheetTitle", True))
-        status = self.crash_status(crash)
-        l.addWidget(label("   ·   ".join(filter(None, [self.crash_when(crash), status])), "muted", True))
-        l.addWidget(label(explanation, "", True))
-        for caption, value in [
-            ("Location", crash.where),
-            ("Also involved", ", ".join(self.lib.title(x) for x in crash.mods[1:])),
-            ("Error", self.crash_error(crash)),
-        ]:
-            if value:
-                l.addWidget(label(caption, "muted"))
-                text = label(value, "", True)
-                text.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                l.addWidget(text)
-        if crash.stack:
-            l.addWidget(label("Script trail, newest first", "muted"))
-            trail = QPlainTextEdit()
-            trail.setReadOnly(True)
-            trail.setLineWrapMode(QPlainTextEdit.NoWrap)
-            trail.setPlainText("\n".join(crash.stack))
-            trail.setMinimumHeight(170)
-            l.addWidget(trail, 1)
-        copy = btn("Copy report", lambda: self.copy_report(crash, copy), "copy")
-        extra = row(copy, btn("Open log", lambda: self.open_path(crash.log), "link"), None)
-        if n in self.lib.folders and nxid(self.lib.info(n).get("url")):
-            extra.addWidget(
-                btn("Check for updates", lambda: (dlg.accept(), self.check_updates([n])), "refresh")
-            )
-        l.addLayout(extra)
-        buttons = [btn("Close", dlg.reject)]
-        if crash.kind == "loader":
-            buttons.append(btn("Open Updates", lambda: dlg.finish(3), "updates", "primary"))
-        elif n in self.lib.enabled:
-            buttons.append(
-                btn(
-                    "Disable " + title,
-                    lambda: dlg.finish(1),
-                    "power",
-                    "" if self.changed_after(n, crash) else "primary",
-                )
-            )
-        elif not n:
-            buttons.append(btn("Start problem finder", lambda: dlg.finish(2), "target", "primary"))
-        l.addLayout(row(None, *buttons))
-        result = dlg.exec()
-        if self.crash and crash.id == self.crash.id:
-            self.dismiss_crash()
-        if result == 1:
-            self.disable_now(n)
-        elif result == 2:
-            self.start_finder()
-        elif result == 3:
-            self.go("Updates")
-
-    def copy_report(self, crash, button):
-        lib = self.lib
-        mods = [f"{lib.title(n)} {lib.version(n)}".strip() for n in lib.order if n in lib.enabled]
-        QApplication.clipboard().setText(
-            "\n".join(
-                [
-                    "Darktide crash report from Hammer " + VERSION,
-                    "Time: " + self.crash_when(crash),
-                    "Likely cause: " + self.crash_title(crash) + (f" ({crash.where})" if crash.where else ""),
-                    "Error: " + (self.crash_error(crash) or "none recorded"),
-                    "",
-                    *crash.stack,
-                    "",
-                    f"Enabled mods now ({len(mods)}): " + ", ".join(mods),
-                ]
-            )
-        )
-        button.setText("  Copied")
+    # Turning mods off
 
     def dependents(self, names):
         """Enabled mods that need one of the given mods."""

@@ -72,6 +72,11 @@ def capture(name):
     QTimer.singleShot(100, grab)
 
 
+if crash := next((s.crash for s in win.sessions() if s.crash), None):
+    win.go("Issues")
+    capture("crash")
+    win.crash_report(crash)
+    win.go("Installed")
 capture("mod-settings")
 win.mod_settings("funny_hats")
 capture("setup")

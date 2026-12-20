@@ -16,10 +16,12 @@ from unittest.mock import patch
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPlainTextEdit, QPushButton, QWidget
 
+import crashes
 import design
 import desktop
+import evidence
 import manifest
 import options
 import prefs
@@ -2262,3 +2264,210 @@ class Fixture(unittest.TestCase):
         self.assertEqual(len(self.activity()), 10)
         with patch("pathlib.Path.open", side_effect=OSError):
             self.l.log("Game", "lost")
+
+    ENGINE_CRASH = (
+        "23:30:41.000 [Lua] <<crashify-property>>Mod:First = true<</crashify-property>>\n"
+        "23:30:41.000 [Lua] <<crashify-property>>Mod:Third = true<</crashify-property>>\n"
+        "23:30:41.000 [Lua] <<crashify-property>>mission = hub_ship<</crashify-property>>\n"
+        "23:30:41.000 [Lua] \t<<value>>Entering Game State StateGameplay<</value>>\n"
+        "23:34:32.000 [Lua] [MOD][First][INFO] Theme: Inferno\n"
+        "23:34:40.000 <<Crash>>Access violation (0xc0000005) in build 45e1\n"
+        "    accessing address 0000000000000000 from 00000001405770FF\n<</Crash>>\n"
+        "<<Callstack>>\n{0000000140000000, 0290e000, 00000000, x}\n{00006ffffff10000, 000d7000, 6a16, y}\n\n"
+        "0x00006ffffff10000:0x000000000005b745 \n0x0000000140000000:0x00000000005770ff \n"
+        "0x0000000140000000:0x000000000057603b \n<</Callstack>>\n"
+        "<<crashify-property>>game_version = 1.13.0-b809318<</crashify-property>>\n"
+        "<<crashify-property>>steam_user_name = somebody<</crashify-property>>\n"
+        "<<Crash Dump>>C:\\users\\x\\crash_dumps\\a.dmp<</Crash Dump>>\n"
+        "<<Memory Status>>\nMemory\n\tTotal: \t30941 MB\n\tAvailable:\t26146 MB\n\tUsed: \t4795 MB\n<</Memory Status>>\n"
+        "<<Error Context>>\nParticleSystem\t#ID[323c4e50b3ce277b]\n<</Error Context>>"
+    )
+
+    def investigated(self, body, system=(), mods=None, earlier=(), activity=()):
+        crashes.cached.cache_clear()
+        path = self.log(body)
+        session = crashes.session(path)
+        folders = {}
+        for n, script in (mods or {}).items():
+            folders[n] = self.root / "scripts" / n
+            folders[n].mkdir(parents=True, exist_ok=True)
+            (folders[n] / "a.lua").write_text(script)
+        return session, evidence.investigate(
+            session, [session, *earlier], folders, str, activity, list(system)
+        )
+
+    def test_engine_crash_is_traced_to_a_mod(self):
+        mods = {"First": "World.create_particles(world, fx)", "Third": "print('particles')"}
+        session, found = self.investigated(self.ENGINE_CRASH, mods=mods)
+        crash = session.crash
+        self.assertEqual(
+            (crash.kind, crash.fault, crash.memory), ("engine", (0, 0x1405770FF), (30941, 26146, 4795))
+        )
+        self.assertEqual((found.level, found.mod), ("Possible cause", "First"))
+        self.assertIn("also uses the particle system", found.text)
+        self.assertEqual(evidence.place(session), "On the Mourningstar")
+        self.assertEqual(session.played, 240)
+        self.assertEqual(evidence.native_trail(crash)[0], ("Darktide.exe", 0x5770FF))
+        # A mod that names the very effect that failed is more than a possibility.
+        effect = "content/fx/particles/test"
+        body = self.ENGINE_CRASH.replace("323c4e50b3ce277b", f"{evidence.resource_hash(effect):016x}")
+        found = self.investigated(body, mods={**mods, "Third": f'local x = "{effect}"'})[1]
+        self.assertEqual((found.level, found.mod), ("Likely cause", "Third"))
+        self.assertNotIn("somebody", str(evidence.technical(session)))
+
+    def test_resource_hash_matches_the_engine(self):
+        # A pair that the game itself logged.
+        self.assertEqual(
+            f"{evidence.resource_hash('content/characters/empty_item/empty_item'):016x}", "c35a3fdc36cd42b1"
+        )
+
+    def test_system_failures_come_first(self):
+        xid = "NVRM: Xid (PCI:0000:01:00): 79, pid=1, name=Darktide.exe, GPU has fallen off the bus."
+        found = self.investigated(self.ENGINE_CRASH, [xid, xid])[1]
+        self.assertEqual(
+            (found.level, found.title, found.mod), ("Likely cause", "Graphics driver error 79", "")
+        )
+        self.assertEqual(sum("Graphics driver" in c.title for c in found.clues), 1)
+        self.assertTrue(found.steps)
+        killed = "Out of memory: Killed process 77 (Darktide.exe) total-vm:1kB"
+        self.assertEqual(
+            self.investigated(self.ENGINE_CRASH, [killed])[1].title, "The computer ran out of memory"
+        )
+        other = "Memory cgroup out of memory: Killed process 4 (python) total-vm:1kB"
+        self.assertEqual(self.investigated(self.ENGINE_CRASH, [other])[1].level, "Possible cause")
+        lost = "23:34:39.000 DXGI_ERROR_DEVICE_REMOVED: GetDeviceRemovedReason() = DXGI_ERROR_DEVICE_HUNG\n"
+        body = self.ENGINE_CRASH.replace("23:34:40.000 <<Crash>>", lost + "23:34:40.000 <<Crash>>")
+        self.assertEqual(self.investigated(body)[1].title, "The game lost the graphics card")
+        low = self.ENGINE_CRASH.replace("26146 MB", "210 MB")
+        self.assertEqual(self.investigated(low)[1].title, "Almost no memory left")
+
+    def test_script_crash_finds_the_mod_that_changed_it(self):
+        body = (
+            "23:30:41.000 [Lua] x\n<<Lua Error>>a.lua:4: attempt to call field 'go' (a nil value)<</Lua Error>>\n"
+            "<<Crash Dump>>a.dmp<</Crash Dump>>\n<<Lua Stack>>  [1] @scripts/managers/ui/ui_manager.lua:4: "
+            "in function update_hud\n<</Lua Stack>>"
+        )
+        session, found = self.investigated(
+            body,
+            mods={
+                "First": 'mod:hook_safe("UIManager", "update", f)',
+                "Third": 'mod:hook(CLASS.UiManager, "update_hud", f)',
+            },
+        )
+        self.assertEqual(session.crash.kind, "script")
+        self.assertEqual((found.level, found.mod), ("Possible cause", "Third"))
+        self.assertIn("function called go", evidence.explain(session.crash.error))
+        nothing = self.investigated(body)[1]
+        self.assertEqual((nothing.level, nothing.mod), ("No clear cause", ""))
+        self.assertTrue(any("problem finder" in s for s in nothing.steps))
+
+    def test_frozen_and_normal_endings(self):
+        folder = self.game.parent / "logs/console_logs"
+        folder.mkdir(parents=True, exist_ok=True)
+
+        def ending(text):
+            crashes.cached.cache_clear()
+            path = folder / "console-2026-12-19-23.30.41-a.log"
+            path.write_text("23:30:40.000 [Lua] start\n23:31:40.000 [Lua] more\n" + text)
+            return crashes.session(path)
+
+        self.assertEqual(ending("").crash.kind, "frozen")
+        self.assertIsNone(ending("[Log end]\n").crash)
+        closing = ending("<<crashify-property>>shutdown = true<</crashify-property>>\nstuck while closing")
+        self.assertTrue(closing.closed)
+        ending("")
+        self.assertEqual(crashes.sessions(folder.parent, live=True), [])
+        config = Library(self.cfg).config
+        dump(self.cfg / "settings.json", {**config, "settings_path": str(folder.parent / "u.config")})
+        w = self.window()
+        w.find_crash()
+        self.assertIsNone(w.crash, "freezing raises no alert")
+        w.go("Issues")
+        self.assertTrue(any("without an ending" in x.text() for x in w.content.findChildren(QLabel)))
+        self.session.return_value = ("running", time.time())
+        w.watch_game()
+        w.go("Issues")
+        self.assertFalse(any("without an ending" in x.text() for x in w.content.findChildren(QLabel)))
+
+    def test_changes_since_the_last_good_session(self):
+        from datetime import datetime, timedelta
+
+        session, _ = self.investigated(self.ENGINE_CRASH)
+        good = crashes.Session(
+            "g",
+            session.log,
+            session.when - timedelta(hours=2),
+            900,
+            True,
+            "1.12.0-b1",
+            loaded=frozenset({"First"}),
+        )
+        short = crashes.Session(
+            "s", session.log, session.when - timedelta(hours=1), 5, True, loaded=session.loaded
+        )
+        before = datetime.strftime(session.when - timedelta(hours=1), "%Y-%m-%d %H:%M").split()
+        added, lines = evidence.changes(
+            session,
+            [session, short, good],
+            [(*before, "Mods", "Updated First"), ("2020-01-01", "10:00", "Mods", "Updated Old")],
+        )
+        self.assertEqual(added, {"Third"})
+        self.assertEqual(lines, ["Darktide updated from 1.12.0 to 1.13.0", "Updated First"])
+
+    def test_dump_names_the_library(self):
+        import struct
+
+        name = "C:\\windows\\system32\\sl.dlss_g.dll".encode("utf-16le")
+        at = 32 + 12 + 4 + 108
+        data = struct.pack("<4sIII16x", b"MDMP", 1, 1, 32) + struct.pack("<III", 4, 112, 44)
+        data += struct.pack("<I", 1) + struct.pack("<QIIII", 0x140000000, 0x290E000, 0, 0, at).ljust(
+            108, b"\0"
+        )
+        data += struct.pack("<I", len(name)) + name
+        folder = self.game.parent / "logs/crash_dumps"
+        folder.mkdir(parents=True)
+        (folder / "a.dmp").write_bytes(data)
+        session, found = self.investigated(self.ENGINE_CRASH.replace("[MOD][First][INFO] Theme", "Theme"))
+        self.assertEqual(evidence.native_trail(session.crash)[0][0], "sl.dlss_g.dll")
+        self.assertEqual(found.title, "NVIDIA DLSS or Reflex")
+        for broken in (b"", b"MDMP", data[:60], b"MDMP" + b"\xff" * 300):
+            (folder / "a.dmp").write_bytes(broken)
+            self.assertEqual(evidence.read_dump(folder / "a.dmp"), [])
+
+    def test_crash_report_and_mod_errors(self):
+        path = self.log("23:30:41.000 [Lua] [MOD][First][ERROR] attempt to index local 'x' (a nil value)")
+        os.utime(path, (4102444800, 4102444800))
+        (path.parent / "console-2026-12-18-20.00.00-b.log").write_text(
+            "23:30:40.000 [Lua] INFO start\n" + self.ENGINE_CRASH + "\n[Log end]\n"
+        )
+        config = Library(self.cfg).config
+        dump(self.cfg / "settings.json", {**config, "settings_path": str(path.parent.parent / "u.config")})
+        w = self.window()
+        w.go("Issues")
+        texts = [x.text() for x in w.content.findChildren(QLabel)]
+        self.assertTrue(any("1 IN YOUR LAST 2 SESSIONS" in t for t in texts))
+        self.assertTrue(any("expected x to hold something" in t for t in texts))
+
+        def look():
+            step = w.steps[-1]
+            button = next(b for b in step.findChildren(QPushButton) if "Show details" in b.text())
+            box = step.findChild(QPlainTextEdit)
+            self.assertTrue(box.isHidden())
+            button.click()
+            self.assertIn("Darktide.exe + 0x5770ff", box.toPlainText())
+            next(b for b in step.findChildren(QPushButton) if "Copy report" in b.text()).click()
+            step.reject()
+
+        QTimer.singleShot(60, look)
+        w.crash_report(next(s.crash for s in w.sessions() if s.crash))
+        report = QApplication.clipboard().text()
+        self.assertIn("On the Mourningstar", report)
+        self.assertNotIn("somebody", report)
+
+    def test_collapsed_launch_buttons_stay_together(self):
+        w = self.window()
+        w.compact_rail()
+        w.resize(1280, 1400)
+        self.app.processEvents()
+        first, second = (w.play_row.itemAt(i).widget() for i in range(2))
+        self.assertLess(second.y() - first.geometry().bottom(), 12)

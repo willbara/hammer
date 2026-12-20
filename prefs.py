@@ -356,8 +356,8 @@ class Preferences:
         )
         self.pref_toggle("calm", "Reduce motion", "Open side panels without sliding them in.", "calm")
 
-    def backup_limit(self):
-        """The row on the Backups page that chooses how many automatic backups to keep."""
+    def backup_limits(self):
+        """How many automatic backups to keep, and how much space they can use."""
         title = "Limit automatic backups"
         field = d.Number()
         field.setRange(1, 100)
@@ -378,11 +378,18 @@ class Preferences:
         if self.lib.pref("limit_backups"):
             note = "The oldest are deleted at the next automatic backup. Manual backups stay."
         elif size:
-            note = f"Off. Only the {SIZES[size]} space limit in Settings deletes old ones."
+            note = f"Off. Only the {SIZES[size]} space limit below deletes old ones."
         else:
             note = "Off. Every automatic backup is kept."
         switch = self.pref_switch("limit_backups", title, self.redraw)
         self.panel(title, note, [field, switch], "history")
+        self.pref_choice(
+            "backup_size",
+            "Space for automatic backups",
+            "Deletes the oldest beyond this size. The newest always stays.",
+            SIZES,
+            "disk",
+        )
 
     def library_prefs(self):
         self.section("Installed mods")
@@ -413,13 +420,6 @@ class Preferences:
                 ("backup_edit", "Before editing a mod's .mod file", ""),
                 ("backup_launch", "Before a modded launch", "Only when mods changed since the last launch."),
             ],
-        )
-        self.pref_choice(
-            "backup_size",
-            "Space for automatic backups",
-            "Deletes the oldest beyond this size. The newest always stays.",
-            SIZES,
-            "disk",
         )
         self.pref_toggle(
             "backup_settings",
