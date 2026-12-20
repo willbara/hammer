@@ -25,6 +25,7 @@ import design as d
 import desktop
 import storage
 from design import box, btn, icon, label, line, row
+from handoff import BrowserLinks, LinkRouter
 from library import NEXUS, ROOT, SYSTEM, Library, atomic, dump, read, stamp
 from online import Online
 from pages import Pages
@@ -45,7 +46,7 @@ PAGES = [
 ]
 
 
-class Hammer(Panels, QMainWindow, Pages, Online):
+class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
     def __init__(self, root=ROOT):
         super().__init__()
         self.setWindowTitle("Hammer")
@@ -72,6 +73,7 @@ class Hammer(Panels, QMainWindow, Pages, Online):
         self.username = ""
         self.auth_state = "Logged out"
         self.init_stage()
+        self.setup_links()
         self.job = None
         self.api_key = ""
         self.remote = {}
@@ -1030,8 +1032,14 @@ class Hammer(Panels, QMainWindow, Pages, Online):
                     path = dest
                 plan.add(path)
                 added = set(plan.mods) - previous
-                if versions and len(paths) == len(versions) and len(added) == 1:
-                    mapped[next(iter(added))] = list(versions.values())[i]
+                if versions and len(paths) == len(versions):
+                    expected = list(versions)[i]
+                    if added and expected in self.lib.folders and expected not in added:
+                        return self.fail(
+                            f"The archive for {expected} contains a different mod. Review its files on Nexus."
+                        )
+                    if len(added) == 1:
+                        mapped[next(iter(added))] = versions[expected]
             activate = self.review_install(plan)
             if activate is None:
                 return
@@ -1080,7 +1088,21 @@ def main():
     app.setStyle("Fusion")
     app.setApplicationName("Hammer")
     app.setDesktopFileName("hammer")
+    links = [arg for arg in sys.argv[1:] if arg.lower().startswith("nxm://")]
+    router = None
+    if "--self-test" not in sys.argv:
+        try:
+            router = LinkRouter(ROOT)
+            if not router.start(links):
+                return 0
+        except OSError:
+            if router:
+                router.close()
+            router = None
     win = Hammer()
+    if router:
+        router.listen(win)
+        app.aboutToQuit.connect(router.close)
 
     def handler(typ, value, tb):
         import traceback
@@ -1149,9 +1171,9 @@ def main():
                 app.exit(1)
 
         QTimer.singleShot(100, test)
-    for arg in sys.argv[1:]:
-        if arg.startswith("nxm://"):
-            QTimer.singleShot(0, lambda a=arg: win.handle_link(a))
+    if "--self-test" not in sys.argv:
+        for link in links:
+            win.receive_link(link)
     return app.exec()
 
 

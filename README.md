@@ -37,7 +37,16 @@ Select **Nexus Mods** in the sidebar and choose **Open Nexus login**. Sign in on
 
 [Nexus single sign-on](https://github.com/Nexus-Mods/sso-integration-demo) needs an application reference issued by Nexus staff. Only set `HAMMER_NEXUS_APP` to an official reference assigned to Hammer. The default build uses the personal key flow.
 
-Public catalogue covers do not need a login. Nexus searches, file listings, update checks, downloads and collections require a verified account. Hammer does not reuse Servo's OAuth credentials. The Nexus service controls download access. Use a signed Download with Manager link for a free account, or install a browser download. [Nexus API download documentation](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls) and [GraphQL documentation](https://graphql.nexusmods.com/).
+Public catalogue covers do not need a login. Nexus searches, file listings, update checks, downloads and collections require a verified account. Hammer does not reuse Servo's OAuth credentials. Hammer reads your download permissions from the Nexus login response. Premium accounts can request direct downloads. Free accounts need website approval per file.
+
+### Update with a free account
+
+1. Select mods under **Updates** and click **Update selected**.
+2. In [Nexus downloads](previews/nexus-downloads.png), choose **Open Nexus** for each file. Sign in to the same account in your browser, approve the manager download, and allow the browser to open Hammer. Use **Settings → Nexus Mods → Register NXM** if your desktop is still sending links to a different manager.
+3. Each matching link changes its row to **Approved** in the running window. If the link expires, request a fresh one. As an alternative, choose **Manual** and save the archive to your Downloads folder. Hammer looks for the filename and byte count supplied by Nexus. Use the folder button to pick a completed download saved elsewhere.
+4. Click **Review ready files**, check the replacements and select **Install**. A partial selection only processes the ready files. Closing the list discards unused link approvals. Your downloaded archives stay on disk.
+
+Hammer passes incoming Darktide links to the running instance over a private local socket. The browser may ask before opening Hammer. The download list preview uses a simulated approval. [Nexus API download documentation](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls) and [GraphQL documentation](https://graphql.nexusmods.com/).
 
 NXM registration is optional and changes the desktop's default handler for all games. Hammer accepts Darktide file links only. Paste a link from **Add mods** to avoid changing the system handler. For a collection, create and switch to a separate profile first if desired. Hammer downloads selected Nexus files into the active setup. It does not run custom collection installers or apply third-party collection overrides.
 

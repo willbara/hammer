@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -25,11 +25,15 @@ import design as d
 from account import Account
 from design import box, btn, label, row
 from library import CORE, NEXUS, dump, nxid
+from nexus_downloads import DOMAIN, Approvals, parse_link, signed
 from thumbs import source
 
-DOMAIN = "warhammer40kdarktide"
 BASE = "https://api.nexusmods.com"
 GAME = f"/v1/games/{DOMAIN}/mods/"
+
+
+class ApprovalRequired(ValueError):
+    """A Nexus file needs a fresh approval in the browser."""
 
 
 def api(key, path, body=None):
@@ -37,9 +41,9 @@ def api(key, path, body=None):
         BASE + path,
         data=json.dumps(body).encode() if body else None,
         headers={
-            "User-Agent": "Hammer/1.2",
+            "User-Agent": "Hammer/1.3",
             "Application-Name": "Hammer",
-            "Application-Version": "1.2",
+            "Application-Version": "1.3",
             "Content-Type": "application/json",
             "Accept": "application/json",
         },
@@ -49,10 +53,15 @@ def api(key, path, body=None):
         with urlopen(req, timeout=20) as r:
             obj = json.loads(r.read(16 * 1024**2))
     except HTTPError as e:
+        e.close()
+        if "/download_link.json" in path and (e.code == 403 or (e.code == 400 and "key=" in path)):
+            raise ApprovalRequired(
+                "Nexus declined the download. Request a fresh link using the same account in Hammer and your browser, or choose Manual."
+            ) from None
         raise ValueError(
             {
                 401: "Invalid or expired Nexus API key.",
-                403: "Nexus declined this request. Use Download with Manager on the file page and paste its NXM link.",
+                403: "Nexus denied access to this resource. Check your account and the mod page.",
                 429: "Nexus rate limit reached. Try again later.",
             }.get(e.code, f"Nexus error {e.code}")
         ) from None
@@ -65,15 +74,6 @@ def graph(key, query, variables):
     return api(key, "/v2/graphql", {"query": query, "variables": variables})["data"]
 
 
-def parse_link(url):
-    u = urlparse(url)
-    match = re.fullmatch(r"/mods/(\d+)/files/(\d+)/?", u.path)
-    if u.scheme != "nxm" or u.netloc.lower() != DOMAIN or not match:
-        raise ValueError("Expected a Darktide nxm:// file link.")
-    query = parse_qs(u.query)
-    return int(match[1]), int(match[2]), {k: query[k][0] for k in ("key", "expires") if k in query}
-
-
 def download(key, mid, fid, params, path, progress):
     query = "?" + urlencode(params) if params else ""
     links = api(key, GAME + f"{int(mid)}/files/{int(fid)}/download_link.json" + query)
@@ -83,7 +83,7 @@ def download(key, mid, fid, params, path, progress):
     if urlparse(url).scheme != "https":
         raise ValueError("Expected an HTTPS Nexus mirror.")
     with (
-        urlopen(Request(url, headers={"User-Agent": "Hammer/1.2"}), timeout=30) as stream,
+        urlopen(Request(url, headers={"User-Agent": "Hammer/1.3"}), timeout=30) as stream,
         path.open("xb") as out,
     ):
         total = 0
@@ -317,26 +317,44 @@ class Online(Account):
             return
         self.batch([(self.by_id(mid), mid, fid, params, {})])
 
-    def batch(self, items):
+    def batch(self, items, archives=None):
         if not items or not self.need_key():
             return
+        if self.job:
+            return self.notify("Wait for the current Nexus request to finish.")
+        archives = archives or {}
+        if any(
+            fid not in archives and not signed(params) and (self.premium is False or params)
+            for _, _, fid, params, _ in items
+        ):
+            return Approvals(self, items).run()
         tmp = tempfile.TemporaryDirectory()
 
         def run(progress):
             paths = []
             versions = {}
             for j, (n, mid, fid, params, info) in enumerate(items):
-                path = Path(tmp.name) / f"{j}.archive"
-                if not info:
-                    info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
-                download(self.api_key, mid, fid, params, path, progress)
+                path = archives.get(fid)
+                if path is None:
+                    path = Path(tmp.name) / f"{j}.archive"
+                    if not info:
+                        info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
+                    try:
+                        download(self.api_key, mid, fid, params, path, progress)
+                    except ApprovalRequired as error:
+                        return error
+                size = info.get("size_in_bytes")
+                if not path.is_file() or path.is_symlink() or (size and path.stat().st_size != int(size)):
+                    raise ValueError(
+                        f"The archive for {n} is incomplete or does not match the selected Nexus file."
+                    )
                 paths.append(path)
                 item = {
                     "version": info.get("version", ""),
                     "timestamp": info.get("uploaded_timestamp", 0),
                     "url": NEXUS + str(mid),
                 }
-                if not self.lib.info(n).get("nexus_picture_url"):
+                if fid not in archives and not self.lib.info(n).get("nexus_picture_url"):
                     try:
                         details = api(self.api_key, GAME + f"{int(mid)}.json")
                         item.update(
@@ -350,6 +368,11 @@ class Online(Account):
             return paths, versions
 
         def done(result):
+            if isinstance(result, ApprovalRequired):
+                tmp.cleanup()
+                return Approvals(
+                    self, [(n, m, f, {}, info) for n, m, f, params, info in items], str(result)
+                ).run()
             try:
                 self.install(*result)
             finally:
@@ -546,6 +569,12 @@ class Online(Account):
     def updates_page(self):
         lib = self.lib
         self.title.addWidget(btn("Check updates", self.check_updates, "refresh", "primary"))
+        if self.premium is False:
+            self.stack.addWidget(
+                label(
+                    "Free account   ·   Select updates, then approve each download on Nexus.", "muted", True
+                )
+            )
         linked = [n for n in lib.folders if n not in CORE and nxid(lib.info(n).get("url"))]
         self.stack.addWidget(
             label(

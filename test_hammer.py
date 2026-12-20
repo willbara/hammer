@@ -664,3 +664,163 @@ class Fixture(unittest.TestCase):
         self.assertIsNone(w.pending_updates)
         self.assertTrue(w.lib.update("dmf"))
         self.assertEqual(w.page, "Updates")
+
+    def test_free_nexus_approval_and_manual_install(self):
+        from unittest.mock import patch
+
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.window()
+        with patch("online.api", return_value={"name": "Tester", "is_premium": False}):
+            w.authenticate("test-key")
+            self.wait_request(w)
+        self.assertIs(w.premium, False)
+        file = self.root / "First update.zip"
+        with zipfile.ZipFile(file, "w") as z:
+            z.writestr("First/First.mod", "return {}")
+            z.writestr("First/extra.txt", "updated")
+        second = self.root / "Third.zip"
+        with zipfile.ZipFile(second, "w") as z:
+            z.writestr("Third/Third.mod", "return {}")
+        items = [
+            (
+                "First",
+                123,
+                77,
+                {},
+                {"file_name": file.name, "size_in_bytes": file.stat().st_size, "version": "2.0"},
+            ),
+            (
+                "Third",
+                456,
+                86,
+                {},
+                {"file_name": second.name, "size_in_bytes": second.stat().st_size, "version": "3.1"},
+            ),
+        ]
+        w.lib.meta["First"] = {"nexus_picture_url": "cached"}
+        file.rename(self.root / "payload")
+        seen = []
+
+        def approve():
+            panel = w.download_panel
+            seen.append(panel.counter.text())
+            next(b for b in panel.sheet.findChildren(QPushButton) if "Open Nexus" in b.text()).click()
+            w.receive_link("nxm://warhammer40kdarktide/mods/123/files/77?key=ab%2Bc&expires=4102444800")
+            seen.append(panel.counter.text())
+            panel.review.click()
+
+        def download(key, mid, fid, params, dest, progress):
+            seen.append((mid, fid, params))
+            shutil.copyfile(self.root / "payload", dest)
+
+        with (
+            patch("nexus_downloads.downloads_dir", return_value=self.root),
+            patch.object(w, "web") as web,
+            patch("online.download", side_effect=download),
+            patch.object(w, "review_install", return_value=False),
+            patch("online.api") as api,
+        ):
+            QTimer.singleShot(30, approve)
+            w.batch(items)
+            self.wait_request(w)
+            web.assert_called_once_with(NEXUS + "123?tab=files&file_id=77&nmm=1")
+            api.assert_not_called()
+        self.assertEqual(
+            seen, ["1 of 2 ready", "2 of 2 ready", (123, 77, {"key": "ab+c", "expires": "4102444800"})]
+        )
+        self.assertEqual(w.lib.version("First"), "2.0")
+        self.assertEqual(w.lib.version("Third"), "3.1")
+        self.assertEqual((self.mods / "First/extra.txt").read_text(), "updated")
+        self.assertTrue(second.exists())
+        self.assertIsNone(w.download_panel)
+
+    def test_premium_and_denied_link(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        from online import ApprovalRequired, api
+
+        w = self.window()
+        with patch("online.api", return_value={"name": "Tester", "is_premium": True}):
+            w.authenticate("test-key")
+            self.wait_request(w)
+        self.assertTrue(w.premium)
+        with patch(
+            "online.urlopen", side_effect=HTTPError("https://example.com", 403, "denied", {}, BytesIO())
+        ):
+            with self.assertRaises(ApprovalRequired):
+                api("demo", "/v1/files/1/download_link.json")
+            with self.assertRaisesRegex(ValueError, "denied access"):
+                api("demo", "/v1/files.json")
+        with (
+            patch("online.download", side_effect=ApprovalRequired("Needs approval")) as download,
+            patch("online.Approvals") as approvals,
+        ):
+            w.batch([("First", 123, 1, {}, {"version": "2.0"})])
+            self.wait_request(w)
+            download.assert_called_once()
+            approvals.return_value.run.assert_called_once()
+        self.assertEqual(w.auth_state, "Logged in")
+
+    def test_stale_and_mismatched_approval(self):
+        from nexus_downloads import Approvals
+
+        w = self.window()
+        with patch("nexus_downloads.downloads_dir", return_value=self.root):
+            panel = Approvals(w, [("First", 123, 77, {}, {"file_name": "First.zip", "size_in_bytes": 8})])
+        (self.root / "First.zip").write_bytes(b"short")
+        panel.refresh()
+        self.assertFalse(panel.review.isEnabled())
+        self.assertFalse(
+            panel.accept_link("nxm://warhammer40kdarktide/mods/125/files/77?key=test&expires=4102444800")
+        )
+        self.assertTrue(panel.accept_link("nxm://warhammer40kdarktide/mods/123/files/77?key=test&expires=1"))
+        self.assertFalse(panel.review.isEnabled())
+        (self.root / "First.zip").write_bytes(b"12345678")
+        panel.refresh()
+        self.assertTrue(panel.review.isEnabled())
+        panel.sheet.deleteLater()
+
+    def test_route_to_running_instance(self):
+        from handoff import LinkRouter
+
+        w = self.window()
+        server = LinkRouter(self.cfg, self.root)
+        self.addCleanup(server.close)
+        try:
+            self.assertTrue(server.start([]))
+        except PermissionError:
+            self.skipTest("Sandbox blocks local sockets")
+        server.listen(w)
+        client = LinkRouter(self.cfg, self.root)
+        link = "nxm://warhammer40kdarktide/mods/123/files/77?key=sample&expires=4102444800"
+        with patch.object(w, "receive_link") as received:
+            self.assertFalse(client.start([link]))
+            QTest.qWait(40)
+            received.assert_called_once_with(link)
+
+    def test_signed_download_credentials_stay_on_nexus(self):
+        import io
+        from urllib.parse import parse_qs, urlsplit
+
+        from online import download
+
+        _, _, params = parse_link(
+            "nxm://warhammer40kdarktide/mods/123/files/8?key=a%2Bb%3D&expires=4102444800&user_id=123"
+        )
+        dest = self.root / "demo.archive"
+        with patch(
+            "online.urlopen",
+            side_effect=[io.BytesIO(b'[{"URI":"https://example.org/file.zip"}]'), io.BytesIO(b"fixture")],
+        ) as http:
+            download("dummy-api", 123, 8, params, dest, lambda _: None)
+        api_request, mirror = [call.args[0] for call in http.call_args_list]
+        self.assertEqual(api_request.get_header("Apikey"), "dummy-api")
+        self.assertEqual(
+            parse_qs(urlsplit(api_request.full_url).query), {"key": ["a+b="], "expires": ["4102444800"]}
+        )
+        self.assertEqual(mirror.full_url, "https://example.org/file.zip")
+        self.assertIsNone(mirror.get_header("Apikey"))
+        self.assertEqual(dest.read_bytes(), b"fixture")

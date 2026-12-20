@@ -37,6 +37,7 @@ def keyring(operation, key=None):
 
 
 class Account:
+    premium = None
     socket = None
     pending_updates = None
     login_error = ""
@@ -55,6 +56,7 @@ class Account:
     def session_error(self, message):
         self.verifying = False
         self.auth_state = "Logged out"
+        self.premium = None
         self.api_key = ""
         self.username = ""
         self.login_error = message
@@ -88,10 +90,11 @@ class Account:
                     stored = True
                 except (OSError, ValueError, subprocess.SubprocessError):
                     stored = False
-            return token, user["name"], stored
+            premium = user.get("is_premium", user.get("is_premium?"))
+            return token, user["name"], stored, premium if isinstance(premium, bool) else None
 
         def done(data):
-            self.api_key, self.username, stored = data
+            self.api_key, self.username, stored, self.premium = data
             self.auth_state = "Logged in"
             self.verifying = False
             if not restore:
@@ -118,6 +121,7 @@ class Account:
     def logout(self):
         if self.job:
             return self.notify("Wait for the current request to finish.")
+        self.premium = None
         self.api_key = ""
         self.username = ""
         self.auth_state = "Logged out"
@@ -206,7 +210,15 @@ class Account:
         if self.api_key:
             self.panel(
                 self.username or "Nexus Mods",
-                "Logged in   ·   "
+                self.auth_state
+                + (
+                    "   ·   Premium"
+                    if self.premium is True
+                    else "   ·   Free"
+                    if self.premium is False
+                    else ""
+                )
+                + "   ·   "
                 + (
                     "Saved in the system keyring"
                     if self.lib.config.get("remember_key")

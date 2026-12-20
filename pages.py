@@ -922,7 +922,7 @@ class Pages:
 
     def settings_page(self):
         l = self.lib
-        self.title.addWidget(label("Hammer   1.2", "muted"))
+        self.title.addWidget(label("Hammer   1.3", "muted"))
         tabs = row(space=6)
         for name, key in (
             ("General", "settings"),
@@ -1114,16 +1114,22 @@ class Pages:
             return
         iconpath = self.lib.root / "hammer.svg"
         atomic(iconpath, (d.ASSETS / "hammer.svg").read_bytes())
-        cmd = " ".join('"' + s.replace('"', '\\"') + '"' for s in command)
+        cmd = " ".join(
+            s if re.fullmatch(r"[A-Za-z0-9_./+-]+", s) else '"' + s.replace('"', r"\"") + '"' for s in command
+        )
         atomic(
             dest,
             f"[Desktop Entry]\nType=Application\nName=Hammer\nIcon={iconpath}\nExec={cmd} %u\nCategories=Game;\nMimeType=x-scheme-handler/nxm;\n",
         )
         dest.chmod(0o755)
         if nxm:
-            subprocess.run(
-                ["xdg-mime", "default", "hammer.desktop", "x-scheme-handler/nxm"],
-                check=True,
-                env=desktop.host_env(),
+            env = desktop.host_env()
+            if shutil.which("update-desktop-database"):
+                subprocess.run(["update-desktop-database", str(dest.parent)], env=env, check=True)
+            cmd = (
+                ["gio", "mime", "x-scheme-handler/nxm", "hammer.desktop"]
+                if shutil.which("gio")
+                else ["xdg-mime", "default", "hammer.desktop", "x-scheme-handler/nxm"]
             )
+            subprocess.run(cmd, check=True, env=env)
         self.notify("Launcher saved")
