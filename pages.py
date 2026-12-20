@@ -11,8 +11,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -27,9 +27,24 @@ from PySide6.QtWidgets import (
 )
 
 import design as d
+import desktop
 import storage
 from design import box, btn, icon, label, row
-from library import CUSTOM, DB, GLOBAL, NEXUS, ORDER, RULES, SERVO, atomic, read, stamp, valid, validate_rules
+from library import (
+    CORE,
+    CUSTOM,
+    DB,
+    GLOBAL,
+    NEXUS,
+    ORDER,
+    RULES,
+    SERVO,
+    atomic,
+    read,
+    stamp,
+    valid,
+    validate_rules,
+)
 
 
 def entries(text, mod=None):
@@ -630,9 +645,9 @@ class Pages:
         ):
             return
         self.change_patch(enable)
-        if not QDesktopServices.openUrl(QUrl("steam://rungameid/1361210")):
-            raise ValueError("Could not launch Steam.")
-        self.notify("Launch request sent to Steam")
+        desktop.open_target(
+            self, "steam://rungameid/1361210", lambda: self.notify("Launch request sent to Steam")
+        )
 
     def change_patch(self, enabled):
         l = self.lib
@@ -746,50 +761,35 @@ class Pages:
             [btn("Disable" if patched else "Enable", lambda: self.change_patch(not patched), "bolt")],
             "bolt",
         )
-        for n, name, status, mid in [
+        for n in CORE:
+            self.core_panel(n)
+        plugin = next(
             (
-                "base",
-                "Darktide Mod Loader",
-                "base" in l.folders and (l.game / "binaries/mod_loader").exists(),
-                19,
+                l.game / (rel + suffix)
+                for rel in GLOBAL
+                if rel.endswith(".dll")
+                for suffix in ("", ".disabled")
+                if (l.game / (rel + suffix)).exists()
             ),
-            ("dmf", "Darktide Mod Framework", "dmf" in l.folders, 8),
-            ("autopatch", "Autopatcher", False, 709),
-        ]:
-            actions = []
-            if n == "autopatch":
-                p = next(
-                    (
-                        l.game / (rel + s)
-                        for rel in GLOBAL
-                        if rel.endswith(".dll")
-                        for s in ("", ".disabled")
-                        if (l.game / (rel + s)).exists()
-                    ),
-                    None,
+            None,
+        )
+        actions = []
+        if plugin:
+            actions.append(
+                btn(
+                    "Enable" if plugin.suffix == ".disabled" else "Disable",
+                    lambda: self.toggle_plugin(plugin),
                 )
-                if p:
-                    status = True
-                    actions.append(
-                        btn(
-                            "Enable" if p.suffix == ".disabled" else "Disable",
-                            lambda p=p: self.toggle_plugin(p),
-                        )
-                    )
-            actions.extend(
-                [
-                    btn("Nexus", lambda x=mid: self.web(NEXUS + str(x)), "link"),
-                    btn("Files", lambda n=n: self.get_files(n), "download"),
-                ]
             )
-            self.panel(
-                name,
-                ("Installed" + ("   ·   " + l.version(n) if l.version(n) not in ("unknown", "") else ""))
-                if status
-                else ("Optional" if mid == 709 else "Required   ·   Missing"),
-                actions,
-                "check" if status else "box",
-            )
+        actions.extend(
+            [
+                btn("Files", lambda: self.get_files("autopatch"), "download"),
+                btn("", lambda: self.web(NEXUS + "709"), "link", "", "Open Autopatcher on Nexus"),
+            ]
+        )
+        self.panel(
+            "Autopatcher", "Installed" if plugin else "Optional", actions, "check" if plugin else "box"
+        )
         self.section("Configuration")
         self.panel(
             "Game settings",
@@ -922,7 +922,7 @@ class Pages:
 
     def settings_page(self):
         l = self.lib
-        self.title.addWidget(label("Hammer   1.1", "muted"))
+        self.title.addWidget(label("Hammer   1.2", "muted"))
         tabs = row(space=6)
         for name, key in (
             ("General", "settings"),
@@ -1121,5 +1121,9 @@ class Pages:
         )
         dest.chmod(0o755)
         if nxm:
-            subprocess.run(["xdg-mime", "default", "hammer.desktop", "x-scheme-handler/nxm"], check=True)
+            subprocess.run(
+                ["xdg-mime", "default", "hammer.desktop", "x-scheme-handler/nxm"],
+                check=True,
+                env=desktop.host_env(),
+            )
         self.notify("Launcher saved")

@@ -2,7 +2,7 @@
 
 A Linux desktop mod manager for Warhammer 40,000 Darktide under Steam and Proton.
 
-[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png)
+[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png) · [Updates](previews/updates.png)
 
 ## Start
 
@@ -20,7 +20,8 @@ The first normal launch caches the local Servo catalogue and sorting files in Ha
 - **Browse** searches the local catalogue offline. Nexus thumbnails load in the background and are cached. Local mods and unavailable images use a dark pattern. Set the Nexus URL in a mod's metadata if the association is missing. Disable network image requests in **Settings**.
 - **Load order** supports dragging, multi-selection, exact positions, and auto-sorting. Auto-sort uses the mandatory list, custom ranking, dependencies, before/after constraints and simple AML arrays. Review the result before applying. Later entries have higher priority. The loader and framework stay out of this file.
 - **Issues** checks missing, malformed and duplicate entries, dependency order, missing requirements, obsolete mods and incompatible pairs. The checks depend on the installed rules and cannot guarantee runtime compatibility. Review conflicts manually. AML can override the game's load order.
-- **Updates** checks Nexus versions. Unknown versions and ambiguous main files require manual review. Select the intended updates and review the installation. **Game tools** also provides the loader, framework, autopatcher and sorting files.
+- **Updates → Check updates** includes [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8) even without a local catalogue. Scheduled checks cover both too. Use **Game tools → Check updates** beside either component for an individual check. If prompted, log in to Nexus and Hammer resumes the check.
+- **Updates → Core components** shows installed and Nexus versions. For a manual install with an unknown version, use **Set version** only if you know the installed release. Use **Files** to review ambiguous downloads. Select the intended updates and review the installation. The loader and framework stay out of the mod load order.
 
 ## Profiles and recovery
 
@@ -39,6 +40,10 @@ Select **Nexus Mods** in the sidebar and choose **Open Nexus login**. Sign in on
 Public catalogue covers do not need a login. Nexus searches, file listings, update checks, downloads and collections require a verified account. Hammer does not reuse Servo's OAuth credentials. The Nexus service controls download access. Use a signed Download with Manager link for a free account, or install a browser download. [Nexus API download documentation](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls) and [GraphQL documentation](https://graphql.nexusmods.com/).
 
 NXM registration is optional and changes the desktop's default handler for all games. Hammer accepts Darktide file links only. Paste a link from **Add mods** to avoid changing the system handler. For a collection, create and switch to a separate profile first if desired. Hammer downloads selected Nexus files into the active setup. It does not run custom collection installers or apply third-party collection overrides.
+
+## Desktop integration
+
+Links, folders and Steam requests use the system opener with the desktop's own libraries. Hammer tries `xdg-open` first, then `gio open` if needed. If both fail, the launcher displays the destination and exit details so you can copy it or check default applications.
 
 ## Keyboard
 
@@ -63,7 +68,7 @@ RUNTIME=/path/to/runtime-x86_64 ./build.sh
 QT_QPA_PLATFORM=offscreen ./Hammer-x86_64.AppImage --appimage-extract-and-run --self-test
 ```
 
-The self-test visits every page and settings tab, exercises both mod panels when mods are present, and imports a temporary test archive. It does not launch the game or perform authenticated requests. The screenshots are from an isolated copy with public Nexus thumbnails. No game files or Servo databases are bundled in the executable.
+The self-test probes the system KDE opener with `--version` when available, visits every page and settings tab, exercises both mod panels when mods are present, and imports a temporary test archive. It does not launch the game or perform authenticated requests. The screenshots are from an isolated copy with public Nexus thumbnails. No game files or Servo databases are bundled in the executable.
 
 ## Scope
 

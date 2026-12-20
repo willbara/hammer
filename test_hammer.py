@@ -457,9 +457,9 @@ class Fixture(unittest.TestCase):
         w = self.window()
         w.account_btn.click()
         self.assertEqual(w.pref_tab, "Nexus Mods")
-        with patch("app.QDesktopServices.openUrl", return_value=True) as web:
+        with patch("desktop.open_target", return_value=True) as web:
             next(b for b in w.content.findChildren(QPushButton) if "Open Nexus login" in b.text()).click()
-            self.assertEqual(web.call_args.args[0].toString(), "https://www.nexusmods.com/settings/api-keys")
+            self.assertEqual(web.call_args.args[1], "https://www.nexusmods.com/settings/api-keys")
         with patch("account.QApplication.clipboard") as clipboard:
             next(
                 b for b in w.content.findChildren(QPushButton) if b.toolTip() == "Copy Nexus login link"
@@ -493,14 +493,174 @@ class Fixture(unittest.TestCase):
         with (
             patch("account.SSO_APP", "hammer-test"),
             patch("account.QWebSocket.open"),
-            patch("app.QDesktopServices.openUrl", return_value=True) as web,
+            patch("desktop.open_target", return_value=True) as web,
             patch("online.api", return_value={"name": "Tester"}),
         ):
             w.account()
             w.start_sso(False)
             w.socket.textMessageReceived.emit('{"success":true,"data":{"connection_token":"sample"}}')
-            self.assertIn("application=hammer-test", web.call_args.args[0].toString())
+            self.assertIn("application=hammer-test", web.call_args.args[1])
             w.socket.textMessageReceived.emit('{"success":true,"data":{"api_key":"demo"}}')
             self.wait_request(w)
             self.assertEqual(w.auth_state, "Logged in")
             self.assertIsNone(w.socket)
+
+    def test_desktop_environment(self):
+        import sys
+
+        from desktop import host_env
+
+        env = {
+            "LD_LIBRARY_PATH": "/bundle:/host",
+            "LD_LIBRARY_PATH_ORIG": "/host",
+            "QT_PLUGIN_PATH": "/bundle/PySide6/plugins:/other",
+            "QML2_IMPORT_PATH": "/bundle/qml",
+            "WAYLAND_DISPLAY": "wayland-1",
+        }
+        with patch.object(sys, "_MEIPASS", "/bundle", create=True), patch.dict(os.environ, env, clear=True):
+            clean = host_env()
+            self.assertEqual(
+                clean,
+                {"LD_LIBRARY_PATH": "/host", "QT_PLUGIN_PATH": "/other", "WAYLAND_DISPLAY": "wayland-1"},
+            )
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/bundle:/host")
+            del os.environ["LD_LIBRARY_PATH_ORIG"]
+            self.assertNotIn("LD_LIBRARY_PATH", host_env())
+
+    def test_open_buttons_and_fallback(self):
+        from unittest.mock import Mock
+
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.window()
+        w.go("Game tools")
+        with patch("desktop.subprocess.Popen") as spawn:
+            spawn.side_effect = [
+                Mock(args=["xdg-open"], poll=lambda: 1),
+                Mock(poll=lambda: 0),
+                Mock(poll=lambda: 0),
+            ]
+            next(
+                b
+                for b in w.content.findChildren(QPushButton)
+                if b.toolTip() == "Open Darktide Mod Loader on Nexus"
+            ).click()
+            QTest.qWait(210)
+            next(
+                b
+                for b in w.main.findChildren(QPushButton)
+                if b.isVisible() and b.text().strip() == "Game folder"
+            ).click()
+            QTest.qWait(110)
+            self.assertEqual(
+                [call.args[0] for call in spawn.call_args_list],
+                [["xdg-open", NEXUS + "19"], ["gio", "open", NEXUS + "19"], ["xdg-open", str(self.game)]],
+            )
+        with (
+            patch("desktop.subprocess.Popen", side_effect=FileNotFoundError(2, "Missing")),
+            patch.object(w, "message") as message,
+        ):
+            w.web(NEXUS + "8")
+            self.assertIn(NEXUS + "8", message.call_args.args[1])
+            self.assertIn("gio", message.call_args.args[1])
+
+    def test_core_update_without_catalogue(self):
+        from PySide6.QtWidgets import QPushButton
+
+        from online import GAME
+
+        (self.game / "binaries/mod_loader").touch()
+        w = self.window()
+        w.api_key = "demo"
+        w.lib.meta["base"] = {"version": "unknown"}
+        w.lib.meta["dmf"] = {"version": "1.0"}
+        w.lib.catalog.clear()
+        self.assertEqual(w.by_id(19), "base")
+        self.assertEqual(w.by_id(8), "dmf")
+        w.lib.rules = {}
+
+        def response(key, path):
+            return {"files": [{"file_id": 10 if "/19/" in path else 20, "category_id": 1, "version": "2.0"}]}
+
+        with patch("online.api", side_effect=response) as api:
+            w.check_updates()
+            self.wait_request(w)
+            self.assertEqual(
+                [c.args[1] for c in api.call_args_list], [GAME + "19/files.json", GAME + "8/files.json"]
+            )
+        self.assertFalse(w.lib.update("base"))
+        self.assertTrue(w.lib.update("dmf"))
+        with patch.object(w, "ask_text", return_value=("1.0", True)):
+            w.set_core_version("base")
+        self.assertTrue(Library(self.cfg).update("base"))
+        with patch.object(w, "batch") as batch:
+            QTest.qWait(40)
+            for title in ("Select all", "Update selected"):
+                next(
+                    b for b in w.main.findChildren(QPushButton) if b.text().strip() == title and b.isVisible()
+                ).click()
+            self.assertEqual(
+                [item[:3] for item in batch.call_args.args[0]], [("base", 19, 10), ("dmf", 8, 20)]
+            )
+        self.assertNotIn("base", w.lib.order)
+        self.assertNotIn("dmf", w.lib.order)
+
+    def test_core_check_individual_and_ambiguous(self):
+        from PySide6.QtWidgets import QPushButton
+
+        from online import GAME
+
+        (self.game / "binaries/mod_loader").touch()
+        w = self.window()
+        w.api_key = "demo"
+        w.go("Game tools")
+        files = [
+            {"file_id": i, "category_id": 1, "version": "2.0", "name": "Variant " + str(i)} for i in (1, 2)
+        ]
+        with patch("online.api", side_effect=[{"files": files}, {"version": "2.0"}]) as api:
+            next(
+                b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Check updates"
+            ).click()
+            self.wait_request(w)
+            self.assertEqual(
+                [c.args[1] for c in api.call_args_list], [GAME + "19/files.json", GAME + "19.json"]
+            )
+        self.assertEqual(w.lib.latest["base"], {"ambiguous": True, "version": "2.0"})
+        self.assertFalse(w.lib.update("base"))
+        self.assertNotIn("dmf", w.lib.latest)
+
+    def test_core_failure_does_not_skip_framework(self):
+        w = self.window()
+        w.api_key = "demo"
+        with (
+            patch(
+                "online.api",
+                side_effect=[
+                    ValueError("Unavailable"),
+                    {"files": [{"category_id": 1, "file_id": 2, "version": "1.1"}]},
+                ],
+            ),
+            patch.object(w, "fail") as report,
+        ):
+            w.check_updates(["base", "dmf"])
+            self.wait_request(w)
+            self.assertIn("Darktide Mod Loader", report.call_args.args[0])
+        self.assertTrue(w.lib.latest["base"]["failed"])
+        self.assertTrue(w.lib.update("dmf"))
+
+    def test_core_check_resumes_after_login(self):
+        from online import GAME
+
+        w = self.window()
+        w.check_updates(["dmf"])
+        self.assertEqual(w.pref_tab, "Nexus Mods")
+        with patch(
+            "online.api",
+            side_effect=[{"name": "Tester"}, {"files": [{"category_id": 1, "file_id": 2, "version": "1.1"}]}],
+        ) as api:
+            w.authenticate("test-key")
+            self.wait_request(w)
+            self.assertEqual(api.call_args.args[1], GAME + "8/files.json")
+        self.assertIsNone(w.pending_updates)
+        self.assertTrue(w.lib.update("dmf"))
+        self.assertEqual(w.page, "Updates")

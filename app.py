@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 import design as d
+import desktop
 import storage
 from design import box, btn, icon, label, line, row
 from library import NEXUS, ROOT, SYSTEM, Library, atomic, dump, read, stamp
@@ -122,17 +123,13 @@ class Hammer(Panels, QMainWindow, Pages, Online):
     def open_path(self, path):
         if not Path(path).exists():
             return self.fail(f"Path not found\n{path}")
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            self.fail("Could not open " + str(path))
+        desktop.open_target(self, str(Path(path).absolute()))
 
     def web(self, url):
-        if not url.startswith("https://"):
+        link = QUrl(url.strip())
+        if not link.isValid() or link.scheme() != "https" or not link.host():
             return self.fail("A valid HTTPS link is required.")
-        if not QDesktopServices.openUrl(QUrl(url)):
-            self.message(
-                "Open link",
-                "The desktop could not start a browser. Copy this address into your browser.\n\n" + url,
-            )
+        desktop.open_target(self, link.toString(QUrl.FullyEncoded))
 
     def clean(self):
         if not self.lib.dirty:
@@ -1099,9 +1096,24 @@ def main():
     if "--self-test" in sys.argv:
 
         def test():
+            import shutil
+            import subprocess
             import zipfile
 
             try:
+                env = desktop.host_env()
+                if opener := shutil.which("kde-open", path=env.get("PATH")):
+                    probe = subprocess.run(
+                        [opener, "--version"],
+                        env={**env, "QT_QPA_PLATFORM": "offscreen"},
+                        timeout=10,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if probe.returncode:
+                        raise RuntimeError("KDE desktop integration failed. " + probe.stderr[-400:])
+                    print("System opener loaded", probe.stdout.strip(), flush=True)
                 for name, _ in PAGES:
                     win.go(name)
                     app.processEvents()

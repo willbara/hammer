@@ -14,7 +14,8 @@ DATA = HOME / "Downloads/Servo-Modquisitor-2"
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
 ORDER = "mod_load_order.txt"
-SYSTEM = {"base", "dmf"}
+CORE = {"base": ("Darktide Mod Loader", 19), "dmf": ("Darktide Mod Framework", 8)}
+SYSTEM = set(CORE)
 RULES = "mandatory_obsolete_incompatible_dependencies.json"
 DB = "mod_database.json"
 CUSTOM = "english_sort_order.txt"
@@ -236,6 +237,9 @@ class Library:
 
     def info(self, n):
         info = dict(self.catalog.get(n, {}), **self.meta.get(n, {}))
+        if n in CORE:
+            name, mid = CORE[n]
+            info.update(name=name, url=NEXUS + str(mid))
         if not info.get("url") and n in self.links and "url" not in self.meta.get(n, {}):
             info["url"] = self.links[n]
         if (
@@ -258,20 +262,27 @@ class Library:
             "ShockTrooperAllWeapons": "Gameplay",
         }.get(n, "Local")
 
+    def core_installed(self, n):
+        return n in self.folders and (n != "base" or (self.game / "binaries/mod_loader").is_file())
+
     def version(self, n):
-        return (
+        value = (
             self.meta.get(n, {}).get("version")
             or self.declared.get(n)
             or self.versions.get(n, {}).get("version", "")
         )
 
+        return "" if str(value).strip().lower() in ("unknown", "n/a", "none") else str(value).strip()
+
     def update(self, n):
+        if n in CORE and not self.core_installed(n):
+            return False
         item = self.latest.get(n, {})
         v = self.version(n)
-        if not item or item.get("ambiguous") or not v or item.get("version") == v:
+        if not item.get("version") or item.get("ambiguous") or not v or item.get("version") == v:
             return False
         old = self.meta.get(n, {}).get("timestamp", self.versions.get(n, {}).get("timestamp", 0))
-        if old and not self.declared.get(n):
+        if old and not self.declared.get(n) and n not in CORE:
             return item.get("uploaded_timestamp", 0) > old
         a, b = [tuple(map(int, re.findall(r"\d+", s))) for s in (item.get("version", ""), v)]
         return a > b

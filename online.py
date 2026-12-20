@@ -5,7 +5,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 import design as d
 from account import Account
 from design import box, btn, label, row
-from library import NEXUS, dump, nxid
+from library import CORE, NEXUS, dump, nxid
 from thumbs import source
 
 DOMAIN = "warhammer40kdarktide"
@@ -37,9 +37,9 @@ def api(key, path, body=None):
         BASE + path,
         data=json.dumps(body).encode() if body else None,
         headers={
-            "User-Agent": "Hammer/1.1",
+            "User-Agent": "Hammer/1.2",
             "Application-Name": "Hammer",
-            "Application-Version": "1.1",
+            "Application-Version": "1.2",
             "Content-Type": "application/json",
             "Accept": "application/json",
         },
@@ -83,7 +83,7 @@ def download(key, mid, fid, params, path, progress):
     if urlparse(url).scheme != "https":
         raise ValueError("Expected an HTTPS Nexus mirror.")
     with (
-        urlopen(Request(url, headers={"User-Agent": "Hammer/1.1"}), timeout=30) as stream,
+        urlopen(Request(url, headers={"User-Agent": "Hammer/1.2"}), timeout=30) as stream,
         path.open("xb") as out,
     ):
         total = 0
@@ -100,7 +100,9 @@ def choose_file(files, pattern):
     if len(main) == 1:
         return main[0]
     match = [
-        i for i in main if pattern and pattern.casefold() in (i["name"] + " " + i["file_name"]).casefold()
+        i
+        for i in main
+        if pattern and pattern.casefold() in (i.get("name", "") + " " + i.get("file_name", "")).casefold()
     ]
     return match[0] if len(match) == 1 else None
 
@@ -259,6 +261,9 @@ class Online(Account):
         self.work(lambda progress: graph(self.api_key, query, {"q": filters}), done)
 
     def by_id(self, mid):
+        for n, (_, core_id) in CORE.items():
+            if int(mid) == core_id:
+                return n
         return next(
             (
                 n
@@ -270,7 +275,7 @@ class Online(Account):
 
     def get_files(self, n, mid=None):
         info = self.remote.get(n) or self.lib.info(n)
-        mid = mid or nxid(info.get("url")) or {"base": 19, "dmf": 8, "autopatch": 709}.get(n)
+        mid = mid or nxid(info.get("url")) or {"autopatch": 709}.get(n)
         if not mid:
             return self.fail("No Nexus page assigned.")
         if not self.need_key():
@@ -405,10 +410,17 @@ class Online(Account):
         self.work(lambda progress: graph(self.api_key, query, args), done)
 
     def check_updates(self, names=None, automatic=False):
-        if not self.need_key():
+        if not self.api_key:
+            self.pending_updates = list(names or [])
+            self.account()
             return
         lib = self.lib
-        mods = {n: lib.info(n) for n in (names or list(lib.folders)) if nxid(lib.info(n).get("url"))}
+        targets = names or dict.fromkeys([*CORE, *lib.folders])
+        mods = {}
+        for n in targets:
+            info = lib.info(n)
+            if nxid(info.get("url")):
+                mods[n] = info
         if not names and lib.rules:
             mods["Sorting Rules"] = {"url": NEXUS + "139"}
 
@@ -416,7 +428,7 @@ class Online(Account):
             results = {}
             errors = []
             for n, info in mods.items():
-                progress("Checking " + n)
+                progress("Checking " + (info.get("name") or n))
                 mid = nxid(info["url"])
                 try:
                     files = api(self.api_key, GAME + f"{mid}/files.json")["files"]
@@ -429,13 +441,24 @@ class Online(Account):
                         f = max(candidates, key=lambda x: x.get("uploaded_timestamp", 0), default=None)
                     else:
                         f = choose_file(files, info.get("nexus_file_pattern", ""))
-                    results[n] = f or {"ambiguous": True}
-                    if n != "Sorting Rules" and not info.get("nexus_picture_url"):
+                    if n in CORE and (not f or not f.get("version") or not f.get("file_id")):
+                        # Multiple main files may refer to different installers. Show
+                        # the advertised version but require an explicit file choice.
+                        page = api(self.api_key, GAME + f"{mid}.json")
+                        f = {"ambiguous": True, "version": page.get("version", "")}
+                    results[n] = dict(f) if f else {"ambiguous": True}
+                    if n not in CORE and n != "Sorting Rules" and not info.get("nexus_picture_url"):
                         results[n]["picture"] = api(self.api_key, GAME + f"{mid}.json").get("picture_url")
                 except Exception as e:
-                    if not results:
+                    if (
+                        isinstance(e, (URLError, TimeoutError))
+                        or "Invalid or expired Nexus" in str(e)
+                        or "rate limit" in str(e)
+                    ):
                         raise
-                    errors.append(f"{n} • {e}")
+                    errors.append(f"{info.get('name') or n} • {e}")
+                    if n in CORE:
+                        results[n] = {"failed": True}
             return results, errors
 
         def done(pair):
@@ -452,23 +475,89 @@ class Online(Account):
                 self.redraw()
             else:
                 self.go("Updates")
-            self.notify(f"Checked {len(results)} mods   ·   {len(errors)} failed")
+            self.notify(f"Checked {len(mods)} items   ·   {len(errors)} failed")
             if errors:
                 self.fail("\n".join(errors[:8]))
 
         self.work(run, done)
 
+    def set_core_version(self, n):
+        version, ok = self.ask_text(self.lib.title(n), "Installed version", text=self.lib.version(n))
+        if ok:
+            version = version.strip()
+            if version and not re.fullmatch(r"[vV]?\d[0-9A-Za-z._+-]{0,39}", version):
+                return self.notify("Enter a version such as 26.10.22")
+            data = self.lib.meta.setdefault(n, {})
+            data["version"] = version
+            data.pop("timestamp", None)
+            self.write_meta()
+
+    def core_panel(self, n, choices=None):
+        lib = self.lib
+        name, mid = CORE[n]
+        installed = lib.core_installed(n)
+        current = lib.version(n) if installed else ""
+        f = lib.latest.get(n, {})
+        version = f.get("version")
+        status = (
+            "Installed   " + (current or "·   Version unknown") if installed else "Required   ·   Missing"
+        )
+        actions = []
+        glyph = "check" if installed else "box"
+        if f.get("failed"):
+            status += "     ·     Check failed"
+            glyph = "issues"
+        elif f.get("ambiguous"):
+            status += ("     ·     Nexus   " + version if version else "") + "     ·     Review files"
+        elif version:
+            status += "     ·     Nexus   " + version
+            if lib.update(n):
+                status = f"{current}   →   {version}     ·     Update available"
+                glyph = "updates"
+                if choices is not None and f.get("file_id"):
+                    choices[n] = QCheckBox()
+                    choices[n].setAccessibleName("Update " + name)
+                    actions.append(choices[n])
+                    actions.append(btn("", lambda: self.changelog(n), "book", "", "View changes"))
+            elif current == version:
+                status += "     ·     Up to date"
+        elif choices is not None:
+            status += "     ·     Unchecked"
+        if choices is not None and installed:
+            actions.append(
+                btn(
+                    "" if lib.update(n) else "Set version",
+                    lambda: self.set_core_version(n),
+                    "edit",
+                    "",
+                    "Set installed version",
+                )
+            )
+        if choices is None:
+            actions.append(btn("Check updates", lambda: self.check_updates([n]), "refresh"))
+        actions.extend(
+            [
+                btn("Files", lambda: self.get_files(n), "download"),
+                btn("", lambda: self.web(NEXUS + str(mid)), "link", "", "Open " + name + " on Nexus"),
+            ]
+        )
+        self.panel(name, status, actions, glyph)
+
     def updates_page(self):
         lib = self.lib
         self.title.addWidget(btn("Check updates", self.check_updates, "refresh", "primary"))
-        linked = [n for n in lib.folders if nxid(lib.info(n).get("url"))]
+        linked = [n for n in lib.folders if n not in CORE and nxid(lib.info(n).get("url"))]
         self.stack.addWidget(
             label(
-                f"{len(linked)} linked to Nexus Mods. Check individual files when the local version is unknown or there are multiple main files.",
+                f"Checks the loader, framework and {len(linked)} linked mods. Set unknown versions manually or review the files on Nexus.",
                 "muted",
                 True,
             )
         )
+        choices = {}
+        self.section("Core components")
+        for n in CORE:
+            self.core_panel(n, choices)
         rules = lib.latest.get("Sorting Rules", {})
         if rules.get("version") and rules.get("version") != lib.rules.get("version"):
             self.panel(
@@ -478,9 +567,10 @@ class Online(Account):
                 "order",
             )
         updates = [n for n in linked if lib.update(n)]
-        choices = {}
 
         def install():
+            if not any(w.isChecked() for w in choices.values()):
+                return self.notify("Select at least one update first.")
             self.batch(
                 [
                     (n, nxid(lib.info(n)["url"]), lib.latest[n]["file_id"], {}, lib.latest[n])
@@ -489,11 +579,12 @@ class Online(Account):
                 ]
             )
 
-        if updates:
+        if updates or choices:
             self.title.addWidget(
                 btn("Select all", lambda: [w.setChecked(True) for w in choices.values()], "select")
             )
             self.title.addWidget(btn("Update selected", install, "download"))
+        if updates:
             self.section("Updates available")
             for n in updates:
                 w = QCheckBox()

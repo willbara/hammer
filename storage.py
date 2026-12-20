@@ -11,6 +11,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from desktop import host_env
 from library import CUSTOM, DB, GLOBAL, ORDER, RULES, SYSTEM, atomic, dump, read, stamp, valid, validate_rules
 
 MAX_BYTES = 2 * 1024**3
@@ -314,10 +315,7 @@ def patch(lib, enable):
     if not exe.is_file() or not db.exists():
         raise ValueError("Install the Linux dtkit-patch tool and verify the game files first.")
 
-    if "LD_LIBRARY_PATH_ORIG" in os.environ:
-        env = dict(os.environ, LD_LIBRARY_PATH=os.environ["LD_LIBRARY_PATH_ORIG"])
-    else:
-        env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
+    env = host_env()
     with tempfile.TemporaryDirectory(dir=lib.game) as temp:
         stage = Path(temp) / "bundle"
         stage.mkdir()

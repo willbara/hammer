@@ -43,7 +43,7 @@ class PageImage(HTMLParser):
 
 
 def page_image(url):
-    request = Request(url, headers={"User-Agent": "Hammer/1.1", "Accept": "text/html"})
+    request = Request(url, headers={"User-Agent": "Hammer/1.2", "Accept": "text/html"})
     parser = PageImage()
     with urlopen(request, timeout=10) as response:
         parser.feed(response.read(512 * 1024).decode(errors="replace"))
@@ -55,7 +55,7 @@ def page_image(url):
 def fetch(url):
     if url.startswith(NEXUS):
         url = page_image(url)
-    req = Request(url, headers={"User-Agent": "Hammer/1.1", "Accept": "image/webp,image/jpeg,image/png"})
+    req = Request(url, headers={"User-Agent": "Hammer/1.2", "Accept": "image/webp,image/jpeg,image/png"})
     with urlopen(req, timeout=12) as response:
         raw = response.read(10 * 1024**2 + 1)
     if len(raw) > 10 * 1024**2:

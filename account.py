@@ -14,6 +14,7 @@ from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
 
 from design import box, btn, label, row
+from desktop import host_env
 
 KEYS = "https://www.nexusmods.com/settings/api-keys"
 # Use an application reference issued to Hammer by Nexus, never another client's identity.
@@ -25,7 +26,9 @@ def keyring(operation, key=None):
     cmd = ["secret-tool", operation]
     if operation == "store":
         cmd += ["--label=Hammer Nexus Mods"]
-    r = subprocess.run(cmd + KEY_ATTR, input=key, text=True, capture_output=True, timeout=35, check=False)
+    r = subprocess.run(
+        cmd + KEY_ATTR, input=key, text=True, capture_output=True, timeout=35, check=False, env=host_env()
+    )
     if r.returncode or (operation == "lookup" and not r.stdout.strip()):
         raise ValueError(
             "Could not access the saved Nexus login. Unlock the desktop keyring or log in again."
@@ -35,6 +38,7 @@ def keyring(operation, key=None):
 
 class Account:
     socket = None
+    pending_updates = None
     login_error = ""
     verifying = False
 
@@ -95,10 +99,14 @@ class Account:
             self.redraw()
             if remember and not stored:
                 self.notify("Logged in for this session. The keyring was unavailable.")
+            pending = self.pending_updates
+            self.pending_updates = None
             if getattr(self, "pending_link", None):
                 link = self.pending_link
                 self.pending_link = None
                 self.handle_link(link)
+            elif pending is not None:
+                self.check_updates(pending or None)
             elif restore:
                 c = self.lib.config
                 period = {"Every launch": 0, "Daily": 86400, "Weekly": 604800}.get(c.get("check"))
@@ -115,6 +123,7 @@ class Account:
         self.auth_state = "Logged out"
         self.login_error = ""
         self.pending_link = None
+        self.pending_updates = None
         if self.lib.config.get("remember_key"):
             self.config("remember_key", False)
             self.work(
@@ -189,6 +198,11 @@ class Account:
 
     def nexus_controls(self):
         self.section("Account")
+        if self.pending_updates is not None:
+            target = self.lib.title(self.pending_updates[0]) if self.pending_updates else "your library"
+            self.stack.addWidget(
+                label("After login, Hammer will check " + target + " for updates.", "muted", True)
+            )
         if self.api_key:
             self.panel(
                 self.username or "Nexus Mods",
