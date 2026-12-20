@@ -210,15 +210,18 @@ class Hammer(Panels, QMainWindow, Pages, Online):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda checked=False: fn())
             color = d.INK if style == "railLaunch" else d.ACCENT if style == "railOn" else "#cacacf"
-            if account and self.api_key:
+            if key == "panelLeft":
+                color = "#a9a9ad"
+            elif account and self.api_key:
                 color = "#73d6a4"
-            l = box(QHBoxLayout, b, 0 if self.small else (12, 0, 10, 0), 11)
+            icon_only = self.small or key == "panelLeft"
+            l = box(QHBoxLayout, b, 0 if icon_only else (12, 0, 10, 0), 11)
             glyph = label("")
             glyph.setFixedSize(20, 20)
             glyph.setAlignment(Qt.AlignCenter)
             glyph.setPixmap(icon(key, color).pixmap(20))
-            if self.small or key == "panelLeft":
-                b.setFixedWidth(44)
+            if icon_only:
+                b.setFixedWidth(44 if self.small else 36)
                 l.addWidget(glyph, 0, Qt.AlignCenter)
             else:
                 l.addWidget(glyph)
@@ -253,8 +256,9 @@ class Hammer(Panels, QMainWindow, Pages, Online):
 
         cap = item(
             "Expand sidebar" if self.small else "Collapse sidebar",
-            "panelOpen" if self.small else "panelLeft",
+            "panelLeft",
             self.compact_rail,
+            "railToggle",
         )
         if self.small:
             self.rail.addWidget(cap)
@@ -262,8 +266,8 @@ class Hammer(Panels, QMainWindow, Pages, Online):
             logo = label("")
             logo.setPixmap(self.windowIcon().pixmap(35))
             logo.setContentsMargins(5, 0, 0, 0)
-            cap.setFixedWidth(34)
             self.rail.addLayout(row(logo, label("Hammer", "brand"), None, cap))
+        self.sidebar_toggle = cap
         for i, (name, key) in enumerate(PAGES[:-1]):
             if i in (0, 5):
                 if self.small:
@@ -319,6 +323,7 @@ class Hammer(Panels, QMainWindow, Pages, Online):
         for b in self.rail_buttons:
             b.setFixedHeight(44 if self.small and h >= 730 else 40 if h >= 780 else 38 if h >= 695 else 36)
         if not self.small:
+            self.sidebar_toggle.setFixedHeight(self.sidebar_toggle.width())
             self.account_btn.setFixedHeight(48)
 
     def show_page(self, scroll=0, focus=False):

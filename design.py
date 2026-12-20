@@ -22,8 +22,7 @@ ACCENT = "#ff8138"
 INK = "#100e0c"
 MUTED = "#aba9a8"
 ICONS = {
-    "panelLeft": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18M17 9l-3 3 3 3",
-    "panelOpen": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18M14 9l3 3-3 3",
+    "panelLeft": "M5 3h14a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM9 3v18",
     "panelRight": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3v18M7 9l3 3-3 3",
     "info": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 11v6M12 7v.4",
     "code": "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
@@ -150,6 +149,7 @@ def theme(accent):
     QTreeView::item:hover {background:#29292e;}
     QPushButton#railItem,QPushButton#railOn,QPushButton#railLaunch,QPushButton#railPlain {
         padding:0;border:1px solid transparent;background:transparent;border-radius:7px;}
+    QPushButton#railToggle {padding:0;border:none;background:transparent;}
     QPushButton#railItem:hover,QPushButton#railPlain:hover {background:#242429;}
     QPushButton#railOn {background:%;border-color:~;}
     QPushButton#railPlain {border-color:#353539;background:#19191c;}

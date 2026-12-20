@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWebSockets import QWebSocket
-from PySide6.QtWidgets import QCheckBox, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
 
 from design import box, btn, label, row
 
@@ -249,12 +249,22 @@ class Account:
             def connect():
                 self.authenticate(self.key_edit.text(), remember.isChecked())
 
+            def copy_login():
+                QApplication.clipboard().setText(KEYS)
+                self.key_hint.setText(
+                    "Login link copied. Open it in your browser, then paste your personal API key below."
+                )
+
+            submit = btn("Log in", connect, "login", "primary")
+            submit.setEnabled(False)
+            self.key_edit.textChanged.connect(lambda text: submit.setEnabled(bool(text.strip())))
             self.key_edit.returnPressed.connect(connect)
             form.addLayout(
                 row(
                     btn("Open Nexus login", lambda: self.web(KEYS), "link"),
+                    btn("", copy_login, "copy", "", "Copy Nexus login link"),
                     self.key_edit,
-                    btn("Log in", connect, "login", "primary"),
+                    submit,
                 )
             )
             options = row(remember, None)

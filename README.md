@@ -2,7 +2,7 @@
 
 A Linux desktop mod manager for Warhammer 40,000 Darktide under Steam and Proton.
 
-[Installed](previews/installed.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png)
+[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png)
 
 ## Start
 
@@ -15,7 +15,7 @@ The first normal launch caches the local Servo catalogue and sorting files in Ha
 ## Library
 
 - **Installed** groups enabled and disabled mods. Click a switch to stage a change, then **Apply changes** to write it. Collapse either group, find by name, author or folder, sort, filter, select several mods, or switch to the compact list. Display sorting leaves the game's actual order alone.
-- Click a card for details, or open its three-dot menu for saved DMF settings, notes, versions, AML rules, the manifest, Nexus actions, folder, custom cover, restore or removal. The list has a direct settings button. Saved scalar preferences can be edited by mod. Hover a setting to see the original key. Use the raw game settings editor for arrays and complex values.
+- Click a card to open **Details** on the right. Click another card to change mods, or click the same card again to collapse the panel. The three-dot button opens **Actions** for saved DMF settings, notes, versions, AML rules, the manifest, Nexus actions, folder, custom cover, restore or removal. The list has a direct settings button. Saved scalar preferences can be edited by mod. Hover a setting to see the original key. Use the raw game settings editor for arrays and complex values.
 - **Add mods** accepts folders and archives. You can also drop several archives or a Vortex staging directory onto the window. Review the listed changes. The folder name follows the .mod manifest. Replacement updates replace the entire mod folder, so review local customisations before accepting. Importing a Vortex directory copies the mods it finds and leaves Vortex's deployment, rules and profiles alone.
 - **Browse** searches the local catalogue offline. Nexus thumbnails load in the background and are cached. Local mods and unavailable images use a dark pattern. Set the Nexus URL in a mod's metadata if the association is missing. Disable network image requests in **Settings**.
 - **Load order** supports dragging, multi-selection, exact positions, and auto-sorting. Auto-sort uses the mandatory list, custom ranking, dependencies, before/after constraints and simple AML arrays. Review the result before applying. Later entries have higher priority. The loader and framework stay out of this file.
@@ -32,7 +32,11 @@ Hammer stores its own data under `~/.local/share/Hammer`. The `HAMMER_HOME` envi
 
 ## Nexus
 
-Public catalogue covers do not need a login. To use Nexus searches, file listings, update checks, downloads and collections, connect a personal API key in **Settings**. Keys stay in memory unless you opt into the desktop keyring via secret-tool. Hammer does not reuse Servo's OAuth credentials. The Nexus service controls download access. Use a signed Download with Manager link for a free account, or install a browser download. [Nexus API download documentation](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls) and [GraphQL documentation](https://graphql.nexusmods.com/).
+Select **Nexus Mods** in the sidebar and choose **Open Nexus login**. Sign in on the [Nexus API keys page](https://www.nexusmods.com/settings/api-keys) and copy your personal key. Paste it into Hammer and select **Log in**. If the browser fails to open, the copy button beside **Open Nexus login** copies the address. After verification the sidebar shows your name and **Logged in**. Use the same sidebar button to log out. Keys stay in memory unless you choose the desktop keyring, which requires `secret-tool`.
+
+[Nexus single sign-on](https://github.com/Nexus-Mods/sso-integration-demo) needs an application reference issued by Nexus staff. Only set `HAMMER_NEXUS_APP` to an official reference assigned to Hammer. The default build uses the personal key flow.
+
+Public catalogue covers do not need a login. Nexus searches, file listings, update checks, downloads and collections require a verified account. Hammer does not reuse Servo's OAuth credentials. The Nexus service controls download access. Use a signed Download with Manager link for a free account, or install a browser download. [Nexus API download documentation](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls) and [GraphQL documentation](https://graphql.nexusmods.com/).
 
 NXM registration is optional and changes the desktop's default handler for all games. Hammer accepts Darktide file links only. Paste a link from **Add mods** to avoid changing the system handler. For a collection, create and switch to a separate profile first if desired. Hammer downloads selected Nexus files into the active setup. It does not run custom collection installers or apply third-party collection overrides.
 
@@ -45,7 +49,7 @@ NXM registration is optional and changes the desktop's default handler for all g
 | Ctrl+S | Apply order and toggles |
 | Ctrl+Z | Discard the pending order and toggles |
 | F5 | Refresh |
-| Esc | Exit multi-selection or clear search |
+| Esc | Close the current panel or menu, exit multi-selection or clear search |
 
 ## Development
 
@@ -59,7 +63,7 @@ RUNTIME=/path/to/runtime-x86_64 ./build.sh
 QT_QPA_PLATFORM=offscreen ./Hammer-x86_64.AppImage --appimage-extract-and-run --self-test
 ```
 
-The self-test visits every page and imports a temporary test archive. It does not launch the game or perform authenticated requests. The screenshots are from an isolated copy with public Nexus thumbnails. No game files or Servo databases are bundled in the executable.
+The self-test visits every page and settings tab, exercises both mod panels when mods are present, and imports a temporary test archive. It does not launch the game or perform authenticated requests. The screenshots are from an isolated copy with public Nexus thumbnails. No game files or Servo databases are bundled in the executable.
 
 ## Scope
 

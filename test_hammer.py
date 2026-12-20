@@ -367,6 +367,30 @@ class Fixture(unittest.TestCase):
         self.assertEqual(len(installed), 1)
         self.assertFalse(installed & w.lib.enabled)
 
+    def test_sidebar_toggle_centered(self):
+        from PySide6.QtWidgets import QLabel
+
+        w = self.window()
+        for height in (800, 610):
+            w.resize(930, height)
+            for compact in (False, True):
+                QTest.qWait(25)
+                toggle = w.rail_buttons[0]
+                toggle.setFocus()
+                self.assertEqual(w.small, compact)
+                glyph = toggle.findChild(QLabel)
+                self.assertEqual(glyph.geometry().center(), toggle.rect().center())
+                QTest.mouseMove(toggle, toggle.rect().center())
+                rail = w.sidebar.grab().toImage()
+                scale = rail.devicePixelRatio()
+                x, y = toggle.geometry().center().x(), toggle.y()
+                background = rail.pixelColor(round(3 * scale), round(y * scale))
+                for offset in (0, 3):
+                    self.assertEqual(
+                        rail.pixelColor(round(x * scale), round((y + offset) * scale)), background
+                    )
+                toggle.click()
+
     def test_collapsed_alignment(self):
         from PySide6.QtWidgets import QLabel
 
@@ -436,6 +460,13 @@ class Fixture(unittest.TestCase):
         with patch("app.QDesktopServices.openUrl", return_value=True) as web:
             next(b for b in w.content.findChildren(QPushButton) if "Open Nexus login" in b.text()).click()
             self.assertEqual(web.call_args.args[0].toString(), "https://www.nexusmods.com/settings/api-keys")
+        with patch("account.QApplication.clipboard") as clipboard:
+            next(
+                b for b in w.content.findChildren(QPushButton) if b.toolTip() == "Copy Nexus login link"
+            ).click()
+            clipboard.return_value.setText.assert_called_once_with(
+                "https://www.nexusmods.com/settings/api-keys"
+            )
         with patch("online.api", side_effect=ValueError("Invalid or expired Nexus key")):
             w.key_edit.setText("bad-key")
             QTest.keyClick(w.key_edit, Qt.Key_Return)
@@ -443,8 +474,11 @@ class Fixture(unittest.TestCase):
             self.assertEqual(w.auth_state, "Logged out")
             self.assertFalse(w.api_key)
         with patch("online.api", return_value={"name": "Tester"}) as api:
+            submit = next(b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Log in")
+            self.assertFalse(submit.isEnabled())
             w.key_edit.setText("dummy-token")
-            QTest.keyClick(w.key_edit, Qt.Key_Return)
+            self.assertTrue(submit.isEnabled())
+            submit.click()
             self.wait_request(w)
             api.assert_called_once_with("dummy-token", "/v1/users/validate.json")
         self.assertEqual(w.username, "Tester")
