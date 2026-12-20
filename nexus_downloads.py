@@ -34,7 +34,11 @@ def signed(params):
     )
 
 
-def downloads_dir():
+def downloads_dir(lib):
+    """The chosen download folder, or the desktop's own when none is set or its drive is missing."""
+    chosen = lib.config.get("download_dir")
+    if isinstance(chosen, str) and chosen and Path(chosen).is_dir():
+        return Path(chosen)
     location = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
     return Path(location) if location else Path.home() / "Downloads"
 
@@ -47,7 +51,7 @@ class Approvals:
     def __init__(self, ui, items, reason=""):
         self.ui = ui
         self.items = list(items)
-        self.folder = downloads_dir()
+        self.folder = downloads_dir(ui.lib)
         self.paths = {}
         self.status = []
         self.sheet, layout = ui.dialog("Nexus downloads", 600)
@@ -56,7 +60,9 @@ class Approvals:
         layout.addWidget(label("Choose a download for each file", "head"))
         layout.addWidget(
             label(
-                "Open Nexus and approve the mod manager download in your browser. Hammer receives the link here and continues once every file is ready. For a manual download, save the archive in Downloads or choose it with the folder button.",
+                "Open Nexus and approve the mod manager download in your browser. Hammer receives the link here and continues once every file is ready. For a manual download, save the archive in "
+                + self.folder.name
+                + " or choose it with the folder button.",
                 "muted",
                 True,
             )

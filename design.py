@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,6 +27,17 @@ ASSETS = Path(__file__).parent / "assets"
 ACCENT = "#ff8138"
 INK = "#100e0c"
 MUTED = "#aba9a8"
+SURFACE = "#151518"
+# Grey backgrounds and what they become on a true black theme.
+BLACK = {
+    "#0b0b0d": "#000000",
+    "#101012": "#000000",
+    "#141416": "#060607",
+    "#151518": "#0a0a0c",
+    "#17171a": "#0c0c0e",
+    "#18181b": "#0a0a0c",
+    "#1a1a1e": "#0f0f12",
+}
 ICON_SIZES = (14, 16, 18, 20, 24, 28, 32, 36, 40, 48)
 
 
@@ -37,7 +48,7 @@ def icon(key, color="#d6d4d3"):
         return QIcon()
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-        f'stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">{ICONS[key]}</svg>'
+        f'stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">{ICONS[key].replace("currentColor", color)}</svg>'
     )
     renderer = QSvgRenderer(svg.encode())
     result = QIcon()
@@ -61,14 +72,15 @@ def glyph(key, color="#d6d4d3", size=18):
     return w
 
 
-def theme(accent):
-    global ACCENT, INK
+def theme(accent, black=False):
+    global ACCENT, INK, SURFACE
     c = QColor(accent)
     if not c.isValid():
         c = QColor("#ff8138")
     ACCENT = c.name()
     INK = "#101010" if c.lightnessF() > 0.5 or c.green() > 140 else "#ffffff"
-    QApplication.instance().setStyleSheet(
+    SURFACE = BLACK["#151518"] if black else "#151518"
+    sheet = (
         """
     QWidget {color:#f3f2f1; font-family:'Noto Sans';font-size:13px; background:transparent;outline:none;}
     QMainWindow,QAbstractItemView {background:#101012;}
@@ -155,6 +167,10 @@ def theme(accent):
     QScrollBar::handle:horizontal {background:#434348;min-width:35px;border-radius:4px;}
     QScrollBar::sub-line:horizontal,QScrollBar::add-line:horizontal {width:0;}
     QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}
+    QMenu {background:#1b1b1f;border:1px solid #36363c;padding:5px;}
+    QMenu::item {padding:7px 22px;border-radius:6px;}
+    QMenu::item:selected {background:#303034;}
+    QMenu::separator {height:1px;background:#2b2b30;margin:4px;}
     QToolTip {color:#fff;background:#262629;border:1px solid #444;padding:5px;}
     QHeaderView::section {background:#1a1a1e;color:#b7b7bb;border:none;padding:8px;text-align:left;}
     QListWidget::indicator {width:15px;height:15px;border:1px solid #59595c;border-radius:4px;}
@@ -172,6 +188,9 @@ def theme(accent):
         .replace("!", str(ASSETS / "check.svg"))
         .replace("$", str(ASSETS))
     )
+    for grey, dark in BLACK.items() if black else ():
+        sheet = sheet.replace(grey, dark)
+    QApplication.instance().setStyleSheet(sheet)
 
 
 def box(layout, parent=None, margin=0, space=8):
@@ -358,7 +377,7 @@ def pattern():
 def artwork(ui, n, info):
     path = ui.lib.root / "covers" / (n + ".jpg")
     if not path.is_file():
-        path = ui.thumbs.get(info, ui.lib.config.get("thumbnails", True))
+        path = ui.thumbs.get(info, ui.lib.pref("thumbnails"))
     if path:
         pm = QPixmap(str(path))
         if not pm.isNull():
@@ -382,9 +401,7 @@ class Card(QPushButton):
             self.author = lib.info(n).get("author") or "Local mod"
             self.note = lib.info(n).get("notes") or n
             self.date = (
-                datetime.fromtimestamp(lib.folders[n].stat().st_mtime)
-                .astimezone()
-                .strftime(lib.config.get("date", "%Y-%m-%d"))
+                datetime.fromtimestamp(lib.folders[n].stat().st_mtime).astimezone().strftime(lib.pref("date"))
             )
         self.pos = lib.order.index(n) + 1
         self.mark = "Update" if lib.update(n) else "Issue" if n in ui.problem_names else ""
@@ -459,7 +476,7 @@ class Card(QPushButton):
         path = QPainterPath()
         path.addRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 12, 12)
         p.setClipPath(path)
-        p.fillPath(path, QColor("#1f1f23" if self.underMouse() else "#151518"))
+        p.fillPath(path, QColor("#1f1f23" if self.underMouse() else SURFACE))
         thumb = QRect(0, 0, 112 if self.compact else w, h if self.compact else h - 71)
         pic = self.art
         sw, sh = pic.width(), pic.height()
@@ -526,12 +543,18 @@ class Card(QPushButton):
         text(x, h - 64, w - x - right, 27, self.name, 14, "#fafafa", 600)
         icon("tag", MUTED).paint(p, x, h - 30, 14, 14)
         v = self.ui.lib.version(self.n)
+        room = w - x - right - 20 if self.compact else w - 91
+        facts = self.tag + ("   ·   " + v if v else "")
+        small = QFont("Noto Sans")
+        small.setPixelSize(12)
+        if v and QFontMetrics(small).horizontalAdvance(facts) > room:
+            facts = v  # The version matters more than the category on a narrow card.
         text(
             x + 20,
             h - 35,
-            w - x - right - 20 if self.compact else w - 91,
+            room,
             24,
-            self.tag + ("   ·   " + v if v else ""),
+            facts,
             12,
             MUTED,
             400,
@@ -564,9 +587,14 @@ class Number(QSpinBox):
         event.ignore()
 
 
+# Narrowest card in a small and a wide window, then the lowest and highest card.
+CARD_SIZES = {"Small": (164, 176, 142, 190), "Medium": (206, 228, 158, 218), "Large": (290, 330, 200, 320)}
+
+
 class Tiles(QWidget):
-    def __init__(self, cards, compact):
+    def __init__(self, cards, compact, size="Medium"):
         super().__init__()
+        self.size_limits = CARD_SIZES[size]
         self.cards = cards
         self.compact = compact
         self.grid = box(QGridLayout, self, space=14)
@@ -585,14 +613,15 @@ class Tiles(QWidget):
         return parent.width() - 2 * PAGE_MARGIN if parent else self.width()
 
     def arrange(self, width):
-        cols = 1 if self.compact else max(1, (width + 14) // (206 if width < 720 else 228))
+        narrow, wide, low, high = self.size_limits
+        cols = 1 if self.compact else max(1, (width + 14) // (narrow if width < 720 else wide))
         if cols != self.cols:
             for i in range(max(cols, self.cols)):
                 self.grid.setColumnStretch(i, int(i < cols))
             for i, c in enumerate(self.cards):
                 self.grid.addWidget(c, i // cols, i % cols)
             self.cols = cols
-        h = 70 if self.compact else min(218, max(158, int(((width + 14) / cols - 14) * 0.465) + 71))
+        h = 70 if self.compact else min(high, max(low, int(((width + 14) / cols - 14) * 0.465) + 71))
         for c in self.cards:
             c.setFixedHeight(h)
         self.setFixedHeight((h + 14) * ((len(self.cards) + cols - 1) // cols) - 14)
@@ -610,6 +639,7 @@ class Switch(QPushButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
+        p.setOpacity(1 if self.isEnabled() else 0.4)
         p.setBrush(QColor(ACCENT if self.isChecked() else "#48484e"))
         p.drawRoundedRect(2, 3, 44, 24, 12, 12)
         p.setBrush(QColor("white"))

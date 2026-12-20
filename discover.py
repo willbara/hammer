@@ -76,7 +76,7 @@ class FactsBox(QWidget):
         self.body = box(QVBoxLayout, self, space=9)
         self.hide()
         ui.facts.ready.connect(self.arrived)
-        self.arrived(mid, ui.facts.get(mid, ui.lib.config.get("thumbnails", True)))
+        self.arrived(mid, ui.facts.get(mid, ui.lib.pref("thumbnails")))
 
     def arrived(self, mid, mod=None):
         mod = mod or self.ui.facts.data.get(self.mid)
@@ -90,7 +90,7 @@ class FactsBox(QWidget):
             ("download", public.short(mod.get("downloads") or 0), "Downloads"),
             (
                 "clock",
-                public.day(mod.get("updatedAt"), ui.lib.config.get("date", "%Y-%m-%d")),
+                public.day(mod.get("updatedAt"), ui.lib.pref("date")),
                 "Last updated on Nexus",
             ),
         ]:
@@ -236,7 +236,7 @@ class Discover:
             ("download", public.short(info["downloads"]), "Downloads"),
             (
                 "clock",
-                public.day(info.get("updated"), self.lib.config.get("date", "%Y-%m-%d")),
+                public.day(info.get("updated"), self.lib.pref("date")),
                 "Last updated",
             ),
         ]:

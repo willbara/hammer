@@ -38,6 +38,8 @@ class Health:
     # Game status
 
     def watch_game(self):
+        if self.lib.pref("tray") and not self.tray:
+            self.set_tray()
         running = desktop.game_running()
         if running != self.game_on:
             self.game_on = running
@@ -51,6 +53,7 @@ class Health:
             self.show_banner()
             if lost:
                 self.alert(
+                    "notify_game",
                     "Mods are turned off",
                     "A Darktide update usually causes this. Open Hammer to turn them on.",
                 )
@@ -70,6 +73,7 @@ class Health:
         if self.crash:
             name = self.suspect(self.crash)
             self.alert(
+                "notify_game",
                 "Darktide crashed",
                 f"The likely cause is {self.lib.title(name)}." if name else "Open Hammer to see the details.",
             )
@@ -78,13 +82,14 @@ class Health:
 
     # Notices
 
-    def alert(self, title, text):
-        """Use a desktop notification when Hammer is not the window in use."""
+    def alert(self, kind, title, text):
+        """Use a desktop notification when Hammer is not the window in use. The kind names its setting."""
         if (
             self.isActiveWindow()
             or "--self-test" in sys.argv
             or QApplication.platformName() == "offscreen"
-            or not self.lib.config.get("notify", True)
+            or not self.lib.pref("notify")
+            or (kind and not self.lib.pref(kind))
             or not shutil.which("notify-send")
         ):
             return
@@ -212,7 +217,7 @@ class Health:
         return "Still enabled" if n in self.lib.enabled else "Disabled"
 
     def crash_when(self, crash):
-        return crash.when.strftime(self.lib.config.get("date", "%Y-%m-%d") + " at %H:%M")
+        return crash.when.strftime(self.lib.pref("date") + " at %H:%M")
 
     def crash_section(self):
         self.section("Crashes")

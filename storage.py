@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import zipfile
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 
 from desktop import host_env
@@ -32,6 +33,7 @@ from library import (
 
 MAX_BYTES = 2 * 1024**3
 MAX_FILES = 50000
+GAME_SETTINGS = "game-settings.config"
 
 
 def destination(root, name):
@@ -119,7 +121,7 @@ def walk(root):
             yield path
 
 
-def pack(lib, dest, extras=()):
+def pack(lib, dest, extras=(), settings=False):
     lib.check()
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:
@@ -147,17 +149,85 @@ def pack(lib, dest, extras=()):
                 "mods/" + ORDER, lib.raw if lib.raw is not None else lib.render(lib.order, lib.enabled)
             )
             z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.folders}))
+            if settings and lib.settings.is_file():
+                add(lib.settings, GAME_SETTINGS)
         temp.replace(dest)
     return dest
 
 
 def backup(lib, reason="Manual", extras=()):
-    path = pack(lib, lib.root / "backups" / (stamp() + " " + reason + ".zip"), extras)
+    path = pack(
+        lib,
+        lib.root / "backups" / (stamp() + " " + reason + ".zip"),
+        extras,
+        lib.pref("backup_settings"),
+    )
     if reason != "Manual":
-        old = sorted(path.parent.glob("*.zip"), reverse=True)
-        for f in [p for p in old if not p.name.endswith(" Manual.zip")][lib.config.get("limit", 15) :]:
-            f.unlink()
+        prune(lib)
     return path
+
+
+def prune(lib):
+    """Delete the oldest automatic snapshots beyond the chosen number or size. The newest always stays."""
+    files = sorted((lib.root / "backups").glob("*.zip"), reverse=True)
+    limit, size = lib.pref("limit"), lib.pref("backup_size") * 1024**2
+    total = 0
+    for i, f in enumerate(p for p in files if not p.name.endswith(" Manual.zip")):
+        total += f.stat().st_size
+        if i and (i >= limit or (size and total > size)):
+            f.unlink()
+
+
+# Each automatic snapshot that can be turned off. Restoring and switching profiles always saves one.
+TRIGGERS = {
+    "Install": "backup_install",
+    "Update": "backup_install",
+    "Patcher": "backup_install",
+    "Removal": "backup_remove",
+    "Repair": "backup_remove",
+    "Manifest": "backup_edit",
+    "Launch": "backup_launch",
+}
+
+
+def wanted(lib, reason):
+    key = TRIGGERS.get(reason.split(" ")[0])
+    return lib.pref(key) if key else True
+
+
+def automatic(lib, reason, extras=()):
+    return backup(lib, reason, extras) if wanted(lib, reason) else None
+
+
+def fingerprint(lib):
+    """Changes whenever a mod file or the load order does."""
+    digest = sha256(lib.raw or b"")
+    for n in sorted(lib.folders):
+        for path in sorted(walk(lib.folders[n])):
+            stat = path.stat()
+            digest.update(
+                f"{path.relative_to(lib.mods)}|{stat.st_size}|{stat.st_mtime_ns}\n".encode(errors="replace")
+            )
+    return digest.hexdigest()
+
+
+def before_launch(lib):
+    """Save a snapshot when the setup changed since the last one made here."""
+    if not lib.pref("backup_launch"):
+        return None
+    state = fingerprint(lib)
+    if state == lib.config.get("launch_state"):
+        return None
+    path = automatic(lib, "Launch")
+    lib.config["launch_state"] = state
+    lib.save()
+    return path
+
+
+def saved_settings(path):
+    """The game settings inside a snapshot, if it has them."""
+    with zipfile.ZipFile(path) as z:
+        return z.read(GAME_SETTINGS) if GAME_SETTINGS in z.namelist() else None
 
 
 def safe_parent(lib, path):
@@ -246,7 +316,7 @@ class Plan:
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
         remove = set(remove)
         if activate is None:
-            activate = lib.config.get("activate", True)
+            activate = lib.pref("activate")
         if not remove <= set(lib.folders) | set(lib.broken):
             raise ValueError("Unknown folder")
         if remove.intersection(SYSTEM):
@@ -260,7 +330,7 @@ class Plan:
                 reason = "Update"
             if changed:
                 reason += " " + (changed[0] if len(changed) == 1 else f"{len(changed)} mods")
-            backup(lib, reason, remove.intersection(lib.broken))
+            automatic(lib, reason, remove.intersection(lib.broken))
             mapping = {lib.mods / n: None for n in remove}
             mapping.update({lib.mods / n: p for n, p in self.mods.items()})
             for rel, p in self.files.items():

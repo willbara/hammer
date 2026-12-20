@@ -70,12 +70,8 @@ class BrowserLinks:
 
     def receive_link(self, url):
         if self.closing:
-            self.closing = False
-            self.show()
-        if self.isMinimized():
-            self.showNormal()
-        self.raise_()
-        self.activateWindow()
+            self.closing = self.quitting = self.restarting = False
+        self.show_window()
         if not url:
             return
         if self.download_panel and self.download_panel.accept_link(url):

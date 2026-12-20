@@ -36,6 +36,28 @@ def host_env():
     return env
 
 
+def command():
+    """How to start this copy of Hammer."""
+    if exe := os.getenv("APPIMAGE"):
+        return [exe]
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).with_name("app.py").absolute())]
+
+
+def relaunch():
+    env = {k: v for k, v in host_env().items() if not k.startswith("_PYI")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    subprocess.Popen(
+        command(),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 def game_running():
     """Wine names each process after its executable."""
     for path in Path("/proc").glob("[0-9]*/comm"):

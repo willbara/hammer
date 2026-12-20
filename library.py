@@ -10,7 +10,9 @@ from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
-VERSION = "1.7"
+from options import PREFS, accepts
+
+VERSION = "1.8"
 HOME = Path.home()
 SERVO = HOME / ".config/Servo-Modquisitor"
 DATA = HOME / "Downloads/Servo-Modquisitor-2"
@@ -277,7 +279,7 @@ class Library:
             / "compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/user_settings.config"
         )
         self.catalog = {}
-        self.lang = self.config.get("language", "en")
+        self.lang = self.pref("language")
         self.errors = []
         for filename in (DB, RULES):
             obj = load(self.source(filename))
@@ -328,6 +330,11 @@ class Library:
 
     def save(self):
         dump(self.root / "settings.json", self.config)
+
+    def pref(self, key):
+        """A preference, or its default when the settings file holds something unusable."""
+        value = self.config.get(key)
+        return value if accepts(key, value) else PREFS[key][0]
 
     def info(self, n):
         info = dict(self.catalog.get(n, {}), **self.meta.get(n, {}))
@@ -401,6 +408,18 @@ class Library:
         return ""
 
     def update(self, n):
+        """Whether an update should be offered."""
+        return self.newer(n) and not self.ignored(n)
+
+    def ignored(self, n):
+        """Why updates for a mod stay quiet: Pinned, Skipped or an empty string."""
+        record = self.meta.get(n, {})
+        if record.get("pinned"):
+            return "Pinned"
+        skipped = record.get("skipped")
+        return "Skipped" if skipped and skipped == self.latest.get(n, {}).get("version") else ""
+
+    def newer(self, n):
         if n in CORE and not self.core_installed(n):
             return False
         item = self.latest.get(n, {})

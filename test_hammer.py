@@ -1,7 +1,10 @@
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,16 +12,20 @@ from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QWidget
 
 import design
+import desktop
 import manifest
+import options
+import prefs
 import storage
 from app import PAGES, Hammer
 from library import DB, NEXUS, ORDER, RULES, Library, dump
+from nexus_downloads import downloads_dir
 from online import choose_file, parse_link
 from pages import edited, entries
 from thumbs import source
@@ -1382,7 +1389,7 @@ class Fixture(unittest.TestCase):
         w.lib.settings = path.parent.parent / "u.config"
         with patch.object(w, "alert") as alert:
             w.after_game()
-            self.assertIn("First Mod", alert.call_args.args[1])
+            self.assertIn("First Mod", alert.call_args.args[2])
         self.running.return_value = False
         w.watch_game()
         self.assertIn("Launch modded", [x.text() for x in w.play.findChildren(QLabel)])
@@ -1602,10 +1609,10 @@ class Fixture(unittest.TestCase):
             patch.object(w, "isActiveWindow", return_value=True) as active,
             patch.object(w, "receive_link") as opened,
         ):
-            w.alert("Title", "Seen")
+            w.alert("notify_game", "Title", "Seen")
             self.assertFalse(w.notices)
             active.return_value = False
-            w.alert("-Title", "Body")
+            w.alert("notify_game", "-Title", "Body")
             for _ in range(60):
                 QTest.qWait(20)
                 if not w.notices:
@@ -1668,3 +1675,381 @@ class Fixture(unittest.TestCase):
             w.close_commands()
             w.refresh_outside()
             reload.assert_called_once()
+
+    def click(self, w, name, kind=QPushButton):
+        """Click the visible control with this name or text."""
+        self.app.processEvents()
+        for b in w.findChildren(kind):
+            if b.isVisible() and name in (b.text().strip(), b.accessibleName()):
+                b.click()
+                self.app.processEvents()
+                return b
+        self.fail("No visible control named " + name)
+
+    def update_for(self, w, n, version):
+        w.lib.meta[n] = {"version": "1.0", "url": NEXUS + "123"}
+        w.lib.latest[n] = {"version": version, "file_id": 5}
+
+    def test_unusable_preferences_fall_back(self):
+        config = {"limit": True, "scale": 101, "cards": "Huge", "accent": "red", "notify": 1, "date": None}
+        self.l.config.update(config)
+        for key in config:
+            self.assertEqual(self.l.pref(key), options.PREFS[key][0], key)
+        self.l.config.update(limit=3, scale=125)
+        self.assertEqual((self.l.pref("limit"), self.l.pref("scale")), (3, 125))
+        for key, (default, _) in options.PREFS.items():
+            self.assertTrue(options.accepts(key, default), key)
+
+    def test_settings_file(self):
+        w = self.window()
+        w.lib.config.update(
+            remember_key=True, download_dir="/private", limit=4, cards="Large", accent="#65c9a4"
+        )
+        out = self.root / "mine.json"
+        with patch.object(w, "pick_path", return_value=str(out)):
+            w.export_prefs()
+        saved = json.loads(out.read_text())
+        self.assertEqual(
+            saved[prefs.FORMAT], {"thumbnails": False, "limit": 4, "cards": "Large", "accent": "#65c9a4"}
+        )
+        self.assertNotIn(str(self.root), out.read_text())
+        with patch.object(w, "confirm", return_value=True):
+            w.reset_prefs()
+        self.assertEqual(w.lib.pref("limit"), 15)
+        for key in ("game", "data", "remember_key", "download_dir"):
+            self.assertIn(key, w.lib.config)
+        saved[prefs.FORMAT].update(game="/elsewhere", after_launch="explode")
+        out.write_text(json.dumps(saved))
+        with (
+            patch.object(w, "pick_path", return_value=str(out)),
+            patch.object(w, "confirm", return_value=True),
+        ):
+            w.import_prefs()
+        self.assertEqual((w.lib.pref("limit"), w.lib.pref("cards")), (4, "Large"))
+        self.assertEqual(w.lib.config["game"], str(self.game))
+        self.assertEqual(w.lib.pref("after_launch"), "stay")
+        out.write_text("[1]")
+        with patch.object(w, "pick_path", return_value=str(out)), self.assertRaises(ValueError):
+            w.import_prefs()
+
+    def test_pin_and_skip_updates(self):
+        w = self.window()
+        self.update_for(w, "First", "2.0")
+        self.assertTrue(w.lib.update("First"))
+        w.go("Updates")
+        {t: f for t, f, _ in w.ignore_actions("First")}["Skip 2.0"]()
+        self.assertFalse(w.lib.update("First"))
+        self.assertEqual(Library(self.cfg).meta["First"]["skipped"], "2.0")
+        self.click(w, "Offer 2.0 again")
+        self.assertTrue(w.lib.update("First"))
+        {t: f for t, f, _ in w.ignore_actions("First")}["Skip 2.0"]()
+        w.lib.latest["First"]["version"] = "2.1"
+        self.assertTrue(w.lib.update("First"), "a newer release shows again")
+        {t: f for t, f, _ in w.ignore_actions("First")}["Pin this version"]()
+        w.lib.latest["First"]["version"] = "3.0"
+        self.assertFalse(w.lib.update("First"))
+        self.click(w, "Unpin")
+        self.assertTrue(w.lib.update("First"))
+
+    def test_pinned_core_component(self):
+        w = self.window()
+        (self.game / "binaries/mod_loader").touch()
+        w.lib.meta["dmf"] = {"version": "1.0", "pinned": True}
+        w.lib.latest["dmf"] = {"version": "2.0", "file_id": 5}
+        w.go("Updates")
+        texts = [x.text() for x in w.content.findChildren(QLabel)]
+        self.assertTrue(any("Pinned" in t for t in texts))
+        self.assertFalse(
+            any(b.accessibleName() == "Update Darktide Mod Framework" for b in w.findChildren(QCheckBox))
+        )
+
+    def snapshots(self):
+        return sorted(p.stem.split(" ", 2)[-1] for p in (self.cfg / "backups").glob("*.zip"))
+
+    def test_backup_triggers(self):
+        self.l.config.update(backup_remove=False)
+        storage.Plan().install(self.l, remove=["Third"], reason="Removal")
+        self.assertEqual(self.snapshots(), [])
+        self.assertNotIn("Third", self.l.folders)
+        plan = storage.Plan()
+        plan.add(self.mods / "Second")
+        plan.install(self.l)
+        self.assertEqual(self.snapshots(), ["Update Second"])
+        self.l.config.update(backup_install=False, backup_edit=False)
+        self.assertIsNone(storage.automatic(self.l, "Manifest"))
+        storage.restore(self.l, next((self.cfg / "backups").glob("*.zip")))
+        self.assertIn("Restore", self.snapshots(), "restoring always saves one")
+
+    def test_backup_size_limit(self):
+        folder = self.cfg / "backups"
+        folder.mkdir(parents=True)
+        for day in range(1, 6):
+            (folder / f"2026-01-0{day} 10.00.00.000000 Install.zip").write_bytes(b"x" * 1024 * 1024)
+        (folder / "2025-01-01 10.00.00.000000 Manual.zip").write_bytes(b"x" * 1024 * 1024)
+        with patch.dict(options.PREFS, backup_size=(0, (0, 1, 3))):
+            self.l.config["backup_size"] = 3
+            storage.prune(self.l)
+            self.assertEqual(len(self.snapshots()), 4)
+            (folder / "2026-01-06 10.00.00.000000 Install.zip").write_bytes(b"x" * 4 * 1024 * 1024)
+            self.l.config["backup_size"] = 1
+            storage.prune(self.l)
+        left = sorted(p.name[:10] for p in folder.glob("*.zip"))
+        self.assertEqual(left, ["2025-01-01", "2026-01-06"], "the newest and manual ones stay")
+
+    def test_backup_before_launch_only_after_changes(self):
+        self.assertIsNone(storage.before_launch(self.l))
+        self.l.config["backup_launch"] = True
+        self.assertTrue(storage.before_launch(self.l))
+        self.assertIsNone(storage.before_launch(self.l))
+        (self.mods / "First/extra.lua").write_text("return 1")
+        self.assertTrue(storage.before_launch(self.l))
+
+    def test_game_settings_in_backups(self):
+        settings = self.root / "user_settings.config"
+        settings.write_text("volume = 1\n")
+        w = self.window()
+        w.lib.settings = settings
+        storage.backup(w.lib)
+        plain = next((self.cfg / "backups").glob("*.zip"))
+        self.assertIsNone(storage.saved_settings(plain))
+        plain.unlink()
+        w.lib.config["backup_settings"] = True
+        path = storage.backup(w.lib)
+        for answer, expected in ((1, "volume = 2\n"), (2, "volume = 1\n")):
+            settings.write_text("volume = 2\n")
+            with patch.object(w, "decision", return_value=answer):
+                w.restore(path)
+            self.assertEqual(settings.read_text(), expected)
+        kept = list((self.cfg / "settings-backups").glob("*.config"))
+        self.assertEqual([p.read_text() for p in kept], ["volume = 2\n"])
+
+    def test_notification_switches(self):
+        w = self.window()
+        with (
+            patch("health.QApplication.platformName", return_value="wayland"),
+            patch("health.shutil.which", return_value="/usr/bin/notify-send"),
+            patch("health.QProcess") as process,
+            patch.object(w, "isActiveWindow", return_value=False),
+        ):
+            w.lib.config["notify_updates"] = False
+            w.alert("notify_updates", "a", "b")
+            process.assert_not_called()
+            w.alert("notify_game", "a", "b")
+            process.assert_called_once()
+            w.lib.config["notify"] = False
+            w.alert("notify_game", "a", "b")
+            process.assert_called_once()
+
+    def test_download_folder_and_clearing(self):
+        folder = self.root / "incoming"
+        folder.mkdir()
+        w = self.window()
+        w.config("download_dir", str(folder))
+        self.assertEqual(downloads_dir(w.lib), folder)
+        inside, outside = folder / "new.zip", self.root / "other.zip"
+        for path, n in ((inside, "New"), (outside, "Other")):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(f"{n}/{n}.mod", "return {}")
+        with (
+            patch.object(w, "review_install", return_value=True),
+            patch("app.QFile.moveToTrash", return_value=(True, "")) as trash,
+        ):
+            w.install([inside])
+            trash.assert_not_called()
+            w.config("clear_archives", True)
+            w.install([inside, outside])
+            trash.assert_called_once_with(str(inside))
+            trash.reset_mock()
+
+            def partly(plan, *_):
+                plan.mods.pop("New")
+                return True
+
+            both = folder / "both.zip"
+            with zipfile.ZipFile(both, "w") as z:
+                z.writestr("New/New.mod", "return {}")
+                z.writestr("More/More.mod", "return {}")
+            with patch.object(w, "review_install", side_effect=partly):
+                w.install([both])
+            trash.assert_not_called()
+        folder.rename(self.root / "gone")
+        self.assertNotEqual(downloads_dir(w.lib), folder)
+
+    def test_opening_page(self):
+        dump(self.cfg / "settings.json", {**self.l.config, "start_page": "Updates"})
+        self.assertEqual(self.window().page, "Updates")
+        dump(
+            self.cfg / "settings.json", {**self.l.config, "start_page": "Last used", "last_page": "Profiles"}
+        )
+        w = self.window()
+        self.assertEqual(w.page, "Profiles")
+        w.go("Issues")
+        w.close()
+        self.assertEqual(Library(self.cfg).config["last_page"], "Issues")
+
+    def test_start_minimised(self):
+        w = Hammer(self.cfg)
+        self.addCleanup(w.close)
+        w.lib.config["start_small"] = True
+        with patch("presence.tray_available", return_value=False):
+            w.begin()
+            self.assertTrue(w.isMinimized())
+        w.begin(links=True)
+        w.show_window()
+        self.assertTrue(w.isVisible() and not w.isMinimized())
+
+    def test_tray_keeps_hammer_running(self):
+        w = Hammer(self.cfg)
+        w.lib.config.update(tray=True, start_small=True)
+        with (
+            patch("presence.tray_available", return_value=True),
+            patch("presence.QApplication.quit") as leave,
+        ):
+            w.begin()
+            self.assertFalse(w.isVisible())
+            w.receive_link("")
+            self.assertTrue(w.isVisible())
+            w.close()
+            self.app.processEvents()
+            self.assertFalse(w.isVisible())
+            leave.assert_not_called()
+            # A question asked from the tray has to be visible.
+            w.toggle(["First"], False)
+            seen = []
+            QTimer.singleShot(100, lambda: (seen.append(w.isVisible()), w.steps[-1].reject()))
+            w.from_tray(lambda: w.launch(True))
+            self.assertEqual(seen, [True])
+            w.undo()
+            w.hide()
+            w.quit_app()
+            self.app.processEvents()
+            leave.assert_called_once()
+        w.lib.config["tray"] = False
+        w.set_tray()
+        self.assertTrue(QApplication.quitOnLastWindowClosed())
+        w.close()
+
+    def test_launch_preferences(self):
+        w = self.window()
+        w.lib.config.update(launch="vanilla", launch_warn=False)
+        w.redraw()
+        main = next(b for b in w.rail_buttons if b.objectName() == "railLaunch")
+        self.assertEqual(main.accessibleName(), "Launch vanilla")
+        self.assertTrue(w.lib.issues())
+        with (
+            patch.object(w, "change_patch", return_value=True) as patcher,
+            patch.object(w, "confirm") as ask,
+            patch("pages.desktop.open_target") as opened,
+        ):
+            main.click()
+            patcher.assert_called_once_with(False)
+            w.launch(True)
+            ask.assert_not_called()
+            self.assertEqual(opened.call_count, 2)
+            w.lib.config["launch_warn"] = True
+            ask.return_value = False
+            w.launch(True)
+            self.assertEqual(opened.call_count, 2)
+        done = opened.call_args[0][2]
+        with patch.object(w, "put_away") as away, patch.object(w, "quit_app") as leave:
+            done()
+            away.assert_not_called()
+            w.lib.config["after_launch"] = "minimise"
+            done()
+            away.assert_called_once()
+            w.lib.config["after_launch"] = "quit"
+            done()
+            leave.assert_called_once()
+            w.toggle(["First"], False)
+            done()
+            leave.assert_called_once()  # Pending changes keep it open.
+            self.assertEqual(away.call_count, 2)
+        w.undo()
+
+    def test_settings_search(self):
+        w = self.window()
+        w.go("Settings")
+        w.search.setText("archives trash")
+        QTest.qWait(160)
+        panels = [p for p in w.content.findChildren(QWidget, "panel") if p.isVisible()]
+        self.assertEqual(len(panels), 1)
+        self.assertIn("Clear installed archives", [x.text() for x in panels[0].findChildren(QLabel)])
+        self.assertTrue(w.search.hasFocus() or w.search.text())
+        w.search.setText("zzzz")
+        QTest.qWait(160)
+        self.assertIn("No matching settings", [x.text() for x in w.content.findChildren(QLabel)])
+        self.click(w, "Appearance")
+        self.assertEqual((w.pref_tab, w.search.text()), ("Appearance", ""))
+        for tab in prefs.TABS:  # Each setting is drawn and changes without an error.
+            w.switch_preferences(tab)
+            for i in range(len(w.content.findChildren(design.Switch))):
+                w.content.findChildren(design.Switch)[i].click()
+                self.app.processEvents()
+
+    def test_panels_have_icons(self):
+        w = self.window()
+        for page, tabs in (("Settings", prefs.TABS), ("Game tools", [""]), ("Backups", [""])):
+            for tab in tabs:
+                w.pref_tab = tab or w.pref_tab
+                w.go(page)
+                for panel in w.content.findChildren(QWidget, "panel"):
+                    marks = [x for x in panel.findChildren(QLabel) if not x.pixmap().isNull()]
+                    self.assertTrue(marks, [x.text() for x in panel.findChildren(QLabel)])
+
+    def test_card_sizes_black_theme_and_motion(self):
+        w = self.window()
+        w.resize(1280, 800)
+        columns = []
+        for size in ("Small", "Medium", "Large"):
+            w.config("cards", size)
+            w.redraw()
+            self.app.processEvents()
+            columns.append(w.content.findChild(design.Tiles).cols)
+        self.assertEqual(columns, sorted(columns, reverse=True))
+        self.assertGreater(columns[0], columns[2])
+        w.config("black", True)
+        w.redraw()
+        self.assertIn("background:#000000", self.app.styleSheet())
+        w.config("black", False)
+        w.redraw()
+        self.assertNotIn("background:#000000", self.app.styleSheet())
+        w.config("calm", True)
+        w.details("First")
+        self.assertEqual(w.motion.state(), w.motion.State.Stopped)
+
+    def test_scale_applies_without_leaking(self):
+        dump(self.cfg / "settings.json", {"scale": 150})
+        script = (
+            "import os, sys; from pathlib import Path; import presence\n"
+            "app = presence.scaled_application(Path(sys.argv[1]), ['x'])\n"
+            "print(app.devicePixelRatio(), os.environ.get('QT_SCALE_FACTOR'))"
+        )
+        env = {k: v for k, v in os.environ.items() if k != "QT_SCALE_FACTOR"}
+        for extra, expected in (({}, "1.5 None"), ({"QT_SCALE_FACTOR": "2"}, "3.0 2")):
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(self.cfg)],
+                env={**env, **extra},
+                cwd=Path(__file__).parent,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(result.stdout.strip(), expected)
+
+    def test_restart_offer(self):
+        w = self.window()
+        w.config("scale", 125)
+        w.pref_tab = "Appearance"
+        w.go("Settings")
+        with patch.object(w, "close", return_value=True) as close:
+            self.click(w, "Restart now")
+            close.assert_called_once()
+            self.assertTrue(w.restarting)
+        w.quitting = w.restarting = False
+        with (
+            patch.dict(os.environ, {"APPIMAGE": "/x/Hammer", "_PYI_HOME": "1"}),
+            patch("desktop.subprocess.Popen") as run,
+        ):
+            desktop.relaunch()
+        self.assertEqual(run.call_args[0][0], ["/x/Hammer"])
+        self.assertNotIn("_PYI_HOME", run.call_args[1]["env"])

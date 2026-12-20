@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 import design as d
 from design import box, btn, icon, label, line, row
+from nexus_downloads import downloads_dir
 
 
 class Sheet(QWidget):
@@ -79,6 +80,8 @@ class Sheet(QWidget):
         self.setGeometry(ui.stage.rect())
         self.show()
         self.raise_()
+        if ui.summon:
+            ui.show_window()
         focus = self.inner.findChild(QLineEdit) or self.inner.findChild(QPushButton)
         if focus:
             focus.setFocus()
@@ -323,6 +326,8 @@ class Panels:
         dlg, l = self.dialog(title, 670)
         initial = Path(start or Path.home()).expanduser()
         filename = QLineEdit(initial.name if save else "")
+        patterns = re.findall(r"\*\.[\w.]+", filters)
+        suffix = patterns[0][1:] if patterns else ""
         location = QLineEdit()
         model = QFileSystemModel(dlg)
         model.setReadOnly(True)
@@ -376,7 +381,7 @@ class Panels:
                 name = filename.text().strip()
                 if not name or Path(name).name != name:
                     return error.setText("Enter a filename.")
-                path = root / (name if name.lower().endswith(".zip") else name + ".zip")
+                path = root / (name if name.lower().endswith(suffix) else name + suffix)
                 if path.exists() and not self.confirm("Replace export", f"Replace {path.name}?"):
                     return
                 paths = [path]
@@ -418,7 +423,7 @@ class Panels:
         )
         bar = row(btn("Home", lambda: navigate(Path.home()), "folder", "flat"))
         for text, path in [
-            ("Downloads", Path.home() / "Downloads"),
+            ("Downloads", downloads_dir(self.lib)),
             ("Game", self.lib.game),
             ("Hammer", self.lib.root),
         ]:
@@ -432,7 +437,6 @@ class Panels:
             )
         )
         bar.addWidget(hidden)
-        patterns = re.findall(r"\*\.[\w.]+", filters)
         if patterns and not folder:
 
             def restrict(on):
@@ -496,7 +500,7 @@ class Panels:
         end = QPoint(self.workspace.width() - width, 0)
         if not inline:
             self.inspector.setGeometry(end.x(), 0, width, self.workspace.height())
-        if animate:
+        if animate and not self.lib.pref("calm"):
             self.motion.setStartValue(QPoint(self.workspace.width(), 0))
             self.motion.setEndValue(end)
             self.motion.start()
@@ -580,6 +584,7 @@ class Panels:
                     lib.declared.get(n) if installed and lib.declared.get(n) != lib.version(n) else "",
                 ),
                 ("Load order", str(lib.order.index(n) + 1) if n in lib.order else ""),
+                ("Updates", lib.ignored(n) if installed else ""),
             ]:
                 if not value:
                     continue
@@ -663,8 +668,10 @@ class Panels:
                     add(links, "View Nexus page", "link", lambda: self.web(info["url"]))
                     if installed:
                         add(links, "Check for updates", "refresh", lambda: self.check_updates([n]))
+                        for text, fn, key in self.ignore_actions(n):
+                            add(links, text, key, fn)
                     add(links, "Download files", "download", lambda: self.get_files(n), True)
-                    if lib.config.get("thumbnails", True):
+                    if lib.pref("thumbnails"):
                         add(links, "Refresh thumbnail", "photo", lambda: self.refresh_thumb(n))
                 if info.get("source_code_url"):
                     add(links, "Source code", "code", lambda: self.web(info["source_code_url"]))

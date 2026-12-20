@@ -13,8 +13,10 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
 
+import design as d
 from design import box, btn, label, row
 from desktop import host_env, nxm_handler
+from nexus_downloads import downloads_dir
 
 KEYS = "https://www.nexusmods.com/settings/api-keys"
 # Use an application reference issued to Hammer by Nexus, never another client's identity.
@@ -123,7 +125,7 @@ class Account:
 
     def check_if_due(self, periods=(("Every launch", 0), ("Daily", 86400), ("Weekly", 604800))):
         c = self.lib.config
-        period = dict(periods).get(c.get("check"))
+        period = dict(periods).get(self.lib.pref("check"))
         if period is not None and time.time() - c.get("last_check", 0) > period:
             self.check_updates(automatic=True)
 
@@ -159,7 +161,7 @@ class Account:
         self.recheck_timer.start(30 * 60 * 1000)
         if self.lib.config.get("remember_key"):
             QTimer.singleShot(
-                0, lambda: self.authenticate(restore=True) if not self.job and self.isVisible() else None
+                0, lambda: self.authenticate(restore=True) if not self.job and not self.closing else None
             )
 
     def cancel_sso(self):
@@ -261,7 +263,9 @@ class Account:
             frame = QWidget()
             frame.setObjectName("panel")
             form = box(QVBoxLayout, frame, 18, 13)
-            form.addWidget(label("Log in to Nexus Mods", "head"))
+            form.addLayout(
+                row(d.glyph("login", d.ACCENT, 20), label("Log in to Nexus Mods", "head"), None, space=13)
+            )
             if self.login_error:
                 error = label(self.login_error, "", True)
                 error.setStyleSheet("color:#ff9f84")
@@ -320,20 +324,27 @@ class Account:
                 options.addWidget(btn("Forget", self.logout))
             form.addLayout(options)
             self.stack.addWidget(frame)
+        self.update_prefs()
         self.section("Downloads")
-        self.pref_toggle(
-            "thumbnails",
-            "Nexus images and details",
-            "Load public covers, popularity and requirements. Covers are cached on this computer.",
-            True,
+        chosen = downloads_dir(self.lib)
+        self.panel(
+            "Download folder",
+            str(chosen).replace("/", "/\u200b") + "\nHammer looks here for archives you download by hand.",
+            [
+                *(
+                    [btn("", lambda: self.choose_downloads(True), "undo", "", "Use the default folder")]
+                    if self.lib.config.get("download_dir")
+                    else []
+                ),
+                btn("Choose", self.choose_downloads, "folder"),
+            ],
+            "folder",
         )
-        self.pref_choice(
-            "check",
-            "Check for updates",
-            "Automatic checks run after a saved login is verified.",
-            {s: s for s in ("Manual", "Every launch", "Daily", "Weekly")},
-            "Manual",
-            "clock",
+        self.pref_toggle(
+            "clear_archives",
+            "Clear installed archives",
+            "Move archives from the download folder to the trash once everything in them is installed.",
+            "trash",
         )
         registered = nxm_handler() == "hammer.desktop"
         self.panel(
@@ -342,5 +353,5 @@ class Account:
             if registered
             else "Register Hammer for nxm links on this desktop. Only Darktide files are supported.",
             [btn("Register again" if registered else "Register NXM", lambda: self.shortcut(True), "link")],
-            "check" if registered else "download",
+            "check" if registered else "link",
         )

@@ -327,7 +327,7 @@ class Online(Account):
                     parts.append(
                         datetime.fromtimestamp(i["uploaded_timestamp"])
                         .astimezone()
-                        .strftime(self.lib.config.get("date", "%Y-%m-%d"))
+                        .strftime(self.lib.pref("date"))
                     )
                 if i.get("size_in_bytes"):
                     parts.append(f"{i['size_in_bytes'] / 1048576:.1f} MB")
@@ -442,7 +442,7 @@ class Online(Account):
                 return Approvals(
                     self, [(n, m, f, {}, info) for n, m, f, params, info in items], str(result)
                 ).run()
-            self.alert("Downloads are ready", "Review the installation in Hammer.")
+            self.alert("notify_downloads", "Downloads are ready", "Review the installation in Hammer.")
             try:
                 self.install(*result, extras)
             finally:
@@ -606,6 +606,7 @@ class Online(Account):
             updates = len(waiting)
             if automatic and updates:
                 self.alert(
+                    "notify_updates",
                     f"{updates} mod update{'s' * (updates != 1)} available",
                     ", ".join(waiting[:4]) + (f" and {updates - 4} more" if updates > 4 else ""),
                 )
@@ -639,6 +640,62 @@ class Online(Account):
     def update_item(self, n):
         latest = self.lib.latest[n]
         return n, nxid(self.lib.info(n)["url"]), latest["file_id"], {}, latest
+
+    def set_ignored(self, n, text, **values):
+        """Remember a pinned mod or a skipped version with the mod's other notes."""
+        entry = self.lib.meta.setdefault(n, {})
+        for key, value in values.items():
+            if value:
+                entry[key] = value
+            else:
+                entry.pop(key, None)
+        self.write_meta()
+        self.notify(text)
+
+    def ignore_actions(self, n):
+        """Menu entries that decide whether updates for one mod are offered."""
+        lib, title = self.lib, self.lib.title(n)
+        version = lib.latest.get(n, {}).get("version", "")
+        state = lib.ignored(n)
+        if state == "Pinned":
+            return [
+                (
+                    "Unpin",
+                    lambda: self.set_ignored(n, f"Offering updates for {title} again", pinned=0),
+                    "unpin",
+                )
+            ]
+        items = [
+            (
+                "Pin this version",
+                lambda: self.set_ignored(n, f"Pinned {title}. Its updates stay quiet.", pinned=True),
+                "pin",
+            )
+        ]
+        if state:
+            items.insert(
+                0,
+                (
+                    "Offer " + version + " again",
+                    lambda: self.set_ignored(n, f"Offering {title} {version} again", skipped=""),
+                    "undo",
+                ),
+            )
+        elif lib.newer(n):
+            items.insert(
+                0,
+                (
+                    "Skip " + version,
+                    lambda: self.set_ignored(
+                        n, f"Skipped {title} {version}. Newer releases will show.", skipped=version
+                    ),
+                    "skip",
+                ),
+            )
+        return items
+
+    def ignore_button(self, n):
+        return btn("", lambda: self.menu(self.ignore_actions(n)), "more", "", "Update options")
 
     def set_core_version(self, n):
         version, ok = self.ask_text(self.lib.title(n), "Installed version", text=self.lib.version(n))
@@ -674,7 +731,10 @@ class Online(Account):
             )
         elif version:
             status += "     ·     Nexus   " + version
-            if lib.update(n):
+            if lib.newer(n) and lib.ignored(n):
+                status = f"{current}   →   {version}     ·     {lib.ignored(n)}"
+                glyph = "pin" if lib.ignored(n) == "Pinned" else "skip"
+            elif lib.newer(n):
                 status = f"{current}   →   {version}     ·     Update available"
                 glyph = "updates"
                 if choices is not None and f.get("file_id"):
@@ -704,6 +764,8 @@ class Online(Account):
                 btn("", lambda: self.web(NEXUS + str(mid)), "link", "", "Open " + name + " on Nexus"),
             ]
         )
+        if choices is not None and current:
+            actions.append(self.ignore_button(n))
         self.panel(name, status, actions, glyph)
 
     def updates_page(self):
@@ -718,11 +780,7 @@ class Online(Account):
         linked = [n for n in lib.folders if n not in CORE and nxid(lib.info(n).get("url"))]
         summary = [f"{len(linked)} linked mods", "Loader and framework"]
         if last := lib.config.get("last_check"):
-            stamp = (
-                datetime.fromtimestamp(last)
-                .astimezone()
-                .strftime(lib.config.get("date", "%Y-%m-%d") + " at %H:%M")
-            )
+            stamp = datetime.fromtimestamp(last).astimezone().strftime(lib.pref("date") + " at %H:%M")
             summary.append("Last full check   " + stamp)
         else:
             summary.append("No full check yet")
@@ -778,7 +836,9 @@ class Online(Account):
                         w,
                         btn("Changes", lambda n=n: self.changelog(n)),
                         btn("Files", lambda n=n: self.get_files(n), "download"),
+                        self.ignore_button(n),
                     ],
+                    "updates",
                 )
         if choices:
 
@@ -792,9 +852,29 @@ class Online(Account):
                 choice.setAccessibleName("Update " + lib.title(name))
                 choice.toggled.connect(refresh_selection)
             refresh_selection()
+        ignored = [n for n in linked if lib.ignored(n) == "Pinned" or (lib.ignored(n) and lib.newer(n))]
+        if ignored:
+            self.section("Ignored updates")
+            for n in ignored:
+                current = lib.version(n) or "Unknown"
+                if lib.newer(n):
+                    status = f"{current}   →   {lib.latest[n]['version']}"
+                else:
+                    status = "Installed   " + current
+                self.panel(
+                    lib.title(n),
+                    status + "     ·     " + lib.ignored(n),
+                    [
+                        btn(text, fn, key)
+                        for text, fn, key in self.ignore_actions(n)
+                        if key in ("unpin", "undo")
+                    ]
+                    + [btn("Files", lambda n=n: self.get_files(n), "download")],
+                    "pin" if lib.ignored(n) == "Pinned" else "skip",
+                )
         self.section("Linked mods")
         for n in linked:
-            if n in updates:
+            if n in updates or n in ignored:
                 continue
             f = lib.latest.get(n, {})
             current = lib.version(n)
@@ -819,6 +899,7 @@ class Online(Account):
                         "Set installed version",
                     ),
                     btn("Files", lambda n=n: self.get_files(n), "download"),
+                    self.ignore_button(n),
                 ],
                 "check" if listed and current == listed else "issues" if f.get("failed") else "box",
             )

@@ -28,7 +28,12 @@ def save(name):
 for page, _ in PAGES:
     win.go(page)
     save(page.lower().replace(" ", "-"))
-for tab, filename in [("Library", "library-settings"), ("Nexus Mods", "nexus"), ("Locations", "locations")]:
+for tab, filename in [
+    ("Appearance", "appearance"),
+    ("Library", "library-settings"),
+    ("Nexus Mods", "nexus"),
+    ("Locations", "locations"),
+]:
     win.switch_preferences(tab)
     save(filename)
 win.go("Installed")

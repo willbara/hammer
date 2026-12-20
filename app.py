@@ -3,7 +3,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QEvent, QFile, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -43,9 +43,13 @@ from library import (
     release_order,
     version_text,
 )
+from nexus_downloads import downloads_dir
 from online import Online
+from options import SORTS
 from pages import Pages
 from panels import Panels
+from prefs import TABS, Preferences
+from presence import Presence, scaled_application
 from thumbs import Thumbnails
 
 NAVIGATION = [
@@ -61,10 +65,9 @@ NAVIGATION = [
 PAGES = [*NAVIGATION, ("Activity", "history"), ("Settings", "gear")]
 
 
-SORTS = ("Load order", "Name", "Category", "Recently modified")
-
-
-class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health, Commands):
+class Hammer(
+    BrowserLinks, Panels, QMainWindow, Pages, Preferences, Presence, Discover, Online, Health, Commands
+):
     def __init__(self, root=ROOT):
         super().__init__()
         self.setWindowTitle("Hammer")
@@ -85,18 +88,22 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         if "--self-test" in sys.argv:
             self.lib.config.update(thumbnails=False, check="Manual")
         self.page = ("Installed" if self.lib.folders else "Game tools") if self.lib.ready else "Settings"
+        if self.page == "Installed":
+            first = self.lib.pref("start_page")
+            if first == "Last used":
+                first = self.lib.config.get("last_page")
+            self.page = first if first in dict(PAGES) else "Installed"
         self.queries = {}
         self.category = ""
         self.filter = ""
-        saved = self.lib.config.get("sort")
-        self.sort = saved if saved in SORTS else SORTS[0]
+        self.sort = self.lib.pref("sort")
         self.collapsed = set()
         self.selecting = False
         self.selection = set()
         self.notice_timer = QTimer(self)
         self.notice_timer.setSingleShot(True)
         self.notice_timer.timeout.connect(lambda: self.status.hide() if not self.job else None)
-        self.small = self.lib.config.get("collapsed", False)
+        self.small = self.lib.pref("collapsed")
         self.pref_tab = "General"
         self.username = ""
         self.auth_state = "Logged out"
@@ -129,7 +136,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             self.start_watching()
 
     def focus_search(self):
-        if self.page in ("Installed", "Browse"):
+        if self.page in ("Installed", "Browse", "Settings"):
             self.search.setFocus()
             self.search.selectAll()
 
@@ -140,7 +147,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             return self.close_inspector()
         if self.selecting:
             self.select_mode()
-        elif self.page in ("Installed", "Browse"):
+        elif self.page in ("Installed", "Browse", "Settings"):
             self.search.clear()
 
     def log(self, s):
@@ -184,6 +191,13 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         return False
 
     def closeEvent(self, event):
+        if self.tray and not self.quitting and not QApplication.instance().isSavingSession():
+            event.ignore()
+            self.hide()
+            if not self.lib.config.get("tray_seen"):
+                self.config("tray_seen", True)
+                self.alert("", "Hammer is still running", "Use its tray icon to open or quit it.")
+            return
         if self.steps:
             event.ignore()
             self.steps[-1].reject()
@@ -199,13 +213,15 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             self.lib.config["maximized"] = self.isMaximized()
             if not self.isMaximized():
                 self.lib.config["window"] = [self.width(), self.height()]
+            self.lib.config["last_page"] = self.page
             self.lib.save()
         if self.job:
             # The worker stops at its next step, then finish() ends the application.
             self.closing = True
             self.job.stopped = True
             self.hide()
-            event.ignore()
+            return event.ignore()
+        self.leave()
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -234,6 +250,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             if self.page == "Settings":
                 self.pending_action = None
                 self.pending_updates = None
+                self.queries.pop("Settings", None)
             if page != "Browse":
                 self.forget_results()
             self.category = ""
@@ -407,12 +424,16 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             status.setFocusPolicy(Qt.NoFocus)
             self.play_row.addWidget(status)
         else:
-            main = self.rail_item("Launch modded", "play", lambda: self.launch(True), "railLaunch")
+            modes = [
+                ("Launch modded", "play", lambda: self.launch(True)),
+                ("Launch vanilla", "gamepad", lambda: self.launch(False)),
+            ]
+            if self.lib.pref("launch") == "vanilla":
+                modes.reverse()
+            main = self.rail_item(*modes[0], "railLaunch")
             self.play_row.addWidget(main, 1)
             if self.small:
-                self.play_row.addWidget(
-                    self.rail_item("Launch vanilla", "gamepad", lambda: self.launch(False), "railPlain")
-                )
+                self.play_row.addWidget(self.rail_item(*modes[1], "railPlain"))
             else:
                 main.setProperty("split", True)
                 more = self.rail_item("", "down", self.launch_menu, "railMore", "Launch options")
@@ -454,10 +475,10 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             old = self.page_layout.takeAt(0).widget()
             old.hide()
             old.deleteLater()
-        accent = lib.config.get("accent", "#ff8138")
-        if getattr(self, "last_accent", None) != accent:
-            d.theme(accent)
-            self.last_accent = accent
+        accent = lib.pref("accent")
+        if getattr(self, "last_theme", None) != (accent, lib.pref("black")):
+            self.last_theme = accent, lib.pref("black")
+            d.theme(*self.last_theme)
         base = QWidget()
         base.setObjectName("base")
         self.page_layout.addWidget(base)
@@ -563,7 +584,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         dot = "  •" if self.filter or self.category else ""
         optional = []
         if installed:
-            layout = lib.config.get("layout", "grid")
+            layout = lib.pref("layout")
             optional = [
                 d.segment(
                     [
@@ -705,15 +726,18 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         self.debounce.start(100)
 
     def refill(self):
-        if self.page not in ("Installed", "Browse"):
+        if self.page not in ("Installed", "Browse", "Settings"):
             return
         old = self.area.takeWidget()
         old.deleteLater()
         self.content = QWidget()
         self.stack = box(QVBoxLayout, self.content, (24, 3, 24, 24), 12)
         self.area.setWidget(self.content)
-        self.fill_library()
-        self.fit_library()
+        if self.page == "Settings":
+            self.fill_settings()
+        else:
+            self.fill_library()
+            self.fit_library()
         self.fit_margin()
         self.stack.addStretch()
 
@@ -752,7 +776,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             }.get(self.filter):
                 return False
             fields = [i.get("name") or l.title(n), n]
-            if not l.config.get("name_only"):
+            if not l.pref("name_only"):
                 fields += [i.get(k, "") for k in ("author", "notes", "url")] + [cat]
             return not q or q in " ".join(str(v) for v in fields if v).casefold()
 
@@ -790,7 +814,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         elif not installed:
             self.catalog_rows(names)
         else:
-            compact = l.config.get("layout") == "list"
+            compact = l.pref("layout") == "list"
             for title, state in [("Enabled", True), ("Disabled", False)]:
                 group = [n for n in names if (n in l.enabled) == state]
                 if not group:
@@ -817,7 +841,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
                 if not collapsed:
                     cards = [d.Card(self, n, compact) for n in group]
                     self.cards.extend(cards)
-                    self.stack.addWidget(d.Tiles(cards, compact))
+                    self.stack.addWidget(d.Tiles(cards, compact, l.pref("cards")))
                     self.stack.addSpacing(3)
 
         if installed and self.selecting:
@@ -1128,7 +1152,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
     def files(self):
         paths = self.pick_path(
             "Install mods",
-            str(Path.home() / "Downloads"),
+            str(downloads_dir(self.lib)),
             "Archives (*.zip *.7z *.rar *.tar *.tar.gz *.tgz);;All files (*)",
             multiple=True,
         )
@@ -1155,7 +1179,13 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         dlg, layout = self.dialog("Review installation", 630)
         layout.addWidget(
             label(
-                "Only install files you trust. Hammer backs up your mods first. Replacing a folder overwrites any local edits.",
+                "Only install files you trust. "
+                + (
+                    "Hammer backs up your mods first."
+                    if storage.wanted(self.lib, "Install")
+                    else "Automatic backups before installing are off."
+                )
+                + " Replacing a folder overwrites any local edits.",
                 "muted",
                 True,
             )
@@ -1203,7 +1233,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             hint.setStyleSheet("color:" + d.ACCENT)
             layout.addWidget(hint)
         active = QCheckBox("Enable newly installed mods")
-        active.setChecked(self.lib.config.get("activate", True))
+        active.setChecked(self.lib.pref("activate"))
         if set(rows) - set(self.lib.folders):
             layout.addWidget(active)
         layout.addLayout(
@@ -1263,6 +1293,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             known = {**(versions or {}), **mapped}
             if versions and len(versions) == 1 and len(plan.mods) == 1:
                 known = {next(iter(plan.mods)): next(iter(versions.values()))}
+            offered = set(plan.mods)
             activate = self.review_install(plan, known, extras)
             if activate is None:
                 return
@@ -1280,10 +1311,26 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
                         entry.pop("version_source", None)
                         entry.update(record)
                 dump(self.lib.root / "metadata.json", self.lib.meta)
+        cleared = self.clear_archives(paths) if offered == set(plan.mods) else 0
         self.reload()
         self.go("Installed")
-        self.notify("Installed " + ", ".join(list(plan.mods) + list(plan.rules) + list(plan.files))[:130])
+        self.notify(
+            "Installed "
+            + ", ".join(list(plan.mods) + list(plan.rules) + list(plan.files))[:130]
+            + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
+        )
         self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))
+
+    def clear_archives(self, paths):
+        """Move installed archives out of the download folder. They can be recovered from the trash."""
+        if not self.lib.pref("clear_archives"):
+            return 0
+        folder = downloads_dir(self.lib).resolve()
+        return sum(
+            QFile.moveToTrash(str(p))[0]
+            for p in paths
+            if p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(folder)
+        )
 
     def remove(self, names):
         names = set(names)
@@ -1296,10 +1343,16 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             if needed
             else ""
         )
+        saved = storage.wanted(self.lib, "Removal")
+        question = (
+            "Back up and remove these folders?"
+            if saved
+            else "Permanently delete these folders? Automatic backups before removing are off."
+        )
         if (
             self.confirm(
                 "Remove mods",
-                "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25]) + warning,
+                question + "\n\n" + "\n".join(sorted(names)[:25]) + warning,
                 "Remove",
                 "danger",
             )
@@ -1310,7 +1363,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
             self.selecting = False
             self.redraw()
             self.notify(
-                f"Removed {next(iter(names)) if len(names) == 1 else f'{len(names)} mods'}. Restore from Backups."
+                f"Removed {next(iter(names)) if len(names) == 1 else f'{len(names)} mods'}."
+                + (" Restore from Backups." if saved else "")
             )
 
     def repair(self, n, t):
@@ -1320,13 +1374,14 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
         plan.add(self.lib.mods / n)
         if set(plan.mods) != {t}:
             raise ValueError("Multiple mods found. Use Install folder.")
-        if self.confirm("Repair folder", f"Back up {n} and reinstall as {t}?"):
+        action = "Back up" if storage.wanted(self.lib, "Repair") else "Replace"
+        if self.confirm("Repair folder", f"{action} {n} and reinstall as {t}?"):
             plan.install(self.lib, remove=[n], reason="Repair")
             self.redraw()
 
 
 def main():
-    app = QApplication(sys.argv)
+    app = scaled_application(ROOT, sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("Hammer")
     app.setDesktopFileName("hammer")
@@ -1356,8 +1411,8 @@ def main():
             win.fail(value)
 
     sys.excepthook = handler
-    win.show()
     if "--self-test" in sys.argv:
+        win.show()
 
         def test():
             import shutil
@@ -1381,7 +1436,7 @@ def main():
                 for name, _ in PAGES:
                     win.go(name)
                     app.processEvents()
-                for tab in ("Library", "Nexus Mods", "Locations"):
+                for tab in TABS:
                     win.switch_preferences(tab)
                     app.processEvents()
                 win.small = True
@@ -1414,9 +1469,13 @@ def main():
 
         QTimer.singleShot(100, test)
     if "--self-test" not in sys.argv:
+        win.begin(bool(links))
         for link in links:
             win.receive_link(link)
-    return app.exec()
+    code = app.exec()
+    if win.restarting:
+        desktop.relaunch()
+    return code
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLa
 
 import design as d
 from design import box, label
+from prefs import TABS
 
 LIMIT = 9
 LOOSE = 100  # Letters in order, such as "sldpl" for Solo Play. Only used when nothing else matches.
@@ -177,7 +178,7 @@ class Commands:
         ]
         items += [
             (f"{tab} settings", "Page", "gear", lambda t=tab: settings(t), "preferences", False)
-            for tab in ("General", "Library", "Nexus Mods", "Locations")
+            for tab in TABS
         ]
         items += [
             (title, "Action", key, fn, words, False)

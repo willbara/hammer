@@ -1,18 +1,16 @@
 """Management views. All writes follow explicit user actions."""
 
 import json
-import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -39,7 +37,6 @@ from library import (
     RULES,
     SERVO,
     SNAPSHOT_PATHS,
-    VERSION,
     atomic,
     load,
     read,
@@ -48,6 +45,7 @@ from library import (
     validate_rules,
     version_text,
 )
+from nexus_downloads import downloads_dir
 
 
 def entries(text, mod=None):
@@ -113,7 +111,7 @@ class Pages:
         return frame
 
     def section(self, s):
-        w = label(s.upper(), "label")
+        w = label((getattr(self, "section_prefix", "") + s).upper(), "label")
         w.setContentsMargins(2, 10, 0, 0)
         self.stack.addWidget(w)
 
@@ -160,6 +158,7 @@ class Pages:
                     btn("Switch", lambda p=p: self.switch(p), "layers"),
                     btn("", lambda p=p: self.profile_menu(p, False), "more", "", "Profile actions"),
                 ],
+                "layers",
             )
         servo = SERVO / "profiles"
         if servo.is_dir():
@@ -170,14 +169,13 @@ class Pages:
                         p.name,
                         "Copy this profile into Hammer. The original stays in place.",
                         [btn("Import copy", lambda p=p: self.import_servo(p), "download")],
+                        "layers",
                     )
 
     def date_size(self, path):
         stat = path.stat()
         return (
-            datetime.fromtimestamp(stat.st_mtime)
-            .astimezone()
-            .strftime(self.lib.config.get("date", "%Y-%m-%d") + "   %H:%M")
+            datetime.fromtimestamp(stat.st_mtime).astimezone().strftime(self.lib.pref("date") + "   %H:%M")
             + f"     ·     {stat.st_size / 1048576:.2f} MB"
         )
 
@@ -343,6 +341,7 @@ class Pages:
                     btn("Restore all", lambda p=p: self.restore(p), "backup"),
                     btn("", lambda p=p: self.delete_backup(p), "trash", "", "Delete snapshot"),
                 ],
+                "archive",
             )
 
     def manual_backup(self):
@@ -365,19 +364,29 @@ class Pages:
         )
 
     def restore(self, path, only=None):
-        if (
-            self.clean()
-            and self.confirm(
-                "Restore snapshot",
-                "Replace "
-                + (only or "managed mods and saved loader files")
-                + " from "
-                + path.name
-                + "? A recovery snapshot will be created first.",
-            )
-            and self.game_closed()
-        ):
+        if not self.clean():
+            return
+        # Read these first. The recovery snapshot can push this one over the limit.
+        settings = None if only else storage.saved_settings(path)
+        choices = [(1, "Continue", "primary")]
+        if settings is not None:
+            choices = [(1, "Mods only", ""), (2, "Mods and settings", "primary")]
+        answer = self.decision(
+            "Restore snapshot",
+            "Replace "
+            + (only or "managed mods and saved loader files")
+            + " from "
+            + path.name
+            + "? A recovery snapshot will be created first."
+            + (" This one also contains your game settings." if settings is not None else ""),
+            choices,
+        )
+        if answer and self.game_closed():
             storage.restore(self.lib, path, only)
+            if answer == 2:
+                if self.lib.settings.exists():
+                    self.back_settings()
+                atomic(self.lib.settings, settings)
             self.redraw()
             self.notify("Restored " + (only or path.name))
 
@@ -564,7 +573,7 @@ class Pages:
             if target == self.lib.settings and target.exists():
                 self.back_settings()
             elif target.suffix == ".mod":
-                storage.backup(self.lib, "Manifest")
+                storage.automatic(self.lib, "Manifest")
             elif target.exists():
                 atomic(self.lib.root / "rules-history" / (stamp() + " " + target.name), output_before)
             if before and b"\r\n" in before:
@@ -599,7 +608,8 @@ class Pages:
         l.addWidget(label(self.lib.title(n), "head"))
         l.addWidget(
             label(
-                "Use folder names separated by commas. Hammer reads these rules when sorting. Saving updates this mod’s .mod file and creates a backup.",
+                "Use folder names separated by commas. Hammer reads these rules when sorting. Saving updates this mod’s .mod file"
+                + (" and creates a backup." if storage.wanted(self.lib, "Manifest") else "."),
                 "muted",
                 True,
             )
@@ -632,7 +642,7 @@ class Pages:
                 self.lib.check()
                 if path.read_bytes() != old:
                     raise ValueError("Manifest changed. Reopen the editor.")
-                storage.backup(self.lib, "Manifest")
+                storage.automatic(self.lib, "Manifest")
                 atomic(path, result)
                 self.lib.keep_version(n)
             dlg.accept()
@@ -649,7 +659,8 @@ class Pages:
             n + ".mod",
             path,
             path,
-            "Advanced Lua manifest editor. Edit AML load_order, load_before, load_after and require fields here. Invalid Lua can prevent loading. A snapshot is saved first.",
+            "Advanced Lua manifest editor. Edit AML load_order, load_before, load_after and require fields here. Invalid Lua can prevent loading."
+            + (" A snapshot is saved first." if storage.wanted(self.lib, "Manifest") else ""),
         )
 
     def rules_editor(self):
@@ -695,7 +706,7 @@ class Pages:
     def launch(self, enable):
         if desktop.game_running():
             return self.notify("Darktide is already running")
-        if self.lib.config.get("sort_launch") and enable:
+        if self.lib.pref("sort_launch") and enable:
             self.lib.order = self.lib.sorted_order()
             if self.lib.dirty:
                 self.go("Load order")
@@ -703,15 +714,19 @@ class Pages:
             return
         if (
             enable
+            and self.lib.pref("launch_warn")
             and self.lib.issues()
             and not self.confirm("Issues detected", "Review Issues for potential conflicts. Launch anyway?")
         ):
             return
         if not self.change_patch(enable):
             return
-        desktop.open_target(
-            self, "steam://rungameid/1361210", lambda: self.notify("Launch request sent to Steam")
-        )
+        if enable:
+            try:
+                storage.before_launch(self.lib)
+            except (OSError, ValueError) as error:
+                self.notify(f"Launched without a backup   ·   {error}")
+        desktop.open_target(self, "steam://rungameid/1361210", self.after_launch)
 
     def change_patch(self, enabled):
         l = self.lib
@@ -881,6 +896,7 @@ class Pages:
                     "edit",
                 ),
             ],
+            "settings",
         )
         self.panel(
             "Sorting rules",
@@ -889,11 +905,13 @@ class Pages:
                 btn("Edit rules", self.rules_editor, "edit"),
                 btn("Get rules", lambda: self.get_files("Sorting Rules", 139), "download"),
             ],
+            "order",
         )
         self.panel(
             "Clear shader caches",
             "Move generated .pso_lib files to a dated backup with the game closed.",
             [btn("Clear cache", self.clear_cache, "trash")],
+            "disk",
         )
         self.section("Diagnostics")
         logs = l.settings.parent
@@ -909,11 +927,13 @@ class Pages:
                 ]
                 if path.exists()
             ],
+            "terminal",
         )
         self.panel(
             "Hammer activity",
             "Installs, updates, backups and launches made here.",
-            [btn("View", lambda: self.go("Activity"), "history")],
+            [btn("View", lambda: self.go("Activity"), "right")],
+            "history",
         )
 
     def clear_cache(self):
@@ -941,10 +961,6 @@ class Pages:
         )
         self.stack.addWidget(view, 1)
 
-    def config(self, k, v):
-        self.lib.config[k] = v
-        self.lib.save()
-
     def choose_path(self, key):
         if self.job:
             return self.fail("Finish the current download before changing installation paths.")
@@ -967,233 +983,18 @@ class Pages:
         if key == "game":
             self.go("Installed" if self.lib.order else "Game tools")
 
-    def change_accent(self, c):
-        if not QColor(c).isValid():
-            return self.notify("Enter a hex colour such as #FF8138")
-        self.config("accent", QColor(c).name())
-        self.redraw()
-
-    def switch_preferences(self, name):
-        self.pref_tab = name
-        self.show_page()
-
-    def pref_toggle(self, key, title, description, default=False):
-        toggle = d.Switch(self.lib.config.get(key, default))
-        toggle.setAccessibleName(title)
-        toggle.toggled.connect(lambda v: self.config(key, v))
-        self.panel(title, description, [toggle])
-
-    def pref_choice(self, key, title, description, choices, default, glyph):
-        def select(v):
-            self.config(key, v)
-            if key == "language":
-                self.reload()
-            else:
-                self.redraw()
-
-        def options():
-            self.menu(
-                [
-                    (caption, lambda k=k: select(k), "check" if k == value else "")
-                    for k, caption in choices.items()
-                ]
-            )
-
-        value = self.lib.config.get(key, default)
-        control = btn(choices.get(value, default), options, "down")
-        control.setMinimumWidth(162)
-        control.setLayoutDirection(Qt.RightToLeft)
-        control.setText(control.text().strip() + "  ")
-        self.panel(title, description, [control], glyph)
-
-    def settings_page(self):
-        l = self.lib
-        self.title.addWidget(label("Hammer   " + VERSION, "muted"))
-        tabs = row(space=6)
-        for name, key in (
-            ("General", "settings"),
-            ("Library", "box"),
-            ("Nexus Mods", "profile"),
-            ("Locations", "folder"),
-        ):
-            tabs.addWidget(
-                btn(
-                    name,
-                    lambda n=name: self.switch_preferences(n),
-                    key,
-                    "selected" if name == self.pref_tab else "flat",
-                )
-            )
-        tabs.addStretch()
-        self.head.addLayout(tabs)
-        if not l.ready and self.pref_tab != "Locations":
-            self.panel(
-                "Set up Darktide",
-                "Choose your installation and check the loader.",
-                [btn("Get started", self.setup_guide, "right", "primary")],
-                "box",
-            )
-        if self.pref_tab == "Nexus Mods":
-            self.nexus_controls()
-        elif self.pref_tab == "General":
-            self.section("Appearance")
-            group = QWidget()
-            group.setObjectName("panel")
-            appearance = box(QVBoxLayout, group, 18, 14)
-            appearance.addLayout(
-                row(
-                    label("Accent colour", "head"),
-                    None,
-                    btn("Reset", lambda: self.change_accent("#ff8138"), "refresh", "flat"),
-                )
-            )
-            palette = row(space=12)
-            for c, name in [
-                ("#ff8138", "Ember"),
-                ("#f6bf44", "Gold"),
-                ("#65c9a4", "Mint"),
-                ("#70adff", "Sky"),
-                ("#bd94fb", "Lilac"),
-                ("#fa7891", "Rose"),
-            ]:
-                b = btn("✓" if c == d.ACCENT else " ", lambda c=c: self.change_accent(c), tip=name)
-                b.setFixedSize(30, 30)
-                b.setStyleSheet(
-                    f"QPushButton {{background:{c};border:none;border-radius:15px;color:#111;padding:0;font-size:16px;font-weight:700;}} QPushButton:hover {{border:2px solid white;}}"
-                )
-                palette.addWidget(b)
-            palette.addStretch()
-            value = QLineEdit(d.ACCENT.upper())
-            value.setFixedWidth(105)
-            value.setMaxLength(7)
-            value.setAccessibleName("Custom hex colour")
-
-            def custom():
-                v = "#" + value.text().strip().lstrip("#")
-                self.change_accent(v)
-
-            value.returnPressed.connect(custom)
-            palette.addWidget(value)
-            palette.addWidget(btn("Apply", custom, "check"))
-            appearance.addLayout(palette)
-            self.stack.addWidget(group)
-            self.section("Region")
-            self.pref_choice(
-                "language",
-                "Catalogue language",
-                "Mod names, descriptions and compatibility notes.",
-                {
-                    "en": "English",
-                    "de": "Deutsch",
-                    "es": "Español",
-                    "fr": "Français",
-                    "it": "Italiano",
-                    "ja": "日本語",
-                    "ko": "한국어",
-                    "pl": "Polski",
-                    "pt-br": "Português (BR)",
-                    "ru": "Русский",
-                    "zh-hans": "简体中文",
-                    "zh-hant": "繁體中文",
-                },
-                "en",
-                "book",
-            )
-            self.pref_choice(
-                "date",
-                "Date format",
-                "Used in the library, profiles and backup history.",
-                {"%Y-%m-%d": "YYYY-MM-DD", "%d-%m-%Y": "DD-MM-YYYY", "%m-%d-%Y": "MM-DD-YYYY"},
-                "%Y-%m-%d",
-                "clock",
-            )
-            self.section("Desktop")
-            self.pref_toggle(
-                "notify",
-                "Desktop notifications",
-                "Tell you about updates, finished downloads and crashes while Hammer is in the background.",
-                True,
-            )
-            self.panel(
-                "Hammer shortcut",
-                "Launch Hammer from your desktop.",
-                [btn("Create shortcut", self.shortcut, "link")],
-                "grid",
-            )
-        elif self.pref_tab == "Library":
-            self.section("Installation and launch")
-            self.pref_toggle(
-                "activate",
-                "Enable new mods",
-                "Include newly installed mods in your load order by default.",
-                True,
-            )
-            self.pref_toggle(
-                "sort_launch",
-                "Sort before launch",
-                "Review the recommended order before starting a modded session.",
-            )
-            self.section("Search")
-            self.pref_toggle(
-                "name_only",
-                "Search names and folders only",
-                "Exclude authors, notes, categories and URLs from results.",
-            )
-            self.section("Recovery")
-            limit = d.Number()
-            limit.setRange(1, 100)
-            limit.setValue(l.config.get("limit", 15))
-            limit.setFixedWidth(100)
-            limit.valueChanged.connect(lambda v: self.config("limit", v))
-            self.panel(
-                "Automatic snapshots",
-                "How many automatic backups to keep. Manual backups stay until you remove them.",
-                [limit],
-                "archive",
-            )
-            self.panel(
-                "Sorting files",
-                "Edit your custom order, constraints or catalogue.",
-                [btn("Edit rules", self.rules_editor, "edit")],
-                "order",
-            )
-        else:
-            self.section("Installation")
-            for key, name, value in [
-                ("game", "Darktide", l.game if l.ready else "Select the game directory to get started"),
-                ("data", "Catalogue and sorting files", l.data if l.data.exists() else l.root / "imported"),
-                ("settings_path", "Game settings", l.settings),
-            ]:
-                self.panel(
-                    name,
-                    str(value).replace("/", "/\u200b"),
-                    [btn("Choose", lambda k=key: self.choose_path(k), "folder")],
-                    "folder",
-                )
-            if l.errors:
-                self.stack.addWidget(label("\n".join(l.errors), "muted", True))
-            self.section("Hammer data")
-            self.panel(
-                "Profiles, backups and cache",
-                str(l.root),
-                [btn("Open folder", lambda: self.open_dir(l.root), "folder")],
-                "archive",
-            )
-            self.panel(
-                "Game setup",
-                "Check required components and the Linux patch tool.",
-                [btn("Set up", self.setup_guide, "right")],
-                "tools",
-            )
+    def choose_downloads(self, reset=False):
+        path = (
+            ""
+            if reset
+            else self.pick_path("Choose the download folder", str(downloads_dir(self.lib)), folder=True)
+        )
+        if path or reset:
+            self.config("download_dir", path)
+            self.redraw()
 
     def shortcut(self, nxm=False):
-        exe = os.getenv("APPIMAGE")
-        command = (
-            [exe]
-            if exe
-            else [sys.executable]
-            + ([] if getattr(sys, "frozen", False) else [str(Path(__file__).with_name("app.py").absolute())])
-        )
+        command = desktop.command()
         dest = Path.home() / (".local/share/applications" if nxm else "Desktop") / "hammer.desktop"
         if not self.confirm(
             "Desktop integration",

@@ -2,7 +2,7 @@
 
 A Linux desktop mod manager for Warhammer 40,000 Darktide under Steam and Proton.
 
-[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png) · [Updates](previews/updates.png) · [Trending](previews/trending.png) · [Issues](previews/issues.png) · [Command bar](previews/command-bar.png)
+[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [Appearance](previews/appearance.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png) · [Updates](previews/updates.png) · [Trending](previews/trending.png) · [Issues](previews/issues.png) · [Command bar](previews/command-bar.png)
 
 ## Start
 
@@ -25,19 +25,30 @@ The first normal launch caches the local Servo catalogue and sorting files in Ha
 - **Details** shows the installed version and its source. Hammer checks saved records, info.json, the mod manifest, updater/version.lua and the main Lua script’s mod._info table. It reads declarations without running Lua. A saved release verified against an archive applies only while its contents match. When you drop an archive that matches a previously checked mod folder, filename and byte count, Hammer records that Nexus version and shows how it matched. The Nexus file version can differ from a version declared in the included code. A dated local build label is excluded from release comparisons.
 - **Updates → Check updates** includes [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8) even without a local catalogue. Scheduled checks cover both too. Use **Game tools → Check** beside either component for an individual check. If prompted, log in to Nexus and Hammer resumes the check.
 - **Updates → Core components** shows installed and Nexus versions. For a manual install with an unknown version, use **Set version** only if you know the installed release. Use **Files** to review ambiguous downloads. Select the intended updates and review the installation. The loader and framework stay out of the mod load order.
+- The three-dot button beside a mod in **Updates**, and **Actions** in its panel, can **Skip** one release or **Pin** the installed one. A skipped mod shows up again with the next release. A pinned mod stays quiet until you unpin it. Both are listed under **Ignored updates**.
+
+## Settings
+
+Search all settings from the top of the page, or open a tab. A preference that holds something unusable falls back to its default.
+
+- **General** sets the opening page, starting minimised, the system tray, the main launch button, what Hammer does after launch, the issue warning, each kind of notification, language and date format. With **Keep in the system tray** on, closing the window leaves Hammer running. Use **Quit** in the tray icon's menu to end it.
+- **Appearance** has the accent colour, a true black theme, card size, interface scale and reduced motion. A new scale applies after a restart, which Hammer offers there. It multiplies the desktop's own scale.
+- **Library** chooses which changes make an automatic backup, how many to keep, how much space they can use, and whether they include the game settings. Restoring and switching profiles always save a backup first. A backup before launch is only made when mod files or the load order changed since the last one.
+- **Nexus Mods** holds the login, update checks, covers, the download folder and clearing installed archives. Clearing moves an archive from that folder to the trash, and only when everything in it was installed.
+- **Your settings** exports, imports or resets preferences. Folder locations, the login, profiles and window size stay out of it.
 
 ## When something breaks
 
 - **Crashes** in **Issues** reads the game's console logs under Proton and names the first mod in the error trail. The report explains the evidence, and can disable the mod, check it for updates, or copy a summary for the author. It is a strong hint rather than proof. Some engine crashes name no mod.
 - **Problem finder** works for bugs without a clear culprit. It turns part of your mods off, you check the game and answer **Still broken** or **Problem gone**. Eighteen mods take about six tests. Required mods stay on with the mods that need them. Progress survives a restart, and **Stop and restore** brings your setup back. It looks for one mod, and tells you when no single mod explains the problem.
 - While Darktide runs, the launch button shows its status. After a crash, Hammer points to the likely cause. When a game update removes the mod patch, a strip offers to turn mods back on.
-- Desktop notifications cover updates, finished downloads and crashes while Hammer is in the background. They use `notify-send` and can be turned off in **Settings → General**. Daily and weekly update checks also run while Hammer stays open.
+- Desktop notifications cover updates, finished downloads and crashes while Hammer is in the background. They use `notify-send`, and each kind can be turned off in **Settings → General**. Daily and weekly update checks also run while Hammer stays open.
 
 ## Profiles and recovery
 
 The active profile is the live game setup. **New profile** saves a separate copy. **Switch** saves the outgoing setup, backs up the current mods and restores the selected ZIP. **Sync** updates the active saved copy, and **Reset to last sync** rolls back to it. Use **Import copy** for an existing Servo profile. Profiles include managed mod folders, versions for mods and core components, the load order and recognised loader files. Snapshots include disabled autopatcher files and restore their saved enabled or disabled state. They can contain hidden files and local changes. Review profile contents before sharing. Game settings and Hammer's notes are shared across profiles.
 
-**Backups** offers manual and automatic mod snapshots, which you can delete individually, individual mod recovery, game settings backups and previous load orders. Automatic snapshots are named after the change they precede, such as "Update Solo Play". The default retention is 15 automatic snapshots. Manual snapshots are kept separately. The active bundle database is managed separately from profiles. **Launch modded**, and **Launch vanilla** in the menu beside it, set the requested patch state before opening Steam. The state persists after exit. Disable an installed autopatcher in Game tools before using vanilla. The Linux patcher works on a temporary copy. Unpatching requires a matching bundle_database.data.bak.
+**Backups** offers manual and automatic mod snapshots, which you can delete individually, individual mod recovery, game settings backups and previous load orders. Automatic snapshots are named after the change they precede, such as "Update Solo Play". The default retention is 15 automatic snapshots, without a size limit. A snapshot that contains game settings asks whether to restore them too. Manual snapshots are kept separately. The active bundle database is managed separately from profiles. **Launch modded** and **Launch vanilla** set the requested patch state before opening Steam. The state persists after exit. Disable an installed autopatcher in Game tools before using vanilla. The Linux patcher works on a temporary copy. Unpatching requires a matching bundle_database.data.bak.
 
 Hammer stores its own data under `~/.local/share/Hammer`. The `HAMMER_HOME` environment variable changes that directory. For isolated testing, also set a test game path in that directory's settings.json. Merely relocating Hammer's data leaves game detection enabled.
 
@@ -53,7 +64,7 @@ Public catalogue covers do not need a login. Browsing, searching and live detail
 
 1. Select mods under **Updates** and click **Update selected**.
 2. In [Nexus downloads](previews/nexus-downloads.png), choose **Open Nexus** for each file. Sign in to the same account in your browser, approve the manager download, and allow the browser to open Hammer. Use **Settings → Nexus Mods → Register NXM** if your desktop is still sending links to a different manager.
-3. Each matching link changes its row to **Approved** in the running window. If the link expires, request a fresh one. As an alternative, choose **Manual** and save the archive to your Downloads folder. Hammer looks for the filename and byte count supplied by Nexus, and recognises copies your browser numbered, such as `file(1).zip`. Use the folder button to pick a completed download saved elsewhere.
+3. Each matching link changes its row to **Approved** in the running window. If the link expires, request a fresh one. As an alternative, choose **Manual** and save the archive to your download folder. Hammer looks for the filename and byte count supplied by Nexus, and recognises copies your browser numbered, such as `file(1).zip`. Use the folder button to pick a completed download saved elsewhere.
 4. When every file is ready, Hammer continues to the installation review by itself. Check the replacements and select **Install**. To go ahead with only some of them, click **Review ready files**. Closing the list discards unused link approvals. Your downloaded archives stay on disk.
 
 **Files** lists the current release first, then older files by date. A running request or download can be cancelled from the status bar. Closing Hammer stops it too, and asks first during a download. **Settings → Nexus Mods** shows whether Hammer is the handler for Nexus links.
@@ -96,4 +107,4 @@ The self-test probes the system KDE opener with `--version` when available, visi
 
 Icons are from [Lucide](https://lucide.dev) under the ISC licence, included in `assets/LUCIDE-LICENSE`. The Hammer activity log is in **Game tools**.
 
-The app interface is English. Local catalogue data supports the supplied translations. Hammer uses the dark theme with adjustable accent colours, its own sorting and backup logic, and API-key authentication. Exact Servo sorting ties, theme and translation options, browser OAuth, self-updates and custom collection installation logic are outside this build. Use trusted mods and loader binaries only. Linked directories and special archive entries are rejected. Extraction is limited to fewer than 50,000 entries and 2 GiB of expanded files per archive.
+The app interface is English. Local catalogue data supports the supplied translations. Hammer uses a dark theme with adjustable accent colours, its own sorting and backup logic, and API-key authentication. Exact Servo sorting ties, theme and translation options, browser OAuth, self-updates and custom collection installation logic are outside this build. Use trusted mods and loader binaries only. Linked directories and special archive entries are rejected. Extraction is limited to fewer than 50,000 entries and 2 GiB of expanded files per archive.
