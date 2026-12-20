@@ -2,6 +2,7 @@
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -73,22 +74,44 @@ def game_session():
     command line keeps the executable. Steam's own process is there from the launcher until everything closed.
     """
     waiting = ""
+    for pid, args in processes():
+        if is_game(args):
+            return "running", started(pid)
+        if "SteamLaunch" in args and "AppId=" + GAME_ID in args:
+            waiting = "starting"
+    return waiting, 0
+
+
+def processes():
+    """(pid, first arguments) of every process this user may read."""
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
             continue
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                args = f.read(4096).decode(errors="replace").split("\0")[:6]
+                yield pid, f.read(4096).decode(errors="replace").split("\0")[:6]
         except OSError:
             continue
-        programs = [re.split(r"[\\/]", a)[-1].casefold() for a in args]
-        if programs[0] == "darktide.exe" or (
-            programs[0].startswith("wine") and "darktide.exe" in programs[1:3]
-        ):
-            return "running", started(pid)
-        if "SteamLaunch" in args and "AppId=" + GAME_ID in args:
-            waiting = "starting"
-    return waiting, 0
+
+
+def is_game(args):
+    programs = [re.split(r"[\\/]", a)[-1].casefold() for a in args]
+    return programs[0] == "darktide.exe" or (
+        programs[0].startswith("wine") and "darktide.exe" in programs[1:3]
+    )
+
+
+def stop_game(force=False):
+    """Ask Darktide to close, or end it at once. Returns how many processes were signalled."""
+    count = 0
+    for pid, args in processes():
+        if is_game(args):
+            try:
+                os.kill(int(pid), signal.SIGKILL if force else signal.SIGTERM)
+                count += 1
+            except (ProcessLookupError, PermissionError):
+                continue
+    return count
 
 
 def started(pid):

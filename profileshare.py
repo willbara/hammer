@@ -1,0 +1,217 @@
+"""Profile codes, and mod settings that follow each profile."""
+
+import time
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem, QPlainTextEdit
+
+import design as d
+import profilecode
+import storage
+from design import btn, label, row
+from library import atomic
+from online import GAME, api, choose_file, ordered_files
+
+# A download started from a code finishes the profile only if it ends within this time.
+PATIENCE = 3600
+
+
+class ProfileShare:
+    pending_code = None
+
+    # Sharing
+
+    def share_profile(self, path, active):
+        if active and not self.clean():
+            return
+        mods = profilecode.from_library(self.lib) if active else profilecode.from_snapshot(self.lib, path)
+        code = profilecode.encode(path.stem, mods)
+        local = [self.lib.title(n) for n, mid, *_ in mods if not mid]
+        dlg, l = self.dialog("Share " + path.stem, 600)
+        l.addWidget(
+            label(
+                "Anyone with Hammer can paste this under Profiles → Import → Profile code. It lists the mods, "
+                "their order and their Nexus pages, not the files.",
+                "muted",
+                True,
+            )
+        )
+        if local:
+            l.addWidget(
+                label(
+                    f"Not on Nexus, so others need them some other way: {', '.join(local[:8])}"
+                    + (f" and {len(local) - 8} more" if len(local) > 8 else ""),
+                    "",
+                    True,
+                )
+            )
+        box = QPlainTextEdit(code)
+        box.setReadOnly(True)
+        box.setAccessibleName("Profile code")
+        box.setFont(QFont("monospace"))
+        box.setMinimumHeight(140)
+        l.addWidget(box, 1)
+
+        def copy():
+            QApplication.clipboard().setText(code)
+            self.log("Backups", f"Copied the code for profile {path.stem}   ·   {len(mods)} mods")
+            dlg.accept()
+
+        l.addLayout(
+            row(
+                label(f"{len(mods)} mods", "muted"),
+                None,
+                btn("Close", dlg.reject),
+                btn("Copy code", copy, "copy", "primary"),
+            )
+        )
+        dlg.exec()
+
+    # Importing
+
+    def import_menu(self):
+        self.menu(
+            [
+                ("Profile code…", self.import_code, "link"),
+                ("ZIP file…", self.import_profile, "archive"),
+            ]
+        )
+
+    def import_code(self, code=None):
+        if code is None:
+            code, ok = self.ask_text("Import profile code", "Paste a Hammer profile code")
+            if not ok:
+                return
+        name, mods = profilecode.decode(code)
+        l = self.lib
+        name = self.free_profile_name(name)
+        missing = [(n, mid, fid) for n, mid, _, _, fid in mods if n not in l.folders and mid]
+        unavailable = [n for n, mid, *_ in mods if n not in l.folders and not mid]
+        dlg, layout = self.dialog("Profile " + name, 620)
+        layout.addWidget(
+            label(
+                f"Hammer saves your current setup as {l.config.get('profile', 'Default')} first. Then {name} "
+                "becomes the active profile, with the order and on/off state from the code. Mods that are "
+                "not in the code are turned off, not removed.",
+                "muted",
+                True,
+            )
+        )
+        if missing:
+            layout.addWidget(
+                label(
+                    (f"{len(missing)} mods are" if len(missing) != 1 else "1 mod is")
+                    + " downloaded from Nexus. With a free account, approve each download on the website.",
+                    "",
+                    True,
+                )
+            )
+        listing = QListWidget()
+        d.Columns(listing)
+        for n, mid, version, on, _ in mods:
+            if n in l.folders:
+                mine = l.version(n)
+                state = (
+                    "Installed"
+                    if not version or mine == version
+                    else f"Installed {mine or '?'}, code has {version}"
+                )
+            else:
+                state = "Download" if mid else "Not on Nexus"
+            item = QListWidgetItem(l.title(n) if n in l.catalog or n in l.folders else n, listing)
+            item.setData(d.Columns.ROLE, state + ("" if on else ", off"))
+            item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
+        layout.addWidget(listing, 1)
+        if unavailable:
+            layout.addWidget(
+                label("Not on Nexus, so Hammer cannot get them: " + ", ".join(unavailable[:8]), "muted", True)
+            )
+        layout.addLayout(
+            row(None, btn("Cancel", dlg.reject), btn("Create profile", dlg.accept, "layers", "primary"))
+        )
+        dlg.resize(660, 560)
+        if not dlg.exec() or not self.clean() or not self.game_closed():
+            return
+        current = self.profile_path(l.config.get("profile", "Default"))
+        self.pack_profile(current)
+        self.config("profile", name)
+        self.apply_code(name, mods)
+        self.log("Backups", f"Created profile {name} from a code   ·   {len(mods)} mods")
+        if missing:
+            self.pending_code = (name, mods, time.monotonic())
+            self.download_code(missing)
+
+    def free_profile_name(self, name):
+        name = "".join(c for c in name if c.isalnum() or c in " -_.()").strip() or "Shared profile"
+        candidate, number = name, 2
+        while self.profile_path(candidate).exists() or candidate == self.lib.config.get("profile", "Default"):
+            candidate, number = f"{name} {number}", number + 1
+        return candidate
+
+    def apply_code(self, name, mods):
+        """Order and switch mods as the code says. The ones it does not list go to the end, turned off."""
+        l = self.lib
+        listed = [n for n, *_ in mods if n in l.folders and n in l.order]
+        l.order = listed + [n for n in l.order if n not in listed]
+        l.enabled = {n for n, _, _, on, _ in mods if on and n in listed}
+        if l.dirty:
+            self.apply(True)
+        self.pack_profile(self.profile_path(name))
+        self.redraw()
+
+    def download_code(self, missing):
+        def run(progress):
+            items = []
+            for n, mid, fid in missing:
+                progress("Finding the file for " + n)
+                files = api(self.api_key, GAME + f"{int(mid)}/files.json")["files"]
+                chosen = next(
+                    (f for f in files if f.get("file_id") == fid and f.get("category_id") != 7), None
+                )
+                current = ordered_files([f for f in files if f.get("category_id") != 7])
+                chosen = chosen or choose_file(files, "") or (current[0] if current else None)
+                if chosen:
+                    items.append((n, mid, chosen["file_id"], {}, chosen))
+            return items
+
+        def done(items):
+            if items:
+                self.batch(items)
+            else:
+                self.pending_code = None
+                self.fail("Nexus had no current files for the missing mods.")
+
+        if not self.need_key(lambda: self.download_code(missing), "download the profile's mods"):
+            return
+        self.work(run, done, lambda error: (setattr(self, "pending_code", None), self.fail(error)))
+
+    def finish_code(self):
+        """After the downloads of a code, put them in place too."""
+        if not self.pending_code:
+            return
+        name, mods, began = self.pending_code
+        self.pending_code = None
+        if time.monotonic() - began < PATIENCE and self.lib.config.get("profile") == name:
+            self.apply_code(name, mods)
+
+    # Mod settings per profile
+
+    def pack_profile(self, path):
+        storage.pack(self.lib, path, mod_settings=self.lib.pref("profile_settings"))
+
+    def load_mod_settings(self, path):
+        """Put a profile's saved mod settings into the game's settings file."""
+        settings = self.lib.settings
+        if not self.lib.pref("profile_settings") or not settings.is_file():
+            return
+        block = storage.saved_mod_settings(path)
+        if block is None:
+            return
+        raw = settings.read_bytes()
+        text = raw.decode("utf-8-sig")
+        new = storage.with_mod_settings(text, block)
+        if new != text:
+            self.back_settings()
+            atomic(settings, (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + new.encode())
+            self.log("Settings", "Loaded the mod settings saved with profile " + path.stem)

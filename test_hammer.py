@@ -301,6 +301,71 @@ class Fixture(unittest.TestCase):
         self.assertIn("First", w.lib.folders)
         self.assertTrue(w.profile_path("Default").exists())
 
+    def test_mod_settings_follow_profiles(self):
+        config = self.root / "user_settings.config"
+        game = "fullscreen = true\n"
+        first = 'mods_settings = {\n\tFirst = {\n\t\ttext = "a}"\n\t}\n}\n'
+        config.write_text(game + first + "vsync = false\n")
+        w = self.window()
+        w.lib.settings = config
+        other = w.profile_path("Other")
+        w.pack_profile(other)
+        config.write_text('fullscreen = false\nmods_settings = {\n\tFirst = {\n\t\ttext = "b"\n\t}\n}\n')
+        with patch.object(w, "confirm", return_value=True):
+            w.switch(other)
+        self.assertEqual(config.read_text(), "fullscreen = false\n" + first)
+        self.assertEqual(storage.saved_mod_settings(w.profile_path("Default")).count('"b"'), 1)
+        self.assertTrue(list((self.cfg / "settings-backups").glob("*.config")))
+        w.config("profile_settings", False)
+        config.write_text("fullscreen = false\n")
+        with patch.object(w, "confirm", return_value=True):
+            w.switch(w.profile_path("Default"))
+        self.assertEqual(config.read_text(), "fullscreen = false\n")
+
+    def test_profile_code(self):
+        import profilecode
+
+        w = self.window()
+        w.lib.meta.setdefault("Third", {})["file_id"] = 77
+        mods = profilecode.from_library(w.lib)
+        code = profilecode.encode("Friends", mods)
+        self.assertTrue(code.startswith(profilecode.PREFIX) and len(code) < 300)
+        name, decoded = profilecode.decode(" " + code[:20] + "\n" + code[20:])
+        self.assertEqual((name, decoded), ("Friends", [tuple(m) for m in mods]))
+        self.assertEqual(decoded[0][1], 123)
+        self.assertEqual(decoded[2][4], 77)
+        for bad in ("", "HAMMER1-abc", code[:-6], "something else"):
+            with self.assertRaises(ValueError):
+                profilecode.decode(bad)
+        tampered = profilecode.encode("x", [("../evil", 1, "", True, 0)])
+        with self.assertRaises(ValueError):
+            profilecode.decode(tampered)
+        storage.pack(w.lib, w.profile_path("Saved"))
+        self.assertEqual(profilecode.from_snapshot(w.lib, w.profile_path("Saved")), mods)
+
+        shared = profilecode.encode(
+            "Friends", [("Third", 0, "1.0", True, 0), ("First", 123, "", False, 0), ("Gone", 9, "", True, 5)]
+        )
+        QTimer.singleShot(50, lambda: w.steps[-1].accept())
+        with patch.object(w, "download_code") as fetch:
+            w.import_code(shared)
+        self.assertEqual(w.lib.config["profile"], "Friends")
+        self.assertTrue(w.profile_path("Default").exists() and w.profile_path("Friends").exists())
+        self.assertEqual(w.lib.order[:2], ["Third", "First"])
+        self.assertEqual(Library(self.cfg).enabled, {"Third"})
+        fetch.assert_called_once_with([("Gone", 9, 5)])
+        self.assertEqual(w.pending_code[0], "Friends")
+        w.finish_code()
+        self.assertIsNone(w.pending_code)
+        self.assertIn(
+            "Backups: Created profile Friends from a code · 3 mods",
+            " | ".join(f"{k}: {t}" for k, t in self.activity()),
+        )
+        QTimer.singleShot(50, lambda: w.steps[-1].accept())
+        with patch.object(w, "download_code"):
+            w.import_code(shared)
+        self.assertEqual(w.lib.config["profile"], "Friends 2")
+
     def test_catalogue_fallback(self):
         self.l.remember_catalogue()
         self.data.rename(self.root / "moved")
@@ -1404,7 +1469,7 @@ class Fixture(unittest.TestCase):
         self.session.return_value = ("running", time.time() - 300)
         w.watch_game()
         self.assertIn(
-            "Darktide is running",
+            "Darktide running",
             [b.accessibleName() or b.toolTip() for b in w.rail_buttons]
             + [x.text() for x in w.play.findChildren(QLabel)],
         )
@@ -2115,6 +2180,163 @@ class Fixture(unittest.TestCase):
     def activity(self):
         return [(kind, text) for _, _, kind, text in log_entries((self.cfg / "activity.log").read_text())]
 
+    def test_ignore_an_issue(self):
+        w = self.window()
+        w.go("Issues")
+        conflict = next(i for i in w.problems if i.kind == "Conflict")
+        before = len(w.problems)
+        w.ignore_issue(conflict, True)
+        self.assertEqual(len(w.problems), before - 1)
+        self.assertNotIn(conflict, w.lib.active_issues())
+        self.assertTrue(w.lib.issue_ignored(conflict))
+        self.assertTrue(any(x.text().startswith("Ignored<") for x in w.content.findChildren(QLabel)))
+        self.assertIn(
+            "Mods: Ignored issue · Conflict, First Mod and Third", [f"{k}: {t}" for k, t in self.activity()]
+        )
+        w.lib.enabled.discard("Second")
+        with (
+            patch.object(w, "confirm", return_value=False) as asked,
+            patch("desktop.open_target"),
+            patch("storage.patch"),
+        ):
+            w.launch(True)
+        self.assertTrue(asked.called)  # Other issues still warn.
+        w.ignore_issue(conflict, False)
+        self.assertEqual(len(w.problems), before)
+        core = (
+            next(i for i in w.lib.issues() if i.kind == "Core")
+            if any(i.kind == "Core" for i in w.lib.issues())
+            else None
+        )
+        if core:
+            w.ignore_issue(core, True)
+            self.assertIn(core, w.lib.active_issues())
+
+    def test_mod_overlap(self):
+        import overlap
+
+        code = {
+            "First": 'mod:hook(CLASS.HudElement, "update", f)\nmod:hook_safe("UIHud", "init", f)\n-- mod:hook_origin(X, "update", f)',
+            "Third": 'mod:hook_origin(HudElement, "update", f)\nmod:hook_safe(UIHud, \'init\', f)\nmod:hook(target, "x", f)',
+            "Second": 'mod:hook(CLASS.HudElement, "update", f)\n--[[ mod:hook("UIHud", "init") ]]',
+        }
+        for n, text in code.items():
+            (self.mods / n / "scripts").mkdir()
+            (self.mods / n / "scripts" / (n + ".lua")).write_text(text)
+        found = overlap.overlaps({n: self.mods / n for n in code})
+        self.assertEqual(
+            [(o.target, o.level) for o in found], [("HudElement.update", "Conflict"), ("UIHud.init", "Fine")]
+        )
+        self.assertEqual(found[0].mods, {"First": "hook", "Third": "hook_origin", "Second": "hook"})
+        self.assertEqual(found[1].mods, {"First": "hook_safe", "Third": "hook_safe"})
+        w = self.window()
+        w.go("Issues")
+        texts = [x.text() for x in w.content.findChildren(QLabel)]
+        self.assertIn("Shared game functions", texts)
+        self.assertTrue(
+            any("2 game functions changed by more than one mod. 1 may conflict." == t for t in texts)
+        )
+        QTimer.singleShot(50, lambda: w.steps[-1].reject())
+        w.overlap_view()
+
+    def test_steam_launch_options(self):
+        import steamlaunch
+
+        vdf = self.root / "localconfig.vdf"
+        apps = '"UserLocalConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n\t\t\t\t"apps"\n\t\t\t\t{\n'
+        game = '\t\t\t\t\t"1361210"\n\t\t\t\t\t{\n\t\t\t\t\t\t"cloud"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t"LaunchOptions"\t\t"no"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n'
+        other = '\t\t\t\t\t"9"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"-x"\n\t\t\t\t\t}\n'
+        vdf.write_text(apps + other + game + "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n")
+        self.assertEqual(steamlaunch.read(vdf), "")
+        steamlaunch.write(vdf, 'gamemoderun %command% --name "a b"', self.root / "b1")
+        self.assertEqual(steamlaunch.read(vdf), 'gamemoderun %command% --name "a b"')
+        self.assertIn('"-x"', vdf.read_text())
+        self.assertIn('"LaunchOptions"\t\t"no"', vdf.read_text())
+        self.assertEqual((self.root / "b1/localconfig.vdf").read_text().count("gamemoderun"), 0)
+        value = "PROTON_LOG=1 %command% --lua-heap-mb-size=1024 -x"
+        self.assertEqual(steamlaunch.heap(value), 1024)
+        value = steamlaunch.set_heap(steamlaunch.wrap(value, "mangohud", True), 2048)
+        self.assertEqual(value, "PROTON_LOG=1 mangohud %command% -x --lua-heap-mb-size 2048")
+        self.assertEqual(
+            steamlaunch.wrap(steamlaunch.set_heap(value, 0), "mangohud", False), "PROTON_LOG=1 %command% -x"
+        )
+        self.assertEqual(steamlaunch.wrap("", "gamemoderun", True), "gamemoderun %command%")
+        self.assertEqual(steamlaunch.wrap("gamemoderun %command%", "gamemoderun", False), "")
+
+        w = self.window()
+        from PySide6.QtWidgets import QComboBox, QLineEdit
+
+        def edit(running):
+            def act():
+                dlg = w.steps[-1]
+                dlg.findChild(QComboBox).setCurrentIndex(3)
+                self.assertTrue(dlg.findChild(QLineEdit).text().endswith("--lua-heap-mb-size 3072"))
+                with (
+                    patch("steamlaunch.steam_running", return_value=running),
+                    patch.object(w, "message") as told,
+                ):
+                    next(b for b in dlg.findChildren(QPushButton) if b.text().strip() == "Save").click()
+                self.assertEqual(told.called, running)
+                if w.steps and w.steps[-1] is dlg:
+                    dlg.reject()
+
+            QTimer.singleShot(50, act)
+            w.launch_options(vdf)
+
+        edit(True)
+        self.assertNotIn("3072", steamlaunch.read(vdf))
+        edit(False)
+        self.assertEqual(steamlaunch.read(vdf), 'gamemoderun %command% --name "a b" --lua-heap-mb-size 3072')
+        self.assertIn(
+            "Settings: Changed Steam launch options", " | ".join(f"{k}: {t}" for k, t in self.activity())
+        )
+        self.assertEqual(len(list((self.cfg / "steam-backups").glob("*/localconfig.vdf"))), 1)
+
+    def test_stop_game(self):
+        w = self.window()
+        self.session.return_value = ("running", time.time() - 100)
+        w.watch_game()
+        self.app.processEvents()
+        self.assertTrue(
+            any(
+                b.accessibleName() == "Stop Darktide" and b.isVisible()
+                for b in w.play.findChildren(QPushButton)
+            )
+        )
+        with patch.object(w, "confirm", return_value=False), patch("desktop.stop_game") as stop:
+            w.stop_game()
+        stop.assert_not_called()
+        with (
+            patch.object(w, "confirm", return_value=True),
+            patch("desktop.stop_game", return_value=1) as stop,
+        ):
+            w.stop_game()
+        stop.assert_called_once_with()
+        self.assertEqual(len(w.lib.config["stops"]), 1)
+        self.assertIn(("Game", "Asked Darktide to close"), self.activity())
+        with (
+            patch.object(w, "confirm", return_value=True),
+            patch("desktop.stop_game", return_value=1) as stop,
+        ):
+            w.stop_follow_up()
+        stop.assert_called_once_with(force=True)
+        log = self.root / "console-2026.log"
+        log.write_text("x")
+        frozen = crashes.Crash("x", log, None, "frozen")
+        self.assertTrue(w.stopped_by_hammer(frozen))
+        self.assertFalse(w.stopped_by_hammer(crashes.Crash("x", log, None, "engine")))
+        os.utime(log, (time.time() + 999, time.time() + 999))
+        self.assertFalse(w.stopped_by_hammer(frozen))
+        self.session.return_value = ("", 0)
+        w.watch_game()
+        self.app.processEvents()
+        self.assertFalse(
+            any(
+                b.accessibleName() == "Stop Darktide" and b.isVisible()
+                for b in w.play.findChildren(QPushButton)
+            )
+        )
+
     def test_find_real_game_processes(self):
         """The engine renames its main thread, so the process name is not Darktide.exe."""
         sleep = "import time; time.sleep(20)"
@@ -2166,7 +2388,7 @@ class Fixture(unittest.TestCase):
         self.assertIn("Launcher is open", shown())
         self.session.return_value = ("running", time.time() - 130)
         w.watch_game()
-        self.assertIn("Darktide is running", shown())
+        self.assertIn("Darktide running", shown())
         self.assertTrue(any("2 min" in t for t in shown()))
         # Steam stays around for a moment after the game.
         self.session.return_value = ("starting", 0)

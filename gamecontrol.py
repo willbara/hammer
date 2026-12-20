@@ -1,0 +1,188 @@
+"""Steam launch options and stopping the game."""
+
+import time
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+
+import design as d
+import desktop
+import steamlaunch
+from design import box, btn, label, row
+from library import stamp
+
+# How long Darktide gets to close by itself before Hammer offers to end it.
+GRACE = 8000
+# A stopped session's log is finished within this many seconds of the stop.
+STOP_WINDOW = 180
+
+
+class GameControl:
+    # Launch options
+
+    def launch_options_panel(self):
+        path = steamlaunch.config_file()
+        if not path:
+            return self.panel(
+                "Steam launch options",
+                "Steam's settings were not found. Start Darktide from Steam once.",
+                [],
+                "rocket",
+            )
+        try:
+            value = steamlaunch.read(path)
+        except OSError as error:
+            value, failed = "", str(error)
+        else:
+            failed = ""
+        self.panel(
+            "Steam launch options",
+            failed or value or "None set. Steam starts the game as it is.",
+            [btn("Edit", lambda: self.launch_options(path), "edit")],
+            "rocket",
+        )
+
+    def launch_options(self, path=None):
+        path = path or steamlaunch.config_file()
+        if not path:
+            return self.fail("Steam's settings were not found. Start Darktide from Steam once.")
+        original = steamlaunch.read(path)
+        dlg, l = self.dialog("Steam launch options", 620)
+        l.addWidget(
+            label(
+                "Steam starts Darktide with these. Close Steam before saving, because it rewrites its "
+                "settings when it exits.",
+                "muted",
+                True,
+            )
+        )
+        text = QLineEdit(original)
+        text.setAccessibleName("All launch options")
+        text.setPlaceholderText("For example: gamemoderun %command%")
+        switches = {}
+        updating = []
+
+        def option(title, description, control):
+            frame = QWidget()
+            frame.setObjectName("panel")
+            line = box(QHBoxLayout, frame, (16, 11, 14, 11), 13)
+            words = box(QVBoxLayout, space=3)
+            words.addWidget(label(title, "head", True))
+            words.addWidget(label(description, "muted", True))
+            line.addLayout(words, 1)
+            line.addWidget(control)
+            l.addWidget(frame)
+
+        def from_switches():
+            if updating:
+                return
+            value = text.text()
+            for program, switch in switches.items():
+                value = steamlaunch.wrap(value, program, switch.isChecked())
+            value = steamlaunch.set_heap(value, heap.currentData())
+            updating.append(True)
+            text.setText(value)
+            updating.clear()
+
+        def from_text(value):
+            if updating:
+                return
+            updating.append(True)
+            for program, switch in switches.items():
+                switch.setChecked(steamlaunch.has(value, program))
+            size = steamlaunch.heap(value)
+            if heap.findData(size) < 0:
+                heap.addItem(f"{size} MB", size)
+            heap.setCurrentIndex(heap.findData(size))
+            updating.clear()
+
+        for program, title, description in steamlaunch.WRAPPERS:
+            if steamlaunch.installed(program) or steamlaunch.has(original, program):
+                switch = d.Switch(steamlaunch.has(original, program))
+                switch.setAccessibleName(title)
+                switch.toggled.connect(lambda _: from_switches())
+                switches[program] = switch
+                option(title, description, switch)
+        heap = QComboBox()
+        heap.setAccessibleName("Script memory")
+        heap.addItem("Game default", 0)
+        for size in steamlaunch.HEAPS:
+            heap.addItem(f"{size} MB", size)
+        current = steamlaunch.heap(original)
+        if heap.findData(current) < 0:
+            heap.addItem(f"{current} MB", current)
+        heap.setCurrentIndex(heap.findData(current))
+        heap.currentIndexChanged.connect(lambda _: from_switches())
+        option(
+            "Script memory",
+            "Memory for the game's Lua scripts. Large mod lists can run out of it, which ends in a crash.",
+            heap,
+        )
+        l.addWidget(label("All options", "head"))
+        l.addWidget(text)
+        text.textChanged.connect(from_text)
+
+        def save():
+            value = " ".join(text.text().split())
+            if value == original:
+                return dlg.accept()
+            if steamlaunch.steam_running():
+                return self.message(
+                    "Close Steam first",
+                    "Steam is running. Quit it completely, from its tray icon or with Steam → Exit, then "
+                    "save again. Otherwise Steam puts the old options back when it closes.",
+                )
+            if steamlaunch.read(path) != original:
+                raise ValueError("Steam changed its settings meanwhile. Open the editor again.")
+            steamlaunch.write(path, value, self.lib.root / "steam-backups" / stamp())
+            self.log(
+                "Settings",
+                f"Changed Steam launch options   ·   {original or 'none'}   →   {value or 'none'}",
+            )
+            dlg.accept()
+            self.redraw()
+
+        l.addStretch(1)
+        l.addLayout(row(None, btn("Cancel", dlg.reject), btn("Save", save, "save", "primary")))
+        dlg.exec()
+
+    # Stopping the game
+
+    def stop_game(self):
+        if self.game_state != "running":
+            return self.hint("Darktide is not running")
+        if not self.confirm(
+            "Stop Darktide",
+            "Close the game now? Anything it has not saved yet, such as a mission in progress, is lost.",
+            "Stop game",
+            "danger",
+        ):
+            return
+        if not desktop.stop_game():
+            return self.hint("Darktide has already closed")
+        self.stopped_at = time.time()
+        stops = [t for t in self.lib.config.get("stops", []) if isinstance(t, (int, float))][-19:]
+        self.config("stops", [*stops, self.stopped_at])
+        self.log("Game", "Asked Darktide to close")
+        QTimer.singleShot(GRACE, self, self.stop_follow_up)
+
+    def stop_follow_up(self):
+        if desktop.game_session()[0] != "running" or self.steps:
+            return
+        if self.confirm(
+            "Darktide is still running",
+            "It did not close by itself. Ending it at once is safe for your mods and settings.",
+            "End it now",
+            "danger",
+        ) and desktop.stop_game(force=True):
+            self.log("Game", "Ended Darktide at once")
+
+    def stopped_by_hammer(self, crash):
+        """Whether a session without an ending is one Hammer was asked to stop."""
+        if crash.kind != "frozen":
+            return False
+        try:
+            ended = crash.log.stat().st_mtime
+        except (OSError, AttributeError):
+            return False
+        return any(0 <= ended - t <= STOP_WINDOW for t in self.lib.config.get("stops", []))

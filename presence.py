@@ -77,6 +77,7 @@ class Presence:
                 None,
                 ("Launch modded", lambda: self.from_tray(lambda: self.launch(True))),
                 ("Launch vanilla", lambda: self.from_tray(lambda: self.launch(False))),
+                ("Stop Darktide", lambda: self.from_tray(self.stop_game)),
                 ("Check for updates", lambda: self.from_tray(self.check_updates)),
                 None,
                 ("Quit", self.quit_app),

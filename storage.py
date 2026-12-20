@@ -3,6 +3,7 @@
 import ctypes as ct
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -34,6 +35,49 @@ from library import (
 MAX_BYTES = 2 * 1024**3
 MAX_FILES = 50000
 GAME_SETTINGS = "game-settings.config"
+MOD_SETTINGS = "hammer-mod-settings.sjson"
+
+
+def mod_settings_span(text):
+    """The lines of the top-level mods_settings block in user_settings.config, as a slice of the text."""
+    start = depth = None
+    position = 0
+    for line in text.splitlines(keepends=True):
+        if start is None:
+            if re.fullmatch(r"mods_settings\s*=\s*\{\s*", line):
+                start, depth = position, 1
+        else:
+            plain = re.sub(r'"(?:[^"\\]|\\.)*"', "", line)
+            depth += plain.count("{") + plain.count("[") - plain.count("}") - plain.count("]")
+            if depth <= 0:
+                return start, position + len(line)
+        position += len(line)
+    return None
+
+
+def mod_settings_block(text):
+    span = mod_settings_span(text)
+    return text[span[0] : span[1]] if span else None
+
+
+def with_mod_settings(text, block):
+    """The settings with another profile's mod options. The game's own settings stay as they are."""
+    if not block.endswith("\n"):
+        block += "\n"
+    if span := mod_settings_span(text):
+        return text[: span[0]] + block + text[span[1] :]
+    newline = "" if not text or text.endswith("\n") else "\n"
+    return text + newline + block
+
+
+def saved_mod_settings(path):
+    with zipfile.ZipFile(path) as z:
+        if MOD_SETTINGS not in z.namelist():
+            return None
+        block = z.read(MOD_SETTINGS).decode("utf-8")
+    if mod_settings_block(block) != block:
+        raise ValueError("The profile's mod settings are damaged.")
+    return block
 
 
 def destination(root, name):
@@ -121,7 +165,7 @@ def walk(root):
             yield path
 
 
-def pack(lib, dest, extras=(), settings=False):
+def pack(lib, dest, extras=(), settings=False, mod_settings=False):
     lib.check()
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:
@@ -151,6 +195,10 @@ def pack(lib, dest, extras=(), settings=False):
             z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.folders}))
             if settings and lib.settings.is_file():
                 add(lib.settings, GAME_SETTINGS)
+            if mod_settings and lib.settings.is_file():
+                block = mod_settings_block(lib.settings.read_bytes().decode("utf-8-sig", "replace"))
+                if block:
+                    z.writestr(MOD_SETTINGS, block)
         temp.replace(dest)
     return dest
 

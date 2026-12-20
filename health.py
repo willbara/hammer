@@ -5,15 +5,16 @@ import sys
 import time
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 import crashes
 import design as d
 import desktop
+import overlap
 from design import box, btn, label, row
 from finder import Finder, valid
 from journal import names, span
-from library import dump, load, nxid
+from library import IGNORABLE, dump, issue_key, load, nxid
 
 WATCH = 3000
 PATIENCE = 90  # Seconds for Steam to open and start the launcher.
@@ -132,6 +133,7 @@ class Health:
             (last := crashes.latest(self.lib.settings.parent))
             and last.kind == "frozen"
             and last.when.timestamp() >= self.game_since
+            and not self.stopped_by_hammer(last)
         ):
             self.log("Problems", "Darktide stopped without an ending   ·   Details are in Issues")
         if self.page == "Issues" and not self.steps:
@@ -478,10 +480,12 @@ class Health:
         if self.finder:
             self.finder_section()
         self.section("Setup checks")
+        ignored = [i for i in self.lib.issues() if self.lib.issue_ignored(i)]
         if not self.problems:
             self.panel(
                 "No issues detected",
-                f"Checked {len(self.lib.order)} mods against local rules. Runtime compatibility still depends on the game build.",
+                f"Checked {len(self.lib.order)} mods against local rules. Runtime compatibility still depends on the game build."
+                + (f" {len(ignored)} ignored." if ignored else ""),
                 [],
                 key="check",
             )
@@ -507,9 +511,106 @@ class Health:
                 actions.append(btn("Remove", lambda n=n: self.remove([n]), "trash", "danger"))
             if n in self.lib.order:
                 actions.append(btn("Details", lambda n=n: self.details(n)))
+            if k in IGNORABLE:
+                actions.append(
+                    btn("", lambda i=issue: self.ignore_issue(i, True), "eyeOff", "", "Ignore this issue")
+                )
             if n:
                 actions.insert(0, d.badge(k))
             self.panel(self.lib.title(n) if n else k, issue.message, actions, key="issues")
+        self.overlap_section()
         self.crash_section()
         if not self.finder:
             self.finder_section()
+        if ignored:
+            self.section("Ignored", "Not counted and no warning at launch")
+            for issue in ignored:
+                self.panel(
+                    self.lib.title(issue.name) if issue.name else issue.kind,
+                    issue.message,
+                    [
+                        d.badge(issue.kind),
+                        btn("Restore", lambda i=issue: self.ignore_issue(i, False), "undo"),
+                    ],
+                    "eyeOff",
+                )
+
+    def ignore_issue(self, issue, ignore):
+        keys = [k for k in self.lib.config.get("ignored_issues", []) if isinstance(k, str)]
+        key = issue_key(issue)
+        keys = [*keys, key] if ignore and key not in keys else [k for k in keys if k != key or ignore]
+        self.config("ignored_issues", keys)
+        what = f"{issue.kind}, {self.lib.title(issue.name)}" + (
+            f" and {self.lib.title(issue.target)}" if issue.target else ""
+        )
+        self.log("Mods", ("Ignored issue   ·   " if ignore else "Restored issue   ·   ") + what)
+        self.show_page(self.area.verticalScrollBar().value())
+
+    # Mods that change the same game functions
+
+    def overlap_section(self):
+        found = self.overlaps()
+        shown = [o for o in found if o.level != "Fine"]
+        self.section("Mod overlap", "Read from the enabled mods' code")
+        if not found:
+            return self.panel(
+                "No shared functions", "No two enabled mods change the same game function.", [], "check"
+            )
+        conflicts = sum(o.level == "Conflict" for o in found)
+        text = f"{len(found)} game function{'s' * (len(found) != 1)} changed by more than one mod. " + (
+            f"{conflicts} may conflict."
+            if conflicts
+            else f"{len(shown)} worth a look if something misbehaves."
+            if shown
+            else "This is normally fine."
+        )
+        actions = [d.badge("May conflict")] if conflicts else []
+        actions.append(btn("View", self.overlap_view, "right"))
+        self.panel("Shared game functions", text, actions, "layers")
+
+    def overlaps(self):
+        key = tuple(
+            sorted(
+                (n, self.lib.folders[n].stat().st_mtime_ns) for n in self.lib.enabled if n in self.lib.folders
+            )
+        )
+        if getattr(self, "overlap_cache", (None,))[0] != key:
+            folders = {
+                n: self.lib.folders[n]
+                for n in self.lib.order
+                if n in self.lib.enabled and n in self.lib.folders
+            }
+            self.overlap_cache = (key, overlap.overlaps(folders))
+        return self.overlap_cache[1]
+
+    def overlap_view(self):
+        dlg, l = self.dialog("Mod overlap", 680)
+        l.addWidget(
+            label(
+                "Mods change the game by hooking its functions. DMF runs every hook in turn, so sharing a "
+                "function is usually fine. It matters when one mod replaces the function outright.",
+                "muted",
+                True,
+            )
+        )
+        listing = QListWidget()
+        d.Columns(listing, below=True)
+        for o in self.overlaps():
+            names = ", ".join(f"{self.lib.title(n)} ({overlap.KINDS[k].lower()})" for n, k in o.mods.items())
+            level = {"Conflict": "May conflict", "Check": "Both change it", "Fine": "Fine"}[o.level]
+            item = QListWidgetItem(o.target, listing)
+            item.setData(d.Columns.ROLE, f"{level}: {names}")
+            item.setToolTip(o.text)
+            item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
+        l.addWidget(listing, 1)
+        l.addWidget(
+            label(
+                "Replaces: the mod swaps in its own version. Changes: it can alter the result. "
+                "Runs after: it only adds to it. Edits: it changes a game script when loaded.",
+                "muted",
+                True,
+            )
+        )
+        l.addLayout(row(None, btn("Close", dlg.accept, "", "primary")))
+        dlg.resize(720, 600)
+        dlg.exec()

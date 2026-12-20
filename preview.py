@@ -2,16 +2,22 @@
 
 import os
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+import steamlaunch
 from app import PAGES, Hammer
 from nexus_downloads import Approvals
 
-if not os.getenv("HAMMER_HOME"):
+home = os.getenv("HAMMER_HOME")
+if not home or Path(home).resolve() == (Path.home() / ".local/share/Hammer").resolve():
     raise SystemExit("Point HAMMER_HOME at a test copy first.")
+# A Steam config next to the test copy keeps the previews away from the real one.
+if (Path(home).parent / "localconfig.vdf").is_file():
+    steamlaunch.config_file = lambda: Path(home).parent / "localconfig.vdf"
 app = QApplication([])
 app.setStyle("Fusion")
 win = Hammer()
@@ -96,6 +102,16 @@ Approvals(
         ("FpsDoctor", 2, 2, {}, {"version": "9", "file_name": "FPS Doctor 9.zip"}),
     ],
 ).run()
+win.go("Game tools")
+capture("launch-options")
+win.launch_options()
+win.go("Issues")
+capture("overlap")
+win.overlap_view()
+win.go("Profiles")
+save("profiles")
+capture("share-profile")
+win.share_profile(win.profile_path(win.lib.config.get("profile", "Default")), True)
 win.go("Installed")
 capture("setup")
 win.setup_guide()

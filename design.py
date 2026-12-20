@@ -168,6 +168,8 @@ def theme(accent, black=False):
     QPushButton#railLive {padding:0;border:1px solid #2f6b4f;background:#12231b;border-radius:9px;}
     QPushButton#railWait {padding:0;border:1px solid ~;background:%;border-radius:9px;}
     QPushButton#railLive QLabel,QPushButton#railWait QLabel {font-weight:600;}
+    QPushButton#railStop {border:1px solid #2f6b4f;background:#173326;border-radius:8px;padding:0;}
+    QPushButton#railStop:hover {background:#21503a;}
     QPushButton#railLive QLabel#gameDetail {color:#9fd9bd;font-size:11px;font-weight:400;}
     QPushButton#railWait QLabel#gameDetail {color:#c9c7c6;font-size:11px;font-weight:400;}
         QScrollBar:vertical {background:transparent;width:9px;}

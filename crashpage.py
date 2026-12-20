@@ -99,7 +99,8 @@ class CrashPage:
         sessions = self.sessions()
         groups = {}
         for session in sessions:
-            if crash := session.crash:
+            # A game stopped from Hammer has no ending in its log, and that is not a crash.
+            if (crash := session.crash) and not self.stopped_by_hammer(crash):
                 place = crash.where or crash.fault[1:] or crash.error or crash.context
                 groups.setdefault((crash.kind, crash.suspect, place), []).append(crash)
         total = sum(map(len, groups.values()))

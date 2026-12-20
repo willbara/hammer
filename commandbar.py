@@ -172,6 +172,10 @@ class Commands:
             ("Auto-sort load order", "Action", "order", self.autosort, "", True),
             ("Find a problem mod", "Action", "target", self.start_finder, "crash broken bisect half", True),
         ]
+        if self.game_state == "running":
+            items.insert(
+                0, ("Stop Darktide", "Play", "stop", self.stop_game, "close quit end frozen kill", True)
+            )
         items += [
             (name, "Page", key, lambda n=name: self.go(n), "open go", name in ("Browse", "Issues"))
             for name, key in PAGES
@@ -193,6 +197,9 @@ class Commands:
                 ("Open game folder", "folder", lambda: self.open_path(lib.game), "files"),
                 ("Edit game settings", "settings", self.mod_settings, "user_settings config"),
                 ("New profile", "layers", lambda: (self.go("Profiles"), self.create_profile()), "copy"),
+                ("Import profile code…", "link", self.import_code, "share paste"),
+                ("Steam launch options", "rocket", self.launch_options, "gamemode mangohud arguments memory"),
+                ("Mod overlap", "layers", self.overlap_view, "hooks conflicts shared functions"),
                 ("Refresh library", "refresh", self.reload, "reload rescan"),
                 ("Collapse or expand sidebar", "panelLeft", self.compact_rail, "menu"),
             ]

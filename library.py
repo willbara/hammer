@@ -14,7 +14,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.11.1"
+VERSION = "1.12"
 HOME = Path.home()
 SERVO = HOME / ".config/Servo-Modquisitor"
 DATA = HOME / "Downloads/Servo-Modquisitor-2"
@@ -264,6 +264,14 @@ def displaced(before, after):
         kept.add(n)
         n = previous[n]
     return [n for n in after if n in place and n not in kept]
+
+
+# Issues someone may decide to live with. The rest have a fix in Hammer.
+IGNORABLE = ("Conflict", "Obsolete", "Dependency", "Priority", "AML", "Unmanaged")
+
+
+def issue_key(issue):
+    return f"{issue.kind}:{issue.name}:{issue.target}"
 
 
 @dataclass
@@ -685,6 +693,12 @@ class Library:
             result.append(n)
             todo.remove(n)
         return result
+
+    def issue_ignored(self, issue):
+        return issue.kind in IGNORABLE and issue_key(issue) in self.config.get("ignored_issues", [])
+
+    def active_issues(self):
+        return [i for i in self.issues() if not self.issue_ignored(i)]
 
     def issues(self):
         issues = self.problems.copy()

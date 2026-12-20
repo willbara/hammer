@@ -131,7 +131,7 @@ class Pages:
 
     def profiles_page(self):
         l = self.lib
-        self.title.addWidget(btn("Import", self.import_profile, "download"))
+        self.title.addWidget(btn("Import", self.import_menu, "download"))
         self.title.addWidget(btn("New profile", self.create_profile, "plus", "primary"))
         active = l.config.get("profile", "Default")
         path = self.profile_path(active)
@@ -141,18 +141,18 @@ class Pages:
             f"{len(l.enabled)} of {len(l.order)} mods enabled",
             [
                 btn("Sync", self.sync_profile, "refresh"),
-                btn("Export", lambda: self.export_profile(path, True), "save"),
+                btn("Share", lambda: self.share_profile(path, True), "link"),
                 btn("", lambda: self.profile_menu(path, True), "more", "", "Profile actions"),
             ],
             "layers",
         )
-        self.stack.addWidget(
-            label(
-                "Switching saves the current mod folders and load order first. Game settings are shared and have separate backups.",
-                "muted",
-                True,
-            )
+        self.pref_toggle(
+            "profile_settings",
+            "Mod settings per profile",
+            "Each profile keeps its own mod options. Graphics and other game settings stay shared.",
+            "settings",
         )
+        self.stack.addWidget(label("Switching saves the current mods and load order first.", "muted", True))
         self.section("Saved profiles")
         files = sorted(path.parent.glob("*.zip"))
         if not [p for p in files if p != path]:
@@ -191,6 +191,7 @@ class Pages:
     def profile_menu(self, path, active):
         items = [
             ("Rename", lambda: self.rename(path, active), "edit"),
+            ("Share code", lambda: self.share_profile(path, active), "link"),
             ("Export ZIP", lambda: self.export_profile(path, active), "save"),
         ]
         if active and path.exists():
@@ -214,7 +215,7 @@ class Pages:
 
     def create_profile(self):
         if self.clean() and (p := self.name_dialog("Save a copy")):
-            storage.pack(self.lib, p)
+            self.pack_profile(p)
             self.redraw()
             self.notify("Saved profile " + p.stem, "Backups")
 
@@ -226,7 +227,7 @@ class Pages:
             "Sync profile", "Replace the saved copy with the current game folders?"
         ):
             return
-        storage.pack(self.lib, p)
+        self.pack_profile(p)
         self.redraw()
         self.notify("Synced profile " + p.stem, "Backups")
 
@@ -240,8 +241,9 @@ class Pages:
             return
         if not self.game_closed():
             return
-        storage.pack(self.lib, self.profile_path(self.lib.config.get("profile", "Default")))
+        self.pack_profile(self.profile_path(self.lib.config.get("profile", "Default")))
         storage.restore(self.lib, path)
+        self.load_mod_settings(path)
         self.lib.config["profile"] = path.stem
         self.lib.save()
         self.show_page()
@@ -741,7 +743,7 @@ class Pages:
         if (
             enable
             and self.lib.pref("launch_warn")
-            and self.lib.issues()
+            and self.lib.active_issues()
             and not self.confirm("Issues detected", "Review Issues for potential conflicts. Launch anyway?")
         ):
             return
@@ -916,6 +918,7 @@ class Pages:
             "check" if plugin else "box",
         )
         self.section("Configuration")
+        self.launch_options_panel()
         self.panel(
             "Game settings",
             str(l.settings),

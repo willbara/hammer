@@ -2,7 +2,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QFile, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QEvent, QFile, QSize, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -29,6 +29,7 @@ from commandbar import Commands
 from crashpage import CrashPage
 from design import box, btn, icon, label, line, row
 from discover import Discover
+from gamecontrol import GameControl
 from handoff import BrowserLinks, LinkRouter
 from health import Health
 from library import (
@@ -50,6 +51,7 @@ from pages import LOG_PAGE, Pages
 from panels import Panels
 from prefs import TABS, Preferences
 from presence import Presence, scaled_application
+from profileshare import ProfileShare
 from thumbs import Thumbnails
 
 NAVIGATION = [
@@ -77,6 +79,8 @@ class Hammer(
     Health,
     CrashPage,
     Commands,
+    GameControl,
+    ProfileShare,
 ):
     def __init__(self, root=ROOT):
         super().__init__()
@@ -450,8 +454,19 @@ class Hammer(
             old.deleteLater()
         if self.game_state:
             running = self.game_state == "running"
-            text = "Darktide is running" if running else "Starting Darktide…"
+            text = "Darktide running" if running else "Starting Darktide…"
             self.status_line = label(self.game_detail(), "gameDetail")
+            stop = None
+            if running and not self.small:
+                stop = d.QPushButton()
+                stop.setObjectName("railStop")
+                stop.setIcon(icon("stop", "#9fd9bd"))
+                stop.setIconSize(QSize(18, 18))
+                stop.setFixedSize(32, 32)
+                stop.setCursor(Qt.PointingHandCursor)
+                stop.setToolTip("Stop Darktide")
+                stop.setAccessibleName("Stop Darktide")
+                stop.clicked.connect(self.stop_game)
             status = self.rail_item(
                 text,
                 "gamepad" if running else "rocket",
@@ -460,10 +475,15 @@ class Hammer(
                 "Darktide is running. Mod changes load the next time it starts." if running else text,
                 color="#73d6a4" if running else d.ACCENT,
                 lines=[label(text), self.status_line],
+                extra=stop,
             )
             status.setCursor(Qt.ArrowCursor)
             status.setFocusPolicy(Qt.NoFocus)
-            self.play_row.addWidget(status)
+            self.play_row.addWidget(status, 0 if self.small else 1)
+            if running and self.small:
+                self.play_row.addWidget(
+                    self.rail_item("", "stop", self.stop_game, "railPlain", "Stop Darktide", color="#9fd9bd")
+                )
         else:
             modes = [
                 ("Launch modded", "play", lambda: self.launch(True)),
@@ -505,7 +525,8 @@ class Hammer(
             for b in self.rail_buttons[:2]:
                 b.setFixedSize(34, 34)
             for b in self.play.findChildren(d.QPushButton):
-                b.setFixedHeight(54 if self.game_state else 42)
+                if b.objectName() != "railStop":
+                    b.setFixedHeight(54 if self.game_state else 42)
             self.account_btn.setFixedHeight(48)
             self.gear.setFixedSize(44, 44)
 
@@ -524,7 +545,7 @@ class Hammer(
         base.setObjectName("base")
         self.page_layout.addWidget(base)
         layout = box(QHBoxLayout, base, space=0)
-        self.problems = lib.issues()
+        self.problems = lib.active_issues()
         self.problem_names = {i.name for i in self.problems}
         self.build_sidebar(layout)
         body = box(QVBoxLayout, space=0)
@@ -1383,6 +1404,7 @@ class Hammer(
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
         )
         self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))
+        self.finish_code()
 
     def clear_archives(self, paths):
         """Move installed archives out of the download folder. They can be recovered from the trash."""
