@@ -8,12 +8,14 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app import PAGES, Hammer
+from nexus_downloads import Approvals
 
 if not os.getenv("HAMMER_HOME"):
     raise SystemExit("Point HAMMER_HOME at a test copy first.")
 app = QApplication([])
 app.setStyle("Fusion")
 win = Hammer()
+win.resize(1280, 800)
 win.show()
 win.lib.config["thumbnails"] = False
 win.small = False
@@ -79,6 +81,22 @@ if crash := next((s.crash for s in win.sessions() if s.crash), None):
     win.go("Installed")
 capture("mod-settings")
 win.mod_settings("funny_hats")
+win.go("Updates")
+capture("nexus-downloads")
+Approvals(
+    win,
+    [
+        (
+            "funny_hats",
+            1,
+            1,
+            {"key": "x", "expires": "99999999999"},
+            {"version": "1.5.0", "file_name": "Funny Hats 1.5.0.zip"},
+        ),
+        ("FpsDoctor", 2, 2, {}, {"version": "9", "file_name": "FPS Doctor 9.zip"}),
+    ],
+).run()
+win.go("Installed")
 capture("setup")
 win.setup_guide()
 capture("aml")

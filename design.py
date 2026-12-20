@@ -648,16 +648,16 @@ class Card(QPushButton):
                 text(left, h - 36, w - right - left, 24, self.note, 12, MUTED, 400)
                 right = w - left + 18
         text(x, h - 64, w - x - right, 27, self.name, 14, "#fafafa", 600)
-        icon("tag", MUTED).paint(p, x, h - 30, 14, 14)
         v = self.ui.lib.version(self.n)
-        room = w - x - right - 20 if self.compact else w - 91
+        room = w - x - right if self.compact else w - 71
         small = QFont("Noto Sans")
         small.setPixelSize(12)
-        left = x + 20
-        tag = QFontMetrics(small).horizontalAdvance(self.tag) + 14 if self.tag else 0
+        left = x
+        tag = QFontMetrics(small).horizontalAdvance(self.tag) + 34 if self.tag else 0
         # The version matters more than the category on a narrow card.
         if tag and (not v or tag + QFontMetrics(small).horizontalAdvance(v) <= room):
-            text(left, h - 35, room, 24, self.tag, 12, MUTED, 400)
+            icon("tag", MUTED).paint(p, x, h - 30, 14, 14)
+            text(left + 20, h - 35, room - 20, 24, self.tag, 12, MUTED, 400)
             left, room = left + tag, room - tag
         if v:
             text(left, h - 35, room, 24, v, 12, "#dedee2", 400)

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+from bisect import bisect_left
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
@@ -13,7 +14,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.11"
+VERSION = "1.11.1"
 HOME = Path.home()
 SERVO = HOME / ".config/Servo-Modquisitor"
 DATA = HOME / "Downloads/Servo-Modquisitor-2"
@@ -248,6 +249,21 @@ def validate_rules(filename, obj):
                         raise ValueError(f"Invalid {key}")
     if filename == RULES and not all(strings(obj.get(k)) for k in ("mandatory_order", "obsolete_mods")):
         raise ValueError("Invalid order or obsolete list")
+
+
+def displaced(before, after):
+    """The fewest entries whose move explains the new order; the others only shifted along."""
+    place = {n: i for i, n in enumerate(before)}
+    tails, ends, previous = [], [], {}
+    for n in (n for n in after if n in place):
+        i = bisect_left(ends, place[n])
+        previous[n] = tails[i - 1] if i else None
+        tails[i:], ends[i:] = [n, *tails[i + 1 :]], [place[n], *ends[i + 1 :]]
+    kept, n = set(), tails[-1] if tails else None
+    while n:
+        kept.add(n)
+        n = previous[n]
+    return [n for n in after if n in place and n not in kept]
 
 
 @dataclass
@@ -486,14 +502,22 @@ class Library:
         self.enabled = set()
         self.lines = []
         self.order_comments = {}
+        unmanaged = set()
         if self.mods.is_dir():
             for p in sorted(self.mods.iterdir(), key=lambda p: p.name.casefold()):
                 n = p.name
                 if not p.is_dir() or n.startswith("."):
                     continue
                 if p.is_symlink() or not valid(n):
+                    unmanaged.add(n)
                     self.problems.append(
-                        Issue("Unmanaged", n, "Linked or unsupported folder. Inspect it manually.")
+                        Issue(
+                            "Unmanaged",
+                            n,
+                            "This folder is a link. The game can load it, but Hammer leaves it alone."
+                            if p.is_symlink()
+                            else "Hammer cannot manage a folder with this name.",
+                        )
                     )
                     continue
                 f = p / (n + ".mod")
@@ -531,7 +555,8 @@ class Library:
             s = line.strip()
             on = not s.startswith("--")
             n = (s if on else s[2:]).split("--")[0].strip()
-            if not valid(n) or (not on and n not in self.folders and n not in self.broken):
+            # Lines Hammer does not manage stay exactly where they are.
+            if not valid(n) or n in unmanaged or (not on and n not in self.folders and n not in self.broken):
                 self.lines.append(line)
                 continue
             if n.lower() in SYSTEM or n in seen:
@@ -623,10 +648,7 @@ class Library:
         if off:
             parts.append("Disabled " + journal.names(off))
         if order != self.order:
-            moved = [self.title(b) for a, b in zip(order, self.order) if a != b]
-            parts.append(
-                f"Reordered {len(moved)} mods" if len(moved) > 2 else "Reordered " + " and ".join(moved)
-            )
+            parts.append("Moved " + journal.names(self.title(n) for n in displaced(order, self.order)))
         return "   ·   ".join(parts)
 
     def edges(self):

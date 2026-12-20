@@ -28,7 +28,7 @@ import prefs
 import storage
 from app import PAGES, Hammer
 from journal import entries as log_entries
-from library import DB, NEXUS, ORDER, RULES, Library, dump
+from library import DB, NEXUS, ORDER, RULES, Library, displaced, dump
 from nexus_downloads import downloads_dir
 from online import choose_file, parse_link
 from pages import edited, entries
@@ -111,6 +111,22 @@ class Fixture(unittest.TestCase):
         self.assertIn("Missing", [i.kind for i in self.l.issues()])
         self.l.apply()
         self.assertEqual(self.order.read_text(), "First\n-- Second\n-- Third\n")
+
+    def test_linked_mods_keep_their_place(self):
+        source = self.root / "project"
+        source.mkdir()
+        (source / "Linked.mod").write_text("return {}")
+        (self.mods / "Linked").symlink_to(source)
+        self.order.write_text("First\nLinked\nSecond\n-- Third\n")
+        self.l.scan()
+        self.assertEqual([i.kind for i in self.l.problems], ["Unmanaged"])
+        self.l.enabled.discard("First")
+        self.l.apply()
+        self.assertEqual(self.order.read_text(), "-- First\nLinked\nSecond\n-- Third\n")
+        storage.restore(self.l, storage.backup(self.l))
+        self.assertTrue((self.mods / "Linked").is_symlink())
+        self.assertIn("\nLinked\n", self.order.read_text())
+        self.assertTrue((source / "Linked.mod").is_file())
 
     def test_stale(self):
         self.order.write_text("New order")
@@ -2180,6 +2196,14 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.game_state, "")
         self.assertFalse(any("launcher closed" in t for _, t in self.activity()))
 
+    def test_moved_mods_are_the_fewest_that_explain_the_order(self):
+        order = list("abcdefghij")
+        self.assertEqual(displaced(order, ["j", *order[:-1]]), ["j"])
+        self.assertEqual(displaced(order, [*order[1:], "a"]), ["a"])
+        self.assertEqual(len(displaced(order, list("bacdefghji"))), 2)
+        self.assertEqual(displaced(order, ["new", *order]), [])
+        self.assertEqual(displaced([], []), [])
+
     def test_activity_covers_changes(self):
         w = self.window()
         seen = lambda: " | ".join(f"{k}: {t}" for k, t in self.activity())
@@ -2187,7 +2211,8 @@ class Fixture(unittest.TestCase):
         w.lib.order.reverse()
         w.apply()
         self.assertRegex(
-            seen(), r"Mods: Saved load order   ·   Disabled First Mod   ·   Reordered".replace("   ", " ")
+            seen(),
+            r"Mods: Saved load order   ·   Disabled First Mod   ·   Moved Third, Second".replace("   ", " "),
         )
         path = self.root / "new.zip"
         with zipfile.ZipFile(path, "w") as z:
