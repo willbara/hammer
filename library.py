@@ -6,10 +6,11 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
-VERSION = "1.5"
+VERSION = "1.6"
 HOME = Path.home()
 SERVO = HOME / ".config/Servo-Modquisitor"
 DATA = HOME / "Downloads/Servo-Modquisitor-2"
@@ -255,6 +256,11 @@ class Issue:
     url: str = ""
 
 
+@lru_cache(4)
+def contains_patch(path, modified, size, inode):
+    return PATCH.encode() in path.read_bytes()
+
+
 class Library:
     def __init__(self, root=ROOT, game=None, data=None):
         self.root = Path(root)
@@ -432,7 +438,12 @@ class Library:
     @property
     def patched(self):
         db = self.game / "bundle/bundle_database.data"
-        return db.is_file() and PATCH.encode() in db.read_bytes()
+        try:
+            stat = db.stat()
+        except OSError:
+            return False
+        # The database is about 17 MB, so only read it again after it changes.
+        return contains_patch(db, stat.st_mtime_ns, stat.st_size, stat.st_ino)
 
     def scan(self):
         self.folders = {}

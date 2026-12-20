@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 import design as d
 import desktop
 import storage
-from design import box, btn, icon, label, row
+from design import box, btn, label, row
 from library import (
     CORE,
     CUSTOM,
@@ -102,9 +102,7 @@ class Pages:
         frame.setObjectName("panel")
         l = box(QHBoxLayout, frame, (16, 13, 14, 13), 13)
         if key:
-            glyph = label("")
-            glyph.setPixmap(icon(key, d.ACCENT).pixmap(19))
-            l.addWidget(glyph)
+            l.addWidget(d.glyph(key, d.ACCENT, 20))
         text = box(QVBoxLayout, space=4)
         text.addWidget(label(title, "head", True))
         if desc:
@@ -466,8 +464,7 @@ class Pages:
                 True,
             )
         )
-        search = QLineEdit()
-        search.setPlaceholderText("Filter settings…")
+        search = d.Search("", "Filter settings")
         l.addWidget(search)
         table = QTableWidget(len(data), 2)
         table.setHorizontalHeaderLabels(["Setting", "Value"])
@@ -539,8 +536,7 @@ class Pages:
         output_before = target.read_bytes() if target.exists() else None
         dlg, l = self.dialog(title, 770)
         l.addWidget(label(help_text, "muted", True))
-        find = QLineEdit()
-        find.setPlaceholderText("Find text and press Enter…")
+        find = d.Search("", "Find text and press Enter")
         l.addWidget(find)
         w = QPlainTextEdit()
         w.setPlainText((before or b"").decode("utf-8-sig"))
@@ -725,6 +721,8 @@ class Pages:
         if l.patched != enabled and not self.game_closed():
             return False
         storage.patch(l, enabled)
+        self.config("modded", enabled)
+        self.mods_lost = False
         self.redraw()
         return True
 
@@ -907,6 +905,11 @@ class Pages:
                 btn("Console", lambda: self.open_path(l.settings.parent / "console_logs")),
                 btn("Crashes", lambda: self.open_path(l.settings.parent / "crash_dumps")),
             ],
+        )
+        self.panel(
+            "Hammer activity",
+            "Installs, updates, backups and launches made here.",
+            [btn("View", lambda: self.go("Activity"), "history")],
         )
 
     def clear_cache(self):
@@ -1101,6 +1104,12 @@ class Pages:
                 "clock",
             )
             self.section("Desktop")
+            self.pref_toggle(
+                "notify",
+                "Desktop notifications",
+                "Tell you about updates, finished downloads and crashes while Hammer is in the background.",
+                True,
+            )
             self.panel(
                 "Hammer shortcut",
                 "Launch Hammer from your desktop.",

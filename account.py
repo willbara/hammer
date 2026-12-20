@@ -117,12 +117,20 @@ class Account:
             elif action:
                 action[0]()
             elif restore:
-                c = self.lib.config
-                period = {"Every launch": 0, "Daily": 86400, "Weekly": 604800}.get(c.get("check"))
-                if period is not None and time.time() - c.get("last_check", 0) > period:
-                    self.check_updates(automatic=True)
+                self.check_if_due()
 
         self.work(run, done, self.session_error)
+
+    def check_if_due(self, periods=(("Every launch", 0), ("Daily", 86400), ("Weekly", 604800))):
+        c = self.lib.config
+        period = dict(periods).get(c.get("check"))
+        if period is not None and time.time() - c.get("last_check", 0) > period:
+            self.check_updates(automatic=True)
+
+    def recheck(self):
+        """Daily and weekly checks also run while Hammer stays open."""
+        if self.api_key and not (self.job or self.steps or self.selecting or self.lib.dirty):
+            self.check_if_due((("Daily", 86400), ("Weekly", 604800)))
 
     def logout(self):
         if self.job:
@@ -146,6 +154,9 @@ class Account:
         self.redraw()
 
     def schedule_updates(self):
+        self.recheck_timer = QTimer(self)
+        self.recheck_timer.timeout.connect(self.recheck)
+        self.recheck_timer.start(30 * 60 * 1000)
         if self.lib.config.get("remember_key"):
             QTimer.singleShot(
                 0, lambda: self.authenticate(restore=True) if not self.job and self.isVisible() else None
@@ -312,8 +323,8 @@ class Account:
         self.section("Downloads")
         self.pref_toggle(
             "thumbnails",
-            "Nexus thumbnails",
-            "Cache public images locally. Unavailable images use a dark pattern.",
+            "Nexus images and details",
+            "Load public covers, popularity and requirements. Covers are cached on this computer.",
             True,
         )
         self.pref_choice(

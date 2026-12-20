@@ -3,93 +3,60 @@ from pathlib import Path
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSizePolicy,
+    QSpacerItem,  # noqa: F401 - used through this module
     QVBoxLayout,
     QWidget,
 )
 
+from icons import ICONS
 from thumbs import source
 
 ASSETS = Path(__file__).parent / "assets"
 ACCENT = "#ff8138"
 INK = "#100e0c"
 MUTED = "#aba9a8"
-ICONS = {
-    "panelLeft": "M5 3h14a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM9 3v18",
-    "panelRight": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3v18M7 9l3 3-3 3",
-    "info": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 11v6M12 7v.4",
-    "code": "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
-    "branch": "M6 3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 9c0 7-7 3-10 7",
-    "photo": "M3 4h18v16H3zM3 17l5-6 4 4 4-5 5 6M11 8h.1",
-    "login": "M13 3h6q2 0 2 2v14q0 2-2 2h-6M3 12h12M10 7l5 5-5 5",
-    "logout": "M11 3H5q-2 0-2 2v14q0 2 2 2h6M9 12h12M16 7l5 5-5 5",
-    "updates": "M12 16V3M7 8l5-5 5 5M3 15v5h18v-5",
-    "brush": "M11 14l9-12 2 2-10 12M5 16q2-4 6-1 3 5-8 6z",
-    "history": "M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v6l4 2",
-    "archive": "M3 3h18v5H3zM5 8v13h14V8M10 12h4",
-    "book": "M4 18V5q0-2 2-2h14v18H6a2 2 0 0 1 0-4h14M8 8h8M8 12h5",
-    "wand": "M3 18 15 6l3 3L6 21zM12 9l3 3M6 3v6M3 6h6M19 14v6M16 17h6M19 2v3M17.5 3.5h3",
-    "copy": "M9 9h12v12H9zM5 15H3V3h12v2",
-    "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
-    "grid": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-    "box": "M12 2 22 7.5v10L12 23 2 17.5v-10z M2 7.5 12 13l10-5.5M12 13v10M7 5l10 5.5",
-    "list": "M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2",
-    "settings": "M3 6h5m4 0h9M3 18h9m4 0h5M8 4v4h4V4zM12 16v4h4v-4zM3 12h11m4 0h3m-7-2v4h4v-4z",
-    "gear": "M9.5 2 9 4.5 7 5.6 4.5 5 2 9l2 2v2l-2 2 2.5 4 2.5-.6 2 1.1.5 2.5h5l.5-2.5 2-1.1 2.5.6 2.5-4-2-2v-2l2-2-2.5-4-2.5.6-2-1.1-.5-2.5z M15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0",
-    "order": "M3 5h10M3 10h8M3 15h6M3 20h4M17 4v16m-4-4 4 4 4-4",
-    "compass": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16.5 7.5 14 14l-6.5 2.5L10 10Z",
-    "search": "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
-    "filter": "M2 4h20l-8 9v6l-4 2v-8Z",
-    "play": "M6 4q0-2 2-1l13 8q1 1 0 2l-13 8q-2 1-2-1z",
-    "down": "M6 9l6 6 6-6",
-    "up": "M6 15l6-6 6 6",
-    "right": "M9 6l6 6-6 6",
-    "more": "M4 12h1M12 12h1M20 12h1",
-    "refresh": "M21 4v6h-6M3 20v-6h6M21 10a9 9 0 0 0-17-2M3 14a9 9 0 0 0 17 2",
-    "save": "M3 3h14l4 4v14H3zM7 3v6h9V3M7 21v-8h10v8",
-    "backup": "M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v6l4 2",
-    "plus": "M12 4v16M4 12h16",
-    "close": "M5 5l14 14M19 5 5 19",
-    "folder": "M2 5q0-1 1-1h6l2 3h9q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 11h20",
-    "tools": "M21 5a6 6 0 0 1-7 8L6 21a2.5 2.5 0 0 1-3-3l8-8a6 6 0 0 1 8-7l-4 4 2 2Z",
-    "issues": "M10.4 4a2 2 0 0 1 3.2 0l8.5 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3z M12 9v4M12 17h.1",
-    "check": "M4 12l5 5L20 6",
-    "select": "M21 12v8H3V4h12M8 11l4 4L22 5",
-    "download": "M12 3v12M7 10l5 5 5-5M3 16v5h18v-5",
-    "profile": "M20 21v-2a6 6 0 0 0-6-6h-4a6 6 0 0 0-6 6v2z M16 6a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
-    "layers": "M12 2 2 7l10 5 10-5z M2 12l10 5 10-5M2 17l10 5 10-5",
-    "tag": "M3 3h9l10 10-9 9L3 12zM8 8h.5",
-    "bolt": "M14 2 4 14h7l-1 8 10-12h-7z",
-    "trash": "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
-    "link": "M13 3h8v8M21 3 10 14M10 5H3v16h16v-7",
-    "edit": "M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4",
-    "star": "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z",
-    "menu": "M3 5h18M3 12h18M3 19h18",
-    "terminal": "M3 4h18v16H3zM7 9l3 3-3 3M13 15h4",
-}
+ICON_SIZES = (14, 16, 18, 20, 24, 28, 32, 36, 40, 48)
 
 
-@lru_cache(256)
+@lru_cache(512)
 def icon(key, color="#d6d4d3"):
-    from PySide6.QtSvg import QSvgRenderer
-
+    """Draw each size from the vector so that icons stay crisp and centred."""
     if not key:
         return QIcon()
-    width = 3 if key == "more" else 1.75
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="{color}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round" d="{ICONS[key]}"/></svg>'
-    pm = QPixmap(48, 48)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    QSvgRenderer(svg.encode()).render(p)
-    p.end()
-    return QIcon(pm)
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+        f'stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">{ICONS[key]}</svg>'
+    )
+    renderer = QSvgRenderer(svg.encode())
+    result = QIcon()
+    for size in ICON_SIZES:
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        renderer.render(p)
+        p.end()
+        result.addPixmap(pm)
+    return result
+
+
+def glyph(key, color="#d6d4d3", size=18):
+    """An icon on its own, centred in a fixed square."""
+    w = QLabel()
+    w.setFixedSize(size + 2, size + 2)
+    w.setAlignment(Qt.AlignCenter)
+    w.setPixmap(icon(key, color).pixmap(QSize(size, size), QApplication.instance().devicePixelRatio()))
+    w.setAttribute(Qt.WA_TransparentForMouseEvents)
+    return w
 
 
 def theme(accent):
@@ -104,18 +71,19 @@ def theme(accent):
     QWidget {color:#f3f2f1; font-family:'Noto Sans';font-size:13px; background:transparent;outline:none;}
     QMainWindow,QAbstractItemView {background:#101012;}
     QWidget#base,QScrollArea,QScrollArea>QWidget>QWidget {background:#0b0b0d;border:0;}
-    QWidget#rail {background:#131315;border-right:1px solid #29292c;}
-    QFrame#panel,QWidget#panel {background:#171719;border:1px solid #2d2d30;border-radius:10px;}
-    QFrame#line {background:#303034;max-height:1px;}
+    QWidget#rail {background:#101012;border-right:1px solid #1f1f23;}
+    QFrame#panel,QWidget#panel {background:#151518;border:1px solid #242428;border-radius:12px;}
+    QFrame#line {background:#26262a;max-height:1px;}
+    QWidget#banner {background:#1b1815;border:1px solid ~;border-radius:12px;}
     QWidget#bar {background:#201d1c;border-top:1px solid @;}
-    QLabel#title {font-size:25px;font-weight:700;}
+    QLabel#title {font-size:23px;font-weight:700;letter-spacing:-0.3px;}
     QLabel#head {font-size:15px;font-weight:600;}
     QLabel#muted {color:#aaa9ad;font-size:12px;}
     QLabel#label {color:#96959c;font-weight:600;font-size:10px;letter-spacing:1.2px;}
     QLabel#badge {color:@;background:%;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
-    QLabel#brand {font-family:'Noto Serif';font-size:23px;font-weight:700;}
-    QPushButton,QToolButton,QComboBox,QSpinBox {background:#1a1a1d;border:1px solid #323236;padding:7px 12px;border-radius:7px;font-weight:500;}
-    QPushButton:hover,QComboBox:hover {background:#28282b;border-color:#545459;}
+    QLabel#brand {font-size:19px;font-weight:800;letter-spacing:-0.3px;}
+    QPushButton,QToolButton,QComboBox,QSpinBox {background:#1b1b1f;border:1px solid #2b2b30;padding:7px 12px;border-radius:9px;font-weight:500;}
+    QPushButton:hover,QComboBox:hover {background:#26262b;border-color:#404047;}
     QPushButton:pressed {background:#353538;}
     QPushButton:focus,QComboBox:focus {border-color:@;}
     QPushButton:disabled {color:#727278;background:#17171a;}
@@ -130,13 +98,20 @@ def theme(accent):
     QSpinBox::down-button {subcontrol-position:bottom right;margin-bottom:3px;}
     QSpinBox::up-arrow {image:url($/up.svg);width:10px;height:10px;}
     QSpinBox::down-arrow {image:url($/down.svg);width:10px;height:10px;}
-    QPushButton#tab,QPushButton#active {font-size:14px;text-align:left;padding:10px 12px;color:#c8c7ca;border:1px solid transparent;background:transparent;}
-    QPushButton#active,QPushButton#selected {background:%;color:@;border:1px solid ~;font-weight:600;}
+    QPushButton#selected {background:%;color:@;border:1px solid ~;font-weight:600;}
+    QPushButton#chip,QPushButton#chipOn {border-radius:17px;padding:6px 14px;background:transparent;border-color:#2b2b30;color:#c8c7ca;}
+    QPushButton#chip:hover {background:#222226;color:white;}
+    QPushButton#chipOn {background:%;color:@;border-color:~;font-weight:600;}
+    QWidget#segment {background:#151518;border:1px solid #2b2b30;border-radius:9px;}
+    QPushButton#segment,QPushButton#segmentOn {background:transparent;border:none;border-radius:7px;padding:0;}
+    QPushButton#segment:hover {background:#232327;}
+    QPushButton#segmentOn {background:%;}
     QPushButton#flat,QPushButton#section {background:transparent;border:none;padding:4px;color:#bfbfc5;}
     QPushButton#section {font-size:15px;font-weight:600;color:white;padding:0px;}
-    QPushButton#tab:hover,QPushButton#flat:hover {background:#242427;color:white;}
-    QLineEdit,QPlainTextEdit,QTextEdit,QListWidget,QTableWidget,QTreeWidget {background:#151518;border:1px solid #303035;border-radius:7px;padding:7px;selection-background-color:%;selection-color:white;}
+    QPushButton#flat:hover {background:#242427;color:white;}
+    QLineEdit,QPlainTextEdit,QTextEdit,QListWidget,QTableWidget,QTreeWidget {background:#151518;border:1px solid #2b2b30;border-radius:9px;padding:7px;selection-background-color:%;selection-color:white;}
     QLineEdit {min-height:21px;padding:7px 10px;}
+    QLineEdit#search {min-height:34px;padding:0;}
     QLineEdit:focus,QPlainTextEdit:focus {border-color:@;}
     QPlainTextEdit {font-family:monospace;}
     QCheckBox {spacing:8px;padding:4px;}
@@ -145,8 +120,8 @@ def theme(accent):
     QWidget#sheet {background:#73000000;}
     QWidget#sheetSurface,QWidget#inspector {background:#141416;border-left:1px solid #333336;}
     QWidget#sheetBody,QWidget#actionsBody {background:#141416;}
-    QWidget#actions {background:#141416;border:1px solid #414145;border-radius:10px;}
-    QWidget#group {background:#1c1c20;border:1px solid #303034;border-radius:10px;}
+    QWidget#actions,QWidget#command {background:#141416;border:1px solid #36363c;border-radius:12px;}
+    QWidget#group {background:#1a1a1e;border:1px solid #28282d;border-radius:12px;}
     QLabel#sheetTitle {font-size:19px;font-weight:700;}
     QLabel#description {font-size:13px;color:#cccbd1;}
     QPushButton#actionRow {border:none;background:transparent;padding:0;}
@@ -155,17 +130,19 @@ def theme(accent):
     QTreeView::item {height:31px;}
     QTreeView::item:selected {background:%;color:white;}
     QTreeView::item:hover {background:#29292e;}
-    QPushButton#railItem,QPushButton#railOn,QPushButton#railLaunch,QPushButton#railPlain {
-        padding:0;border:1px solid transparent;background:transparent;border-radius:7px;}
+    QPushButton#railItem,QPushButton#railOn,QPushButton#railLaunch,QPushButton#railMore,QPushButton#railPlain {
+        padding:0;border:1px solid transparent;background:transparent;border-radius:9px;}
     QPushButton#railToggle {padding:0;border:none;background:transparent;}
-    QPushButton#railItem:hover,QPushButton#railPlain:hover {background:#242429;}
-    QPushButton#railOn {background:%;border-color:~;}
-    QPushButton#railPlain {border-color:#353539;background:#19191c;}
-    QPushButton#railLaunch {background:@;}
-    QPushButton#railLaunch:hover {background:^;}
+    QPushButton#railItem:hover,QPushButton#railPlain:hover {background:#1e1e22;}
+    QPushButton#railOn {background:%;}
+    QPushButton#railPlain,QPushButton#railPlain:disabled {border-color:#2b2b30;background:#17171a;}
+    QPushButton#railLaunch,QPushButton#railMore {background:@;}
+    QPushButton#railLaunch:hover,QPushButton#railMore:hover {background:^;}
+    QPushButton#railLaunch[split="true"] {border-top-right-radius:0;border-bottom-right-radius:0;}
+    QPushButton#railMore {border-top-left-radius:0;border-bottom-left-radius:0;}
     QPushButton#railItem:focus,QPushButton#railOn:focus {border-color:~;}
     QPushButton#railItem QLabel {color:#cdccd0;}
-    QPushButton#railOn QLabel {color:@;font-weight:600;}
+    QPushButton#railOn QLabel {color:#ffffff;font-weight:600;}
     QPushButton#railLaunch QLabel {color:&;font-weight:650;}
     QPushButton#railPlain QLabel {font-weight:550;}
         QScrollBar:vertical {background:transparent;width:9px;}
@@ -228,15 +205,24 @@ def btn(s, fn=None, key="", style="", tip=""):
     b = QPushButton(("  " if key and s else "") + s.replace("&", "&&"))
     b.setObjectName(style)
     if style not in ("section", "flat"):
-        b.setMinimumHeight(35)
+        b.setMinimumHeight(36)
     if key:
         b.setIcon(
-            icon(key, INK if style == "primary" else ACCENT if style in ("selected", "active") else "#d3d2d6")
+            icon(
+                key,
+                INK
+                if style == "primary"
+                else ACCENT
+                if style in ("selected", "chipOn", "segmentOn")
+                else "#ff9485"
+                if style == "danger"
+                else "#d3d2d6",
+            )
         )
-    b.setIconSize(QSize(17, 17))
+    b.setIconSize(QSize(18, 18))
     if not s:
-        b.setFixedWidth(35)
-        b.setStyleSheet("QPushButton {padding:6px;}")
+        b.setFixedSize(36, 36)
+        b.setStyleSheet("QPushButton {padding:0;}")
     if fn:
 
         def clicked(checked=False):
@@ -266,6 +252,47 @@ class Elided(QLabel):
 
     def resizeEvent(self, event):
         self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width()))
+
+
+class Search(QLineEdit):
+    """A search field with its icon and clear button centred inside the frame."""
+
+    def __init__(self, text="", hint=""):
+        super().__init__(text)
+        self.setObjectName("search")
+        self.setFixedHeight(36)
+        self.setTextMargins(37, 0, 32, 0)
+        self.setPlaceholderText(hint)
+        self.glass = glyph("search", "#8e8d94", 16)
+        self.glass.setParent(self)
+        self.wipe = btn("", self.clear, "close", "flat", "Clear search")
+        self.wipe.setParent(self)
+        self.wipe.setFixedSize(24, 24)
+        self.wipe.setIconSize(QSize(14, 14))
+        self.wipe.setFocusPolicy(Qt.NoFocus)
+        self.wipe.setVisible(bool(text))
+        self.textChanged.connect(lambda value: self.wipe.setVisible(bool(value)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.glass.move(12, (self.height() - self.glass.height()) // 2)
+        self.wipe.move(self.width() - 30, (self.height() - 24) // 2)
+
+
+def segment(items):
+    """Joined icon buttons for choices where one is always active."""
+    frame = QWidget()
+    frame.setObjectName("segment")
+    frame.setAttribute(Qt.WA_StyledBackground)
+    frame.setFixedHeight(36)
+    layout = box(QHBoxLayout, frame, 3, 2)
+    for key, tip, on, fn in items:
+        b = btn("", fn, key, "segmentOn" if on else "segment", tip)
+        b.setMinimumHeight(0)
+        b.setFixedSize(32, 28)
+        b.setIconSize(QSize(16, 16))
+        layout.addWidget(b)
+    return frame
 
 
 class Row(QWidget):
@@ -428,9 +455,9 @@ class Card(QPushButton):
         w, h = self.width(), self.height()
         picked = self.n in self.ui.selection
         path = QPainterPath()
-        path.addRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 10, 10)
+        path.addRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 12, 12)
         p.setClipPath(path)
-        p.fillPath(path, QColor("#252529" if self.underMouse() else "#18181b"))
+        p.fillPath(path, QColor("#1f1f23" if self.underMouse() else "#151518"))
         thumb = QRect(0, 0, 112 if self.compact else w, h if self.compact else h - 71)
         pic = self.art
         sw, sh = pic.width(), pic.height()
@@ -479,7 +506,7 @@ class Card(QPushButton):
             text(44, 10, 52, 22, self.mark, 10, ACCENT, 600, Qt.AlignCenter)
         my = (h - 26) // 2 if self.compact else 9
         pill(w - 37, my, 27, 26, "#ce0c0c0e", 7)
-        icon("more", "#fff").paint(p, w - 33, my + 3, 19, 19)
+        icon("more", "#fff").paint(p, w - 32, my + 4, 18, 18)
         x = 128 if self.compact else 13
         right = 12
         if self.compact:
@@ -516,9 +543,9 @@ class Card(QPushButton):
             QColor(
                 ACCENT
                 if picked or (self.ui.inspecting and self.ui.inspecting[0] == self.n) or self.hasFocus()
-                else "#68686e"
+                else "#4a4a51"
                 if self.underMouse()
-                else "#303034"
+                else "#26262b"
             )
         )
         p.drawPath(path)

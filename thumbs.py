@@ -1,24 +1,16 @@
 """Load and cache public Nexus thumbnails without blocking the event loop."""
 
 import logging
+from contextlib import suppress
 from hashlib import sha256
-from html.parser import HTMLParser
-from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImageReader
 
+import public
 from library import NEXUS, VERSION, atomic, nxid
-
-
-def image_link(url):
-    u = urlparse(url)
-    return (
-        u.hostname in ("staticdelivery.nexusmods.com", "images.nexusmods.com")
-        and u.scheme == "https"
-        and "/4943/" in u.path
-    )
+from public import image_link
 
 
 def source(info):
@@ -29,32 +21,11 @@ def source(info):
     return url if image_link(url) else NEXUS + str(mid)
 
 
-class PageImage(HTMLParser):
-    url = ""
-
-    def handle_starttag(self, tag, attrs):
-        if tag != "meta":
-            return
-        data = dict(attrs)
-        if (data.get("property") or data.get("name")) in ("og:image", "twitter:image"):
-            url = data.get("content") or ""
-            if image_link(url):
-                self.url = url
-
-
-def page_image(url):
-    request = Request(url, headers={"User-Agent": "Hammer/" + VERSION, "Accept": "text/html"})
-    parser = PageImage()
-    with urlopen(request, timeout=10) as response:
-        parser.feed(response.read(512 * 1024).decode(errors="replace"))
-    if not parser.url:
-        raise ValueError("No public Nexus thumbnail found")
-    return parser.url
-
-
 def fetch(url):
     if url.startswith(NEXUS):
-        url = page_image(url)
+        url = public.details(nxid(url)).get("pictureUrl") or ""
+        if not image_link(url):
+            raise ValueError("No public Nexus thumbnail found")
     req = Request(
         url, headers={"User-Agent": "Hammer/" + VERSION, "Accept": "image/webp,image/jpeg,image/png"}
     )
@@ -93,7 +64,8 @@ class Download(QRunnable):
             ok = True
         except Exception as exc:  # noqa: BLE001 - a worker error must never reach the interface thread
             logging.getLogger(__name__).debug("Cover unavailable: %s", exc)
-        self.owner.result.emit(self.url, ok)
+        with suppress(RuntimeError):  # Hammer closed while the cover was loading.
+            self.owner.result.emit(self.url, ok)
 
 
 class Thumbnails(QObject):

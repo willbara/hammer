@@ -25,15 +25,30 @@ from PySide6.QtWidgets import (
 import design as d
 import desktop
 import storage
+from commandbar import Commands
 from design import box, btn, icon, label, line, row
+from discover import Discover
 from handoff import BrowserLinks, LinkRouter
-from library import NEXUS, ROOT, SYSTEM, VERSION_FIELDS, Library, atomic, dump, read
+from health import Health
+from library import (
+    NEXUS,
+    ROOT,
+    SYSTEM,
+    VERSION_FIELDS,
+    Library,
+    atomic,
+    declared_version,
+    dump,
+    read,
+    release_order,
+    version_text,
+)
 from online import Online
 from pages import Pages
 from panels import Panels
 from thumbs import Thumbnails
 
-PAGES = [
+NAVIGATION = [
     ("Installed", "box"),
     ("Browse", "compass"),
     ("Load order", "order"),
@@ -42,15 +57,14 @@ PAGES = [
     ("Profiles", "layers"),
     ("Backups", "archive"),
     ("Game tools", "tools"),
-    ("Activity", "history"),
-    ("Settings", "gear"),
 ]
+PAGES = [*NAVIGATION, ("Activity", "history"), ("Settings", "gear")]
 
 
 SORTS = ("Load order", "Name", "Category", "Recently modified")
 
 
-class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
+class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health, Commands):
     def __init__(self, root=ROOT):
         super().__init__()
         self.setWindowTitle("Hammer")
@@ -94,6 +108,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.api_key = ""
         self.remote = {}
         self.browse_offset = 0
+        self.init_discover()
+        self.init_health()
         self.shortcuts = []
         self.show_page()
         for key, fn in [
@@ -103,12 +119,14 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             ("Ctrl+O", self.files),
             ("Ctrl+Z", self.undo),
             ("Escape", self.escape),
+            ("Ctrl+K", self.command_bar),
         ]:
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(fn)
             self.shortcuts.append(shortcut)
         if "--self-test" not in sys.argv:
             self.schedule_updates()
+            self.start_watching()
 
     def focus_search(self):
         if self.page in ("Installed", "Browse"):
@@ -217,7 +235,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
                 self.pending_action = None
                 self.pending_updates = None
             if page != "Browse":
-                self.remote = {}
+                self.forget_results()
             self.category = ""
             self.filter = ""
             self.selection.clear()
@@ -230,145 +248,204 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.config("collapsed", self.small)
         self.redraw()
 
+    def rail_item(self, name, key, fn, style="railItem", tip="", extra=None, color="", lines=None):
+        """One sidebar button. A collapsed sidebar only shows its icon."""
+        b = d.QPushButton()
+        b.setObjectName(style)
+        b.setAccessibleName(tip or name)
+        b.setToolTip(tip or (name if self.small else ""))
+        b.setCursor(Qt.PointingHandCursor)
+
+        def clicked(checked=False):
+            self.last_button = b
+            fn()
+
+        b.clicked.connect(clicked)
+        bare = self.small or not name
+        content = box(QHBoxLayout, b, 0 if bare else (11, 0, 10, 0), 11)
+        color = color or {
+            "railLaunch": d.INK,
+            "railMore": d.INK,
+            "railOn": d.ACCENT,
+            "railToggle": "#a9a9ad",
+        }.get(style, "#b4b3ba")
+        symbol = d.glyph(key, color, 20 if name else 18)
+        if bare:
+            content.addWidget(symbol, 0, Qt.AlignCenter)
+        else:
+            content.addWidget(symbol)
+            if lines:
+                text = box(QVBoxLayout, space=0)
+                for w in lines:
+                    text.addWidget(w)
+                content.addLayout(text, 1)
+            else:
+                content.addWidget(label(name), 1)
+            if extra:
+                content.addWidget(extra)
+        for w in b.findChildren(QLabel):
+            w.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.rail_buttons.append(b)
+        return b
+
     def build_sidebar(self, layout):
         self.sidebar = QWidget()
         self.sidebar.setObjectName("rail")
-        self.sidebar.setFixedWidth(67 if self.small else 218)
-        self.rail = box(QVBoxLayout, self.sidebar, (11, 12, 11, 12), 4)
+        self.sidebar.setFixedWidth(68 if self.small else 232)
+        self.rail = box(QVBoxLayout, self.sidebar, (12, 14, 11 if self.small else 12, 14), 4)
         layout.addWidget(self.sidebar)
         self.rail_buttons = []
         self.rail_headers = []
+        toggle = self.rail_item(
+            "",
+            "panelLeft",
+            self.compact_rail,
+            "railToggle",
+            "Expand sidebar" if self.small else "Collapse sidebar",
+        )
+        self.sidebar_toggle = toggle
+        find = self.rail_item("", "command", self.command_bar, "railToggle", "Find anything   Ctrl+K")
+        if self.small:
+            self.rail.addWidget(toggle)
+            self.rail.addWidget(find)
+        else:
+            logo = label("")
+            logo.setPixmap(self.windowIcon().pixmap(30))
+            logo.setContentsMargins(7, 0, 2, 0)
+            self.rail.addLayout(row(logo, label("Hammer", "brand"), None, find, toggle, space=4))
+
         counts = {
             "Installed": len(self.lib.order),
             "Issues": len(self.problems),
             "Updates": sum(self.lib.update(n) for n in self.lib.folders),
         }
-
-        def item(name, key, fn, style="railItem", tip=None, account=False, arrow=False):
-            b = d.QPushButton()
-            b.setObjectName(style)
-            b.setAccessibleName(tip or name)
-            b.setToolTip(tip or name)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda checked=False: fn())
-            color = d.INK if style == "railLaunch" else d.ACCENT if style == "railOn" else "#cacacf"
-            if key == "panelLeft":
-                color = "#a9a9ad"
-            elif account and self.api_key:
-                color = "#73d6a4"
-            icon_only = self.small or key == "panelLeft"
-            l = box(QHBoxLayout, b, 0 if icon_only else (12, 0, 10, 0), 11)
-            glyph = label("")
-            glyph.setFixedSize(20, 20)
-            glyph.setAlignment(Qt.AlignCenter)
-            glyph.setPixmap(icon(key, color).pixmap(20))
-            if icon_only:
-                b.setFixedWidth(44 if self.small else 36)
-                l.addWidget(glyph, 0, Qt.AlignCenter)
-            else:
-                l.addWidget(glyph)
-                if account:
-                    desc = box(QVBoxLayout, space=0)
-                    name_label = label(self.username[:16] if self.api_key and self.username else "Nexus Mods")
-                    name_label.setStyleSheet("font-weight:600;")
-                    desc.addWidget(name_label)
-                    hint = label(self.auth_state, "muted")
-                    hint.setStyleSheet("font-size:11px;color:" + ("#73d6a4" if self.api_key else d.MUTED))
-                    desc.addWidget(hint)
-                    l.addLayout(desc, 1)
-                else:
-                    l.addWidget(label(name), 1)
-                if counts.get(name):
-                    num = label(counts[name])
-                    num.setStyleSheet(
-                        "border-radius:5px;padding:1px 6px;font-size:12px;background:"
-                        + ("#24" + d.ACCENT[1:] if style == "railOn" else "#29292d")
-                    )
-                    num.setFixedHeight(22)
-                    num.setAlignment(Qt.AlignCenter)
-                    l.addWidget(num)
-                elif account or arrow:
-                    chevron = label("")
-                    chevron.setPixmap(icon("right").pixmap(14))
-                    l.addWidget(chevron)
-            for w in b.findChildren(QLabel):
-                w.setAttribute(Qt.WA_TransparentForMouseEvents)
-            self.rail_buttons.append(b)
-            return b
-
-        cap = item(
-            "Expand sidebar" if self.small else "Collapse sidebar",
-            "panelLeft",
-            self.compact_rail,
-            "railToggle",
-        )
-        self.profile_btn = None
-        if self.small:
-            self.rail.addWidget(cap)
-        else:
-            logo = label("")
-            logo.setPixmap(self.windowIcon().pixmap(35))
-            logo.setContentsMargins(5, 0, 0, 0)
-            self.rail.addLayout(row(logo, label("Hammer", "brand"), None, cap))
-        self.sidebar_toggle = cap
-        for i, (name, key) in enumerate(PAGES[:-1]):
+        for i, (name, key) in enumerate(NAVIGATION):
             if i in (0, 5):
                 if self.small:
                     self.rail.addWidget(line())
                 else:
-                    section = label("LIBRARY" if i == 0 else "MANAGEMENT", "label")
-                    section.setContentsMargins(13, 8, 0, 4)
+                    section = label("Library" if i == 0 else "Manage", "muted")
+                    section.setContentsMargins(12, 16, 0, 5)
                     self.rail_headers.append(section)
                     self.rail.addWidget(section)
+            on = self.page == name
+            extra = None
+            if counts.get(name):
+                extra = label(counts[name])
+                extra.setStyleSheet(
+                    "border-radius:6px;padding:1px 7px;font-size:12px;background:"
+                    + ("#24" + d.ACCENT[1:] if on else "#222226")
+                )
+                extra.setFixedHeight(20)
+                extra.setAlignment(Qt.AlignCenter)
+            elif name == "Profiles":
+                profile = self.lib.config.get("profile", "Default")
+                extra = label(profile if len(profile) < 12 else profile[:10] + "…", "muted")
+                extra.setStyleSheet("color:#85848c;")
+            tip = "Profiles   ·   " + self.lib.config.get("profile", "Default") if name == "Profiles" else ""
             self.rail.addWidget(
-                item(name, key, lambda n=name: self.go(n), "railOn" if self.page == name else "railItem")
+                self.rail_item(
+                    name, key, lambda n=name: self.go(n), "railOn" if on else "railItem", tip, extra
+                )
             )
         self.rail.addStretch()
-        if not self.small:
-            profile = self.lib.config.get("profile", "Default")
-            self.profile_btn = item(
-                profile if len(profile) < 15 else profile[:13] + "…",
-                "layers",
-                lambda: self.go("Profiles"),
-                tip="Current profile · " + profile,
-                arrow=True,
-            )
-            self.rail.addWidget(self.profile_btn)
-        self.rail.addWidget(line())
-        self.account_btn = item(
+
+        self.play = QWidget()
+        self.play_row = box(
+            QVBoxLayout if self.small else QHBoxLayout, self.play, space=3 if self.small else 1
+        )
+        self.rail.addWidget(self.play)
+        self.show_play()
+
+        green = "#73d6a4"
+        person = label(self.username[:16] if self.api_key and self.username else "Nexus Mods")
+        person.setStyleSheet("font-weight:600;")
+        state = label(self.auth_state, "muted")
+        state.setStyleSheet("font-size:11px;color:" + (green if self.api_key else d.MUTED))
+        self.account_btn = self.rail_item(
             "Nexus Mods",
             "profile" if self.api_key else "login",
             self.account,
             tip="Nexus Mods · " + self.auth_state,
-            account=True,
+            color=green if self.api_key else "",
+            lines=[person, state],
         )
-        self.rail.addWidget(self.account_btn)
-        self.rail.addWidget(item("Launch modded", "wand", lambda: self.launch(True), "railLaunch"))
-        self.rail.addWidget(item("Launch vanilla", "play", lambda: self.launch(False), "railPlain"))
-        self.rail.addWidget(
-            item(
-                "Settings",
-                "gear",
-                lambda: self.go("Settings"),
-                "railOn" if self.page == "Settings" else "railItem",
-            )
+        gear = self.rail_item(
+            "" if not self.small else "Settings",
+            "gear",
+            lambda: self.go("Settings"),
+            "railOn" if self.page == "Settings" else "railItem",
+            "Settings",
         )
+        if self.small:
+            self.rail.addWidget(self.account_btn)
+            self.rail.addWidget(gear)
+        else:
+            self.rail.addSpacing(4)
+            self.rail.addLayout(row(self.account_btn, gear, space=4))
+        self.gear = gear
         self.size_rail()
 
+    def show_play(self):
+        """Launch controls, replaced by a status while the game runs."""
+        while self.play_row.count():
+            old = self.play_row.takeAt(0).widget()
+            if old in self.rail_buttons:
+                self.rail_buttons.remove(old)
+            old.hide()
+            old.deleteLater()
+        if self.game_on:
+            status = self.rail_item(
+                "Darktide is running",
+                "gamepad",
+                lambda: None,
+                "railPlain",
+                "Mod changes load the next time Darktide starts",
+                color="#73d6a4",
+            )
+            status.setCursor(Qt.ArrowCursor)
+            status.setFocusPolicy(Qt.NoFocus)
+            self.play_row.addWidget(status)
+        else:
+            main = self.rail_item("Launch modded", "play", lambda: self.launch(True), "railLaunch")
+            self.play_row.addWidget(main, 1)
+            if self.small:
+                self.play_row.addWidget(
+                    self.rail_item("Launch vanilla", "gamepad", lambda: self.launch(False), "railPlain")
+                )
+            else:
+                main.setProperty("split", True)
+                more = self.rail_item("", "down", self.launch_menu, "railMore", "Launch options")
+                more.setFixedWidth(38)
+                self.play_row.addWidget(more)
+        self.size_rail()
+
+    def launch_menu(self):
+        self.menu(
+            [
+                ("Launch modded", lambda: self.launch(True), "play"),
+                ("Launch vanilla", lambda: self.launch(False), "gamepad"),
+            ]
+        )
+
     def size_rail(self):
-        if not hasattr(self, "rail_buttons"):
+        if not hasattr(self, "gear"):
             return
         h = self.height()
         for w in self.rail_headers:
-            w.setVisible(h >= 742)
-        if self.profile_btn is not None:
-            self.profile_btn.setVisible(h >= 695)
-        self.rail.setSpacing(3 if h < 695 else 5)
+            w.setContentsMargins(12, 16 if h >= 690 else 6, 0, 5 if h >= 690 else 2)
+        self.rail.setSpacing(4 if h >= 690 else 2)
         for b in self.rail_buttons:
-            b.setFixedHeight(44 if self.small and h >= 730 else 40 if h >= 780 else 38 if h >= 695 else 36)
+            b.setFixedHeight(40 if h >= (760 if self.small else 690) else 34)
+            if self.small:
+                b.setFixedWidth(44)
         if not self.small:
-            self.sidebar_toggle.setFixedHeight(self.sidebar_toggle.width())
+            for b in self.rail_buttons[:2]:
+                b.setFixedSize(34, 34)
+            for b in self.play.findChildren(d.QPushButton):
+                b.setFixedHeight(42)
             self.account_btn.setFixedHeight(48)
+            self.gear.setFixedSize(44, 44)
 
     def show_page(self, scroll=0, focus=False):
         lib = self.lib
@@ -395,6 +472,10 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         body.addWidget(top)
         self.title = row(label(self.page, "title"), None)
         self.head.addLayout(self.title)
+        self.banners = QWidget()
+        self.banner_stack = box(QVBoxLayout, self.banners, (24, 0, 24, 12), 8)
+        body.addWidget(self.banners)
+        self.show_banner()
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
         self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -473,58 +554,55 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             0,
             Qt.AlignVCenter,
         )
-        if installed:
-            for key, tip in [("grid", "Grid view"), ("list", "List view")]:
-                self.title.addWidget(
-                    btn(
-                        "",
-                        lambda k=key: self.set_layout(k),
-                        key,
-                        "selected" if lib.config.get("layout", "grid") == key else "flat",
-                        tip,
-                    )
-                )
-            self.title.addSpacing(5)
-            self.title.addWidget(btn("Add mods", self.add_menu, "plus", "primary"))
-        else:
-            self.title.addWidget(btn("Collection", self.collection, "layers"))
-            self.title.addWidget(btn("Search Nexus", self.search_online, "compass", "primary"))
-        self.search = QLineEdit(self.queries.get(self.page, ""))
-        self.search.setPlaceholderText(
-            "Search installed mods…" if installed else "Search by name, author, folder or Nexus ID…"
-        )
-        self.search.setClearButtonEnabled(True)
-        self.search.addAction(icon("search", d.MUTED), QLineEdit.LeadingPosition)
+        self.title.takeAt(self.title.count() - 1)  # The search field takes the free space instead.
+        self.search = d.Search(self.queries.get(self.page, ""))
         self.search.textChanged.connect(self.search_changed)
-        toolbar = row(
-            self.search,
-            btn("Filters" + ("  •" if self.filter or self.category else ""), self.filters, "filter"),
-            btn(
-                self.sort if installed else "Category",
-                self.sorts if installed else self.categories,
-                "order" if installed else "tag",
-            ),
-        )
+        self.title_gap = d.QSpacerItem(6, 0)
+        self.title.addItem(self.title_gap)
+        self.title.addWidget(self.search, 1)
+        dot = "  •" if self.filter or self.category else ""
+        optional = []
         if installed:
-            toolbar.addWidget(
-                btn("", self.select_mode, "select", "selected" if self.selecting else "", "Select mods")
-            )
-            toolbar.addWidget(btn("", lambda: self.open_path(lib.mods), "folder", "", "Open mods folder"))
-            toolbar.addWidget(btn("", self.reload, "refresh", "", "Refresh library"))
+            layout = lib.config.get("layout", "grid")
+            optional = [
+                d.segment(
+                    [
+                        ("grid", "Grid view", layout != "list", lambda: self.set_layout("grid")),
+                        ("list", "List view", layout == "list", lambda: self.set_layout("list")),
+                    ]
+                )
+            ]
+            controls = [
+                btn("Filters" + dot, self.filters, "filter"),
+                btn(self.sort, self.sorts, "sort"),
+            ]
+            optional += [
+                btn("", self.select_mode, "select", "selected" if self.selecting else "", "Select mods"),
+                btn("", lambda: self.open_path(lib.mods), "folder", "", "Open mods folder"),
+                btn("", self.reload, "refresh", "", "Refresh library"),
+            ]
+            action = btn("Add mods", self.add_menu, "plus", "primary")
         else:
-            if self.remote:
-                toolbar.addWidget(btn("Local catalogue", self.clear_online, "close"))
-            else:
-                toolbar.addWidget(btn("Nexus Mods", lambda: self.web(NEXUS[:-1]), "link"))
-        self.header_buttons = []
-        for group in (self.title, toolbar):
-            for j in range(group.count()):
-                b = group.itemAt(j).widget()
-                if isinstance(b, d.QPushButton) and b.text():
-                    self.header_buttons.append((b, b.text()))
-                    b.setToolTip(b.text().strip())
-                    b.setAccessibleName(b.text().strip())
-        self.head.addLayout(toolbar)
+            self.search.returnPressed.connect(self.search_online)
+            controls = [
+                btn("Filters" + dot, self.filters, "filter"),
+                btn("Category", self.categories, "tag"),
+            ]
+            optional = [
+                btn("", self.collection, "layers", "", "Open a Nexus collection"),
+                btn("", lambda: self.web(NEXUS[:-1]), "link", "", "Open Nexus Mods"),
+            ]
+            action = btn("Search Nexus", self.search_online, "search", "primary")
+        overflow = btn("", self.header_menu, "more", "", "More")
+        for w in [*controls, *optional, overflow, action]:
+            self.title.addWidget(w)
+        self.header_text = [(b, b.text()) for b in (*controls, action)]
+        self.header_optional, self.header_overflow = optional, overflow
+        for b, text in self.header_text:
+            b.setToolTip(text.strip())
+            b.setAccessibleName(text.strip())
+        if not installed:
+            self.head.addLayout(self.feed_bar())
         if self.selecting:
             self.selection_buttons = [
                 btn("Clear", lambda: self.pick(None)),
@@ -546,30 +624,75 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.fill_library()
         self.fit_library()
 
+    def header_menu(self):
+        """Header actions that did not fit, reached through one button."""
+        if self.page == "Browse":
+            return self.menu(
+                [
+                    ("Open a collection…", self.collection, "layers"),
+                    ("Open Nexus Mods", lambda: self.web(NEXUS[:-1]), "link"),
+                ]
+            )
+        self.menu(
+            [
+                ("Grid view", lambda: self.set_layout("grid"), "grid"),
+                ("List view", lambda: self.set_layout("list"), "list"),
+                None,
+                ("Select mods", self.select_mode, "select"),
+                ("Open mods folder", lambda: self.open_path(self.lib.mods), "folder"),
+                ("Refresh library", self.reload, "refresh"),
+            ]
+        )
+
     def fit_library(self):
+        """Keep the header on one row by shortening the least important parts first."""
         if self.page not in ("Installed", "Browse"):
             return
         available = self.width() - self.sidebar.width() - (self.inspector.width() if self.inspecting else 0)
-        narrow = available < 610
-        for b, text in self.header_buttons:
-            b.setText("" if narrow else text)
-            b.setStyleSheet("QPushButton { padding:4px; }" if narrow else "")
-            b.setMinimumWidth(35 if narrow else 0)
-            b.setMaximumWidth(35 if narrow else 16777215)
+        name, badge = (self.title.itemAt(i).widget() for i in (0, 1))
+        action = self.header_text[-1][0]
+        for step in range(5):
+            for b, text in self.header_text:
+                icons = step >= (2 if b is action else 1)
+                b.setText("" if icons else text)
+                b.setStyleSheet("QPushButton {padding:0;}" if icons else "")
+                b.setMinimumWidth(36 if icons else 0)
+                b.setMaximumWidth(36 if icons else 16777215)
+            for w in self.header_optional:
+                w.setVisible(step < 3)
+            self.header_overflow.setVisible(step >= 3)
+            badge.setVisible(step < 3)
+            name.setVisible(step < 4)
+            self.title_gap.changeSize(6 if step < 4 else 0, 0)
+            items = [self.title.itemAt(i).widget() for i in range(self.title.count())]
+            shown = [w for w in items if w and w is not self.search and not w.isHidden()]
+            taken = sum(w.sizeHint().width() if w.maximumWidth() > 9999 else w.maximumWidth() for w in shown)
+            space = available - 48 - 6 - taken - self.title.spacing() * (len(shown) + 1)
+            if space >= (210 if step < 3 else 110):
+                break
+        self.title.invalidate()
+        if self.page == "Browse":
+            self.fit_feeds(available - 48)
         self.unsaved.setVisible(available > 490)
         if self.page == "Browse":
             for thumb in self.content.findChildren(QWidget, "catalogCover"):
                 thumb.setVisible(available > 580)
+            for b in self.content.findChildren(d.QPushButton):
+                if b.property("rowDetails"):
+                    b.setVisible(available > 420)  # The row itself also opens the details.
             for b in self.content.findChildren(QWidget, "catalogAction"):
                 b.setVisible(available > 520)
+        hints = [
+            "Find",
+            "Search",
+            "Search installed mods" if self.page == "Installed" else "Search mods, authors or Nexus",
+        ]
+        room = space - 75
         self.search.setPlaceholderText(
-            "Find"
-            if available < 400
-            else "Search…"
-            if narrow
-            else "Search installed mods…"
-            if self.page == "Installed"
-            else "Search by name, author, folder or Nexus ID…"
+            next(
+                (h for h in reversed(hints) if self.search.fontMetrics().horizontalAdvance(h) <= room),
+                hints[0],
+            )
         )
 
     def search_changed(self, value):
@@ -607,6 +730,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         if installed and self.sort == "Category":
             names.sort(key=l.category)
         q = self.queries.get(self.page, "").casefold().strip()
+        if not installed and self.remote and q == self.searched.casefold():
+            q = ""  # Nexus already applied this search.
 
         def match(n):
             i = self.remote.get(n, {}) if not installed and self.remote else l.info(n)
@@ -846,7 +971,14 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         w.itemDoubleClicked.connect(lambda i: self.details(i.data(Qt.UserRole)))
         self.stack.addWidget(w, 1)
         moves = [
-            btn(s, lambda v=s: self.move_selected(v)) for s in ("Top", "Up", "Down", "Bottom", "Move to…")
+            btn(s, lambda v=s: self.move_selected(v), key)
+            for s, key in (
+                ("Top", "top"),
+                ("Up", "up1"),
+                ("Down", "down1"),
+                ("Bottom", "bottom"),
+                ("Move to…", "order"),
+            )
         ]
         states = [
             btn("Enable", lambda: self.order_enable(True)),
@@ -937,42 +1069,6 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             "Enabled installed requirements and sorted the order. Review remaining issues before applying."
         )
 
-    def issues_page(self):
-        self.title.addWidget(btn("Refresh", self.reload, "refresh"))
-        if any(i.kind == "Dependency" and i.target in self.lib.order for i in self.problems):
-            self.title.addWidget(btn("Enable requirements", self.fix_dependencies, "layers"))
-        self.title.addWidget(btn("Auto-sort", self.autosort, "order", "primary"))
-        if not self.problems:
-            self.panel(
-                "No issues detected",
-                f"Checked {len(self.lib.order)} mods against local rules. Runtime compatibility still depends on the game build.",
-                [],
-                key="check",
-            )
-        for issue in self.problems:
-            n = issue.name
-            k = issue.kind
-            t = issue.target
-            actions = []
-            if k == "Folder" and t:
-                actions = [btn("Repair", lambda n=n, t=t: self.repair(n, t))]
-            elif k in ("Missing", "Order"):
-                actions = [btn("Clean order", lambda: self.apply(True))]
-            elif k == "Dependency":
-                if t in self.lib.order:
-                    actions = [btn("Enable", lambda t=t: self.toggle([t], True))]
-                elif issue.url:
-                    actions = [btn("Nexus", lambda url=issue.url: self.web(url), "link")]
-            elif k == "Core":
-                actions = [btn("Game tools", lambda: self.go("Game tools"))]
-            if k in ("Obsolete", "Conflict", "Dependency") and n in self.lib.enabled:
-                actions.append(btn("Disable", lambda n=n: self.toggle([n], False)))
-            if n in self.lib.broken:
-                actions.append(btn("Remove", lambda n=n: self.remove([n]), "trash", "danger"))
-            if n in self.lib.order:
-                actions.append(btn("Details", lambda n=n: self.details(n)))
-            self.panel(k + ("   ·   " + self.lib.title(n) if n else ""), issue.message, actions, key="issues")
-
     def refresh_thumb(self, n):
         self.thumbs.refresh(self.lib.info(n))
         self.notify("Requested Nexus thumbnail for " + self.lib.title(n))
@@ -1055,7 +1151,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         else:
             self.install([Path(u.toLocalFile()) for u in urls if u.isLocalFile()])
 
-    def review_install(self, plan):
+    def review_install(self, plan, versions=None, extras=None):
         dlg, layout = self.dialog("Review installation", 630)
         layout.addWidget(
             label(
@@ -1073,13 +1169,39 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             items.addItem(QListWidgetItem(icon("order"), "Sorting file    ·    " + n))
         rows = {}
         for n in plan.mods:
-            action = "Replace" if n in self.lib.folders else "Install"
-            item = QListWidgetItem(f"{action}    ·    {self.lib.title(n)}    ·    {n}", items)
+            item = QListWidgetItem(
+                f"{self.lib.title(n)}    ·    {self.version_change(n, plan.mods[n], versions)}", items
+            )
+            item.setData(Qt.UserRole, n)
+            item.setToolTip(n)
             if n not in SYSTEM:
                 item.setCheckState(Qt.Checked)
                 rows[n] = item
             else:
                 item.setIcon(icon("layers", d.ACCENT))
+        changes = (extras or {}).get("changes") or {}
+        if changes:
+            caption = label("", "muted")
+            notes = QPlainTextEdit()
+            notes.setReadOnly(True)
+            notes.setMinimumHeight(150)
+            layout.addWidget(caption)
+            layout.addWidget(notes)
+
+            def show_changes(*_):
+                current = items.currentItem()
+                n = current.data(Qt.UserRole) if current else None
+                caption.setText("What's new in " + self.lib.title(n) if n else "What's new")
+                notes.setPlainText(changes.get(n) or "The author has not written release notes for this mod.")
+
+            items.currentItemChanged.connect(show_changes)
+            first = next((i for i in range(items.count()) if items.item(i).data(Qt.UserRole) in changes), 0)
+            items.setCurrentRow(first)
+        missing = self.missing_requirements(set(plan.mods), (extras or {}).get("requires"))
+        if missing := [name for folder, (name, *_) in missing.items() if folder not in plan.mods]:
+            hint = label("Also needed and not installed: " + ", ".join(missing), "", True)
+            hint.setStyleSheet("color:" + d.ACCENT)
+            layout.addWidget(hint)
         active = QCheckBox("Enable newly installed mods")
         active.setChecked(self.lib.config.get("activate", True))
         if set(rows) - set(self.lib.folders):
@@ -1096,7 +1218,22 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             return None
         return active.isChecked()
 
-    def install(self, paths, versions=None):
+    def version_change(self, n, folder, versions):
+        """Describe what installing this folder changes."""
+        new = version_text((versions or {}).get(n, {}).get("version"))
+        if not new:
+            new, _ = declared_version(folder, read(folder / (n + ".mod")))
+        if n not in self.lib.folders:
+            return "New" + ("   " + new if new else "")
+        old = self.lib.version(n)
+        if not new or not old:
+            return f"Replace   {old or 'unknown version'}   →   {new or 'unknown version'}"
+        if new == old:
+            return f"Reinstall   {new}"
+        older = release_order(new) < release_order(old)
+        return f"{old}   →   {new}" + ("   (older than yours)" if older else "")
+
+    def install(self, paths, versions=None, extras=None):
         if not paths:
             return
         with tempfile.TemporaryDirectory() as tmp:
@@ -1123,7 +1260,10 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
                         )
                     if len(added) == 1:
                         mapped[next(iter(added))] = versions[expected]
-            activate = self.review_install(plan)
+            known = {**(versions or {}), **mapped}
+            if versions and len(versions) == 1 and len(plan.mods) == 1:
+                known = {next(iter(plan.mods)): next(iter(versions.values()))}
+            activate = self.review_install(plan, known, extras)
             if activate is None:
                 return
             if not self.clean() or not self.game_closed():
@@ -1143,15 +1283,23 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.reload()
         self.go("Installed")
         self.notify("Installed " + ", ".join(list(plan.mods) + list(plan.rules) + list(plan.files))[:130])
+        self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))
 
     def remove(self, names):
         names = set(names)
         if not names or not self.clean():
             return
+        needed = [self.lib.title(n) for n in self.dependents(names)]
+        warning = (
+            f"\n\nStill needed by {', '.join(needed[:8])}. "
+            f"{'It' if len(needed) == 1 else 'They'} may stop working."
+            if needed
+            else ""
+        )
         if (
             self.confirm(
                 "Remove mods",
-                "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25]),
+                "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25]) + warning,
                 "Remove",
                 "danger",
             )

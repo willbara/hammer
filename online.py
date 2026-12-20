@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 import design as d
+import public
 from account import Account
 from design import box, btn, label, row
 from library import CORE, NEXUS, VERSION, dump, nxid, release_order
@@ -236,12 +237,17 @@ class Online(Account):
             self.browse_offset = n
             self.show_page()
 
-        def pager():
+        def pager(end=False):
             bar = row(label(f"{offset + 1}–{min(offset + 24, len(names))} of {len(names)}", "muted"), None)
+            if self.remote and not end:
+                bar.insertWidget(1, label(f"{self.found} on Nexus", "muted"))
+                bar.insertSpacing(1, 14)
             if offset:
                 bar.addWidget(btn("Previous", lambda: page(offset - 24)))
             if offset + 24 < len(names):
                 bar.addWidget(btn("Next", lambda: page(offset + 24)))
+            elif self.remote and len(self.remote) < self.found:
+                bar.addWidget(btn("Load more", lambda: self.load_feed(self.feed, True), "plus"))
             self.stack.addLayout(bar)
 
         pager()
@@ -270,8 +276,12 @@ class Online(Account):
             )
             if info.get("description"):
                 text.addWidget(d.Elided(info["description"]))
+            if stats := self.online_stats(info):
+                text.addWidget(stats)
             l.addLayout(text, 1)
-            l.addWidget(btn("Details", lambda n=n: self.details(n)))
+            open_details = btn("Details", lambda n=n: self.details(n))
+            open_details.setProperty("rowDetails", True)
+            l.addWidget(open_details)
             if info.get("url"):
                 for action in [
                     btn("", lambda url=info["url"]: self.web(url), "link", "", "Open Nexus"),
@@ -280,43 +290,8 @@ class Online(Account):
                     action.setObjectName("catalogAction")
                     l.addWidget(action)
             self.stack.addWidget(frame)
-        if len(names) > 24:
-            pager()
-
-    def clear_online(self):
-        self.remote = {}
-        self.reset_filters()
-
-    def search_online(self):
-        q = self.queries.get("Browse", "").strip()
-        if not self.need_key(self.search_online, "search Nexus Mods"):
-            return
-        filters = {"gameDomainName": [{"value": DOMAIN, "op": "EQUALS"}]}
-        if q:
-            filters["name"] = [{"value": "*" + q + "*", "op": "WILDCARD"}]
-        query = "query($q: ModsFilter){mods(filter:$q,count:50){nodes{modId name summary author pictureUrl modCategory{name} version}}}"
-
-        def done(result):
-            remote = {}
-            for i in result["mods"]["nodes"]:
-                n = self.by_id(i["modId"])
-                remote[n] = {
-                    "url": NEXUS + str(i["modId"]),
-                    "name": i["name"],
-                    "description": i.get("summary") or "",
-                    "author": i.get("author") or "",
-                    "category": (i.get("modCategory") or {}).get("name", ""),
-                    "version": i.get("version", ""),
-                    "nexus_picture_url": i.get("pictureUrl"),
-                }
-            if not remote:
-                return self.message("Search", "No results on Nexus.")
-            self.remote = remote
-            self.queries["Browse"] = ""
-            self.browse_offset = 0
-            self.go("Browse")
-
-        self.work(lambda progress: graph(self.api_key, query, {"q": filters}), done)
+        if len(names) > 24 or len(self.remote) < self.found:
+            pager(True)
 
     def by_id(self, mid):
         for n, (_, core_id) in CORE.items():
@@ -406,6 +381,7 @@ class Online(Account):
             return Approvals(self, items).run()
         tmp = tempfile.TemporaryDirectory()
         titles = [info.get("name") or self.lib.title(n) for n, _, _, _, info in items]
+        extras = {"changes": {}, "requires": {}}
 
         def run(progress):
             paths = []
@@ -434,6 +410,14 @@ class Online(Account):
                         f"The archive for {n} is incomplete or does not match the selected Nexus file."
                     )
                 paths.append(path)
+                progress(f"Reading the release notes for {titles[j]}")
+                notes = self.release_notes(n, mid, info, fid not in archives)
+                if notes:
+                    extras["changes"][n] = notes
+                try:
+                    extras["requires"][n] = public.requirements(public.details(mid))
+                except (ValueError, OSError, KeyError):
+                    pass  # The install can continue without this hint.
                 item = {
                     "version": info.get("version", ""),
                     "timestamp": info.get("uploaded_timestamp", 0),
@@ -458,13 +442,37 @@ class Online(Account):
                 return Approvals(
                     self, [(n, m, f, {}, info) for n, m, f, params, info in items], str(result)
                 ).run()
+            self.alert("Downloads are ready", "Review the installation in Hammer.")
             try:
-                self.install(*result)
+                self.install(*result, extras)
             finally:
                 tmp.cleanup()
 
         self.work(run, done)
         self.downloading = True
+
+    def release_notes(self, n, mid, info, ask=True):
+        """Changes in the selected file, or in every release since the installed one."""
+        if text := public.plain(re.sub(r"<(?=br|li|p|div)", "\0<", info.get("changelog_html") or "")):
+            return "\n".join(part.strip() for part in text.split("\0") if part.strip())
+        if not ask or n not in self.lib.folders:
+            return ""
+        try:
+            return self.changes_since(
+                api(self.api_key, GAME + f"{int(mid)}/changelogs.json"), self.lib.version(n)
+            )
+        except (ValueError, OSError):
+            return ""
+
+    @staticmethod
+    def changes_since(data, current):
+        # Nexus returns an empty list when the author wrote no changelog.
+        data = data if isinstance(data, dict) else {}
+        versions = sorted(data, key=release_order, reverse=True)
+        new = [v for v in versions if current and release_order(v) > release_order(current)]
+        return "\n\n".join(
+            v + "\n" + "\n".join("•  " + unescape(s) for s in data[v]) for v in new or versions[:4]
+        )
 
     def collection(self, value=None):
         if value is None:
@@ -594,7 +602,13 @@ class Online(Account):
                 self.redraw()
             else:
                 self.go("Updates")
-            updates = sum(self.lib.update(n) for n in self.lib.folders)
+            waiting = [self.lib.title(n) for n in self.lib.folders if self.lib.update(n)]
+            updates = len(waiting)
+            if automatic and updates:
+                self.alert(
+                    f"{updates} mod update{'s' * (updates != 1)} available",
+                    ", ".join(waiting[:4]) + (f" and {updates - 4} more" if updates > 4 else ""),
+                )
             self.notify(
                 "   ·   ".join(
                     filter(
@@ -815,16 +829,10 @@ class Online(Account):
             current = self.lib.version(n)
 
             def done(data):
-                # Nexus returns an empty list when the author wrote no changelog.
-                data = data if isinstance(data, dict) else {}
-                versions = sorted(data, key=release_order, reverse=True)
-                new = [v for v in versions if current and release_order(v) > release_order(current)]
-                text = "\n\n".join(
-                    v + "\n" + "\n".join("•  " + unescape(s) for s in data[v]) for v in new or versions[:4]
-                )
                 self.message(
                     self.lib.title(n) + " changes",
-                    text or "The author has not written a changelog for this mod.",
+                    self.changes_since(data, current)
+                    or "The author has not written a changelog for this mod.",
                 )
 
             self.work(lambda progress: api(self.api_key, GAME + f"{mid}/changelogs.json"), done)

@@ -1,0 +1,92 @@
+"""Find a troublesome mod by testing half of the remaining suspects at a time."""
+
+from math import ceil, log2
+
+
+def closure(names, needs):
+    """Add every requirement of the given mods."""
+    result = set(names)
+    todo = list(names)
+    while todo:
+        for n in needs.get(todo.pop(), ()):
+            if n not in result:
+                result.add(n)
+                todo.append(n)
+    return result
+
+
+class Finder:
+    """The state is plain data, so a search survives closing Hammer or restarting the computer."""
+
+    def __init__(self, state):
+        self.state = state
+
+    @classmethod
+    def start(cls, order, enabled, needs):
+        mods = [n for n in order if n in enabled]
+        if len(mods) < 2:
+            raise ValueError("Enable at least two mods to compare.")
+        finder = cls(
+            {
+                "original": mods,
+                "needs": {n: sorted(set(needs.get(n, ())) & set(mods)) for n in mods},
+                "suspects": mods,
+                "step": 0,
+                "phase": "split",
+            }
+        )
+        finder.plan()
+        return finder
+
+    phase = property(lambda self: self.state["phase"])
+    suspects = property(lambda self: self.state["suspects"])
+    testing = property(lambda self: self.state["testing"])
+    original = property(lambda self: self.state["original"])
+    step = property(lambda self: self.state["step"])
+
+    @property
+    def steps(self):
+        """Tests run so far plus the most that can remain."""
+        if self.phase != "split":
+            return self.step
+        return self.step + ceil(log2(len(self.suspects)))
+
+    def dependents(self, name):
+        needs = self.state["needs"]
+        return {n for n in self.original if n == name or name in closure([n], needs)}
+
+    def plan(self):
+        """Choose the mods for the next test."""
+        s = self.state
+        s["step"] += 1
+        if len(self.suspects) > 1 and (group := self.half()):
+            s["testing"] = [n for n in self.original if n in group]
+            return
+        # One mod left, or a group that cannot be separated. Check the setup without it.
+        off = set().union(*(self.dependents(n) for n in self.suspects))
+        s["phase"] = "confirm"
+        s["testing"] = [n for n in self.original if n not in off]
+
+    def half(self):
+        needs, suspects = self.state["needs"], set(self.suspects)
+        best = None
+        group = set()
+        # Requirements come first so that each step adds as few suspects as possible.
+        for n in sorted(self.suspects, key=lambda n: len(closure([n], needs) & suspects)):
+            group = closure([*group, n], needs)
+            size = len(group & suspects)
+            if size < len(suspects) and (
+                best is None or abs(size - len(suspects) / 2) < abs(len(best & suspects) - len(suspects) / 2)
+            ):
+                best = set(group)
+        return best
+
+    def answer(self, broken):
+        """Record whether the problem still happens with the current test."""
+        s = self.state
+        if self.phase == "confirm":
+            s["phase"] = "unclear" if broken else "found"
+            return
+        tested = set(self.testing)
+        s["suspects"] = [n for n in self.suspects if (n in tested) == broken]
+        self.plan()

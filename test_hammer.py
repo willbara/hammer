@@ -5,12 +5,13 @@ import shutil
 import tempfile
 import unittest
 import zipfile
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 import manifest
 import storage
@@ -63,6 +64,9 @@ class Fixture(unittest.TestCase):
         closed = patch("desktop.game_running", return_value=False)
         self.running = closed.start()
         self.addCleanup(closed.stop)
+        offline = patch("public.urlopen", side_effect=OSError("Tests stay offline"))
+        self.public = offline.start()
+        self.addCleanup(offline.stop)
 
     def archive(self, files):
         f = self.root / "test.zip"
@@ -318,24 +322,24 @@ class Fixture(unittest.TestCase):
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice
 
         from design import pattern
-        from thumbs import PageImage, fetch
+        from thumbs import fetch
 
-        parser = PageImage()
         url = "https://staticdelivery.nexusmods.com/mods/4943/images/123/123.png"
-        parser.feed('<meta property="og:image" content="' + url + '">')
-        self.assertEqual(parser.url, url)
         raw = QByteArray()
         buf = QBuffer(raw)
         buf.open(QIODevice.WriteOnly)
         pattern().save(buf, "PNG")
-        with patch(
-            "thumbs.urlopen",
-            side_effect=[
-                io.BytesIO(('<meta property="og:image" content="' + url + '">').encode()),
-                io.BytesIO(bytes(raw)),
-            ],
+        with (
+            patch(
+                "public.query",
+                side_effect=[{"mod": {"pictureUrl": u}} for u in (url, "https://e.org/4943/a.png")],
+            ),
+            patch("thumbs.urlopen", side_effect=[io.BytesIO(bytes(raw))]) as http,
         ):
             self.assertTrue(fetch(NEXUS + "123").startswith(b"\xff\xd8"))
+            self.assertEqual(http.call_args.args[0].full_url, url)
+            with self.assertRaises(ValueError):
+                fetch(NEXUS + "124")
 
     def test_reject_empty_profile(self):
         path = self.root / "empty.zip"
@@ -371,8 +375,6 @@ class Fixture(unittest.TestCase):
         self.assertFalse(installed & w.lib.enabled)
 
     def test_sidebar_toggle_centered(self):
-        from PySide6.QtWidgets import QLabel
-
         w = self.window()
         for height in (800, 610):
             w.resize(930, height)
@@ -395,8 +397,6 @@ class Fixture(unittest.TestCase):
                 toggle.click()
 
     def test_collapsed_alignment(self):
-        from PySide6.QtWidgets import QLabel
-
         w = self.window()
         w.rail_buttons[0].click()
         self.assertTrue(w.small)
@@ -406,10 +406,11 @@ class Fixture(unittest.TestCase):
             for b in w.rail_buttons:
                 glyph = b.findChild(QLabel)
                 center = glyph.mapTo(w.sidebar, glyph.rect().center())
+                frame = QRect(b.mapTo(w.sidebar, QPoint(0, 0)), b.size())
                 self.assertLessEqual(abs(center.x() - w.sidebar.rect().center().x()), 1)
-                self.assertLessEqual((center - b.geometry().center()).manhattanLength(), 1)
+                self.assertLessEqual((center - frame.center()).manhattanLength(), 1)
                 self.assertEqual(b.width(), 44)
-                self.assertTrue(w.sidebar.rect().contains(b.geometry()))
+                self.assertTrue(w.sidebar.rect().contains(frame))
 
     def test_inspect_mod_and_switch_to_actions(self):
         from PySide6.QtWidgets import QPushButton
@@ -622,9 +623,7 @@ class Fixture(unittest.TestCase):
             {"file_id": i, "category_id": 1, "version": "2.0", "name": "Variant " + str(i)} for i in (1, 2)
         ]
         with patch("online.api", side_effect=[{"files": files}, {"version": "2.0"}]) as api:
-            next(
-                b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Check"
-            ).click()
+            next(b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Check").click()
             self.wait_request(w)
             self.assertEqual(
                 [c.args[1] for c in api.call_args_list], [GAME + "19/files.json", GAME + "19.json"]
@@ -730,9 +729,15 @@ class Fixture(unittest.TestCase):
             w.batch(items)
             self.wait_request(w)
             web.assert_called_once_with(NEXUS + "123?tab=files&file_id=77&nmm=1")
-            api.assert_not_called()
+            # Only the release notes are requested. Approved links never ask for a download permission.
+            self.assertTrue(all(c.args[1].endswith("/123/changelogs.json") for c in api.call_args_list))
         self.assertEqual(
-            seen, ["1 of 2 ready", "2 of 2 ready", (123, 77, {"key": "ab+c", "expires": "4102444800"})]
+            seen,
+            [
+                "1 of 2 ready",
+                "All files ready. Continuing…",
+                (123, 77, {"key": "ab+c", "expires": "4102444800"}),
+            ],
         )
         self.assertEqual(w.lib.version("First"), "2.0")
         self.assertEqual(w.lib.version("Third"), "3.1")
@@ -1294,3 +1299,314 @@ class Fixture(unittest.TestCase):
             self.wait_request(w)
             fail.assert_not_called()
         self.assertIn("failed", w.status.text())
+
+    def log(self, body, name="console-2026-12-19-23.30.41-a.log"):
+        folder = self.game.parent / "logs/console_logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text("23:30:40.000 [Lua] INFO start\n" + body + "\n[Log end]\n")
+        return path
+
+    MOD_CRASH = (
+        "<<Crash Dump>>C:\\\\a.dmp<</Crash Dump>>\n"
+        "<<Lua Stack>>  [0] =[C]: in function peer_id\n"
+        "  [1] @scripts/managers/player_manager.lua:496: in function local_player\n"
+        '  [2] ./../mods/First/scripts/mods/First/First.lua:88:in function <[string "./../mods/First/sc..."]:82>\n'
+        "  [3] ./../mods/dmf/scripts/mods/dmf/modules/core/hooks.lua:199: in function update\n"
+        "  [4] ./../mods/Third/scripts/x.lua:5: in function update\n<</Lua Stack>>"
+    )
+
+    def test_crash_names_the_mod(self):
+        import crashes
+
+        def read(body):
+            path = self.log(body)
+            crashes.cached.cache_clear()
+            return crashes.inspect(path)
+
+        crash = read(self.MOD_CRASH)
+        self.assertEqual((crash.kind, crash.mods, crash.where), ("mod", ("First", "Third"), "First.lua:88"))
+        self.assertIsNone(read("23:30:41.000 [Lua] [MOD][First][ERROR] harmless"))
+        dump = "\n<<Crash Dump>>x<</Crash Dump>>\n"
+        late = read(
+            "23:29:00.000 [Lua] [MOD][Third][ERROR] old\n23:30:41.000 [Lua] [MOD][First][ERROR] bad\n"
+            "23:30:43.000 [Lua] x" + dump
+        )
+        self.assertEqual((late.kind, late.mods, late.error), ("hint", ("First",), "bad"))
+        loader = read(
+            "x Error executing file './mod_loader'." + dump + "<<Script Error>>nil value<</Script Error>>"
+        )
+        self.assertEqual((loader.kind, loader.error), ("loader", "nil value"))
+        engine = read(dump + "<<Error Context>>\nParticleSystem\t#ID[3]\n<</Error Context>>")
+        self.assertEqual((engine.kind, engine.error), ("engine", "ParticleSystem #ID[3]"))
+        self.assertEqual(crashes.resolve("funny_h...", ["funny_hats", "First"]), "funny_hats")
+        self.assertEqual(crashes.resolve("firs...", ["First", "Firm"]), "First")
+        self.assertEqual(crashes.resolve("f...", ["First", "Firm"]), "")
+
+    def crash_window(self):
+        path = self.log(self.MOD_CRASH)
+        os.utime(path, (4102444800, 4102444800))
+        config = Library(self.cfg).config
+        dump(self.cfg / "settings.json", {**config, "settings_path": str(path.parent.parent / "u.config")})
+        return self.window()
+
+    def test_crash_banner_and_disable(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.crash_window()
+        self.assertTrue(w.banners.isVisible())
+        self.assertEqual(w.suspect(w.crash), "First")
+
+        def press():
+            next(b for b in w.steps[-1].findChildren(QPushButton) if "Disable" in b.text()).click()
+
+        QTimer.singleShot(40, press)
+        next(b for b in w.banners.findChildren(QPushButton) if "See what" in b.text()).click()
+        self.assertEqual(Library(self.cfg).enabled, {"Third"})
+        self.assertFalse(w.banners.isVisible())
+        self.assertFalse(self.window().banners.isVisible())
+
+    def test_crash_found_when_game_closes(self):
+        w = self.window()
+        self.running.return_value = True
+        w.watch_game()
+        self.assertIn(
+            "Darktide is running",
+            [b.accessibleName() or b.toolTip() for b in w.rail_buttons]
+            + [x.text() for x in w.play.findChildren(QLabel)],
+        )
+        path = self.log(self.MOD_CRASH)
+        w.lib.settings = path.parent.parent / "u.config"
+        with patch.object(w, "alert") as alert:
+            w.after_game()
+            self.assertIn("First Mod", alert.call_args.args[1])
+        self.running.return_value = False
+        w.watch_game()
+        self.assertIn("Launch modded", [x.text() for x in w.play.findChildren(QLabel)])
+
+    def test_finder_always_lands_on_the_mod(self):
+        import random
+
+        from finder import Finder, closure
+
+        random.seed(7)
+        for _ in range(400):
+            mods = [f"m{i}" for i in range(random.randint(2, 40))]
+            needs = {m: random.sample(mods[:i], 1) for i, m in enumerate(mods) if i and random.random() < 0.3}
+            finder = Finder.start(mods, set(mods), needs)
+            bad, limit = random.choice(mods), finder.steps + 1
+            while finder.phase in ("split", "confirm"):
+                tested = set(finder.testing)
+                self.assertEqual(closure(tested, needs), tested)
+                finder.answer(bad in tested)
+            self.assertEqual((finder.phase, finder.suspects), ("found", [bad]))
+            self.assertLessEqual(finder.step, limit)
+        finder = Finder.start(mods, set(mods), {})
+        while finder.phase in ("split", "confirm"):
+            finder.answer(True)
+        self.assertEqual(finder.phase, "unclear")
+
+    def test_finder_survives_restart_and_restores(self):
+        w = self.window()
+        w.lib.rules["dependencies"] = []
+        before = self.order.read_bytes()
+        with patch.object(w, "confirm", return_value=True):
+            w.start_finder()
+        self.assertEqual(len(Library(self.cfg).enabled), 1)
+        again = self.window()
+        self.assertTrue(again.banners.isVisible())
+        with patch.object(again, "confirm", return_value=True):
+            while again.finder.phase in ("split", "confirm"):
+                again.finder_answer("Third" in again.lib.enabled)
+            self.assertEqual((again.finder.phase, again.finder.suspects), ("found", ["Third"]))
+            again.stop_finder({"Third"})
+            self.assertEqual(Library(self.cfg).enabled, {"First"})
+            again.toggle(["Third"], True)
+            again.apply()
+            again.start_finder()
+            self.assertNotEqual(self.order.read_bytes(), before)
+            again.stop_finder()
+        self.assertEqual(self.order.read_bytes(), before)
+        self.assertFalse((self.cfg / "finder.json").exists())
+
+    def test_update_that_removes_the_patch(self):
+        from library import PATCH
+
+        db = self.game / "bundle/bundle_database.data"
+        db.parent.mkdir()
+        db.write_bytes(b"data" + PATCH.encode())
+        w = self.window()
+        self.assertTrue(w.lib.config["modded"])
+        self.assertFalse(w.banners.isVisible())
+        db.write_bytes(b"new game data")
+        w.watch_game()
+        self.assertTrue(w.banners.isVisible())
+        w.keep_vanilla()
+        w.watch_game()
+        self.assertFalse(w.banners.isVisible())
+
+    def test_approvals_continue_when_ready(self):
+        from nexus_downloads import Approvals
+
+        w = self.window()
+        (self.root / "First.zip").write_bytes(b"12345678")
+        items = [("First", 123, 77, {}, {"file_name": "First.zip", "size_in_bytes": 8})]
+        with (
+            patch("nexus_downloads.downloads_dir", return_value=self.root),
+            patch("nexus_downloads.PAUSE", 20),
+            patch.object(w, "batch") as batch,
+        ):
+            Approvals(w, items).run()
+        batch.assert_called_once_with(items, {77: self.root / "First.zip"})
+        self.assertFalse(w.steps)
+
+    def test_requirements(self):
+        w = self.window()
+        w.lib.enabled.add("Second")
+        w.apply()
+        with patch.object(w, "confirm", return_value=False) as confirm:
+            w.remove({"Second"})
+        self.assertIn("Still needed by First Mod", confirm.call_args.args[1])
+        w.lib.rules["dependencies"].append(
+            {"required": "Extra", "dependents": ["Third"], "url": NEXUS + "55"}
+        )
+        found = w.missing_requirements(
+            {"First", "Third"}, {"First": [(8, "DMF", ""), (77, "Assets", "3.0+")]}
+        )
+        self.assertEqual(found["Extra"], ["Extra", 55, "", ["Third"]])
+        self.assertEqual(found["Nexus 77"], ["Assets", 77, "3.0+", ["First Mod"]])
+        self.assertEqual(len(found), 2)
+
+    def test_review_shows_versions(self):
+        w = self.window()
+        new = self.archive({"New/New.mod": 'return {\n version = "3.0",\n}', "First/First.mod": "return {}"})
+        describe = w.version_change
+        self.assertEqual(describe("New", new / "New", {}), "New   3.0")
+        self.assertEqual(describe("First", new / "First", {"First": {"version": "1.2"}}), "1.0   →   1.2")
+        self.assertIn("older", describe("First", new / "First", {"First": {"version": "0.9"}}))
+        self.assertEqual(describe("First", new / "First", {"First": {"version": "1.0"}}), "Reinstall   1.0")
+        self.assertIn("unknown version", describe("First", new / "First", {}))
+
+    def test_nexus_feeds_without_account(self):
+        import public
+
+        def mods(start, count):
+            return [
+                {
+                    "modId": i,
+                    "name": f"Mod {i}",
+                    "summary": "A &amp; B<br />C",
+                    "pictureUrl": None,
+                    "endorsements": 1234,
+                }
+                for i in range(start, start + count)
+            ]
+
+        w = self.window()
+        w.go("Browse")
+        w.search.setText("hud *tweak*")
+        pages = [
+            {"mods": {"totalCount": 60, "nodes": mods(1000, 50)}},
+            {"mods": {"totalCount": 60, "nodes": mods(1050, 10)}},
+        ]
+        with patch("public.query", side_effect=pages) as query:
+            QTest.keyClick(w.search, Qt.Key_Return)
+            self.wait_request(w)
+            sent = query.call_args.args[1]
+            self.assertEqual(sent["f"]["name"], [{"value": "hud tweak", "op": "WILDCARD"}])
+            self.assertEqual((len(w.remote), len(w.visible), w.feed), (50, 50, "Popular"))
+            self.assertEqual(w.remote["Nexus 1000"]["description"], "A & B C")
+            w.load_feed("Popular", True)
+            self.wait_request(w)
+            self.assertEqual((query.call_args.args[1]["o"], len(w.remote)), (50, 60))
+        with patch("public.query", return_value={"mods": {"totalCount": 0, "nodes": []}}) as query:
+            w.load_feed("Trending")
+            self.wait_request(w)
+            self.assertIn("createdAt", query.call_args.args[1]["f"])
+        self.assertEqual(w.feed, "Popular")
+        w.clear_online()
+        self.assertFalse(w.remote)
+        self.assertEqual(
+            [public.short(n) for n in (815, 1234, 11000, 1234567)], ["815", "1.2k", "11k", "1.2M"]
+        )
+
+    def test_public_requests_carry_no_key(self):
+        import io
+
+        import public
+
+        self.public.side_effect = [io.BytesIO(b'{"data": {"mod": {"name": "x"}}}')]
+        self.assertEqual(public.details(5), {"name": "x"})
+        request = self.public.call_args.args[0]
+        self.assertNotIn("apikey", {k.casefold() for k in [*request.headers, *request.unredirected_hdrs]})
+
+    def test_command_bar(self):
+        w = self.window()
+        w.command_bar()
+        bar = w.commands
+        self.assertIn("Launch modded", [c[0] for c in bar.shown])
+        QTest.keyClicks(bar.search, "first")
+        self.assertEqual(bar.shown[0][0], "First Mod")
+        QTest.keyClick(bar.search, Qt.Key_Return)
+        QTest.qWait(20)
+        self.assertIsNone(w.commands)
+        self.assertEqual(w.inspecting, ("First", "Details"))
+        w.command_bar()
+        QTest.keyClicks(w.commands.search, "zzqx")
+        self.assertFalse(w.commands.shown)
+        QTest.keyClick(w.commands.search, Qt.Key_Escape)
+        self.assertIsNone(w.commands)
+        self.assertTrue(w.workspace.isEnabled())
+
+    def test_header_stays_on_one_row(self):
+        w = self.window()
+        for page in ("Installed", "Browse"):
+            w.go(page)
+            for width in (930, 1000, 1100, 1280, 1600):
+                for inspect in (False, True):
+                    w.resize(width, 640)
+                    if bool(w.inspecting) != inspect:
+                        w.details("First")
+                    QTest.qWait(15)
+                    items = [w.title.itemAt(i).widget() for i in range(w.title.count())]
+                    shown = [x for x in items if x and x.isVisible()]
+                    where = (page, width, inspect)
+                    self.assertEqual(len({x.geometry().center().y() // 3 for x in shown}), 1, where)
+                    for a, b in pairwise(shown):
+                        self.assertLess(a.geometry().right(), b.geometry().left(), where)
+                    self.assertGreaterEqual(w.search.width(), 100, where)
+                    self.assertLessEqual(shown[-1].geometry().right(), w.main.width() - 24, where)
+            w.close_inspector()
+
+    def test_search_icon_is_centred(self):
+        w = self.window()
+        middle = w.search.rect().center().y()
+        self.assertLessEqual(abs(w.search.glass.geometry().center().y() - middle), 1)
+        w.search.setText("x")
+        self.assertLessEqual(abs(w.search.wipe.geometry().center().y() - middle), 1)
+        w.search.wipe.click()
+        self.assertEqual(w.search.text(), "")
+
+    def test_desktop_notification(self):
+        tool = self.root / "bin/notify-send"
+        tool.parent.mkdir()
+        tool.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.root}/sent"\necho default\n')
+        tool.chmod(0o755)
+        w = self.window()
+        with (
+            patch.dict(os.environ, {"PATH": f"{tool.parent}:{os.environ['PATH']}"}),
+            patch("health.QApplication.platformName", return_value="wayland"),
+            patch.object(w, "isActiveWindow", return_value=True) as active,
+            patch.object(w, "receive_link") as opened,
+        ):
+            w.alert("Title", "Seen")
+            self.assertFalse(w.notices)
+            active.return_value = False
+            w.alert("-Title", "Body")
+            for _ in range(60):
+                QTest.qWait(20)
+                if not w.notices:
+                    break
+            opened.assert_called_once_with("")
+        self.assertEqual((self.root / "sent").read_text().splitlines()[-3:], ["--", "-Title", "Body"])

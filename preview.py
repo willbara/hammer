@@ -1,6 +1,7 @@
 """Capture UI previews from a configured Hammer test copy."""
 
 import os
+import time
 
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
@@ -79,3 +80,26 @@ win.go("Installed")
 save("small-collapsed")
 win.mod_menu("confetti_blood")
 save("small-actions")
+win.close_inspector()
+win.resize(1280, 800)
+win.small = False
+win.lib.config["thumbnails"] = True
+win.go("Browse")
+win.load_feed("Trending")
+
+
+def settle(seconds):
+    """Background requests need the interpreter between event loop runs."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.005)
+
+
+settle(6)
+save("trending")
+win.go("Installed")
+win.command_bar()
+win.commands.search.setText("solo")
+save("command-bar")
+win.close_commands()

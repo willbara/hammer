@@ -204,10 +204,10 @@ def action_row(title, key, fn, danger=False, arrow=False):
                 w.setStyleSheet("color:#ff9289")
             content.addWidget(w, 1)
         else:
-            w.setFixedWidth(18)
+            w.setFixedWidth(20)
             if kind:
                 w.setPixmap(
-                    icon(kind, "#ff9289" if danger else "#adadb5").pixmap(15 if kind == "right" else 17)
+                    icon(kind, "#ff9289" if danger else "#adadb5").pixmap(16 if kind == "right" else 18)
                 )
             w.setAlignment(Qt.AlignCenter)
             content.addWidget(w)
@@ -297,8 +297,7 @@ class Panels:
     def ask_item(self, title, prompt, items):
         dlg, l = self.dialog(title, 495)
         l.addWidget(label(prompt, "muted", True))
-        search = QLineEdit()
-        search.setPlaceholderText("Find…")
+        search = d.Search("", "Find")
         l.addWidget(search)
         choices = QListWidget()
         choices.addItems(items)
@@ -469,10 +468,14 @@ class Panels:
             return
         self.size_rail()
         self.dismiss_menu()
+        if self.commands:
+            self.commands.setGeometry(self.stage.rect())
         for step in self.steps:
             step.setGeometry(self.stage.rect())
         if self.inspecting:
             QTimer.singleShot(0, self.place_inspector)
+        elif hasattr(self, "header_text"):
+            self.fit_library()
 
     def place_inspector(self, animate=False):
         if not self.inspecting:
@@ -560,7 +563,9 @@ class Panels:
             lib.version(n) if installed else info.get("version"),
         ]
         if installed:
-            summary.append("Enabled" if n in lib.enabled else "Disabled")
+            summary.append(
+                "Core component" if n not in lib.order else "Enabled" if n in lib.enabled else "Disabled"
+            )
         body.addWidget(label("   ·   ".join(filter(None, summary)), "muted", True))
         if tab == "Details":
             if info.get("description"):
@@ -588,6 +593,8 @@ class Panels:
                 if info.get(key):
                     body.addWidget(label(caption.upper(), "label"))
                     body.addWidget(label(info[key], "description", True))
+            if facts := self.facts_box(n, info):
+                body.addWidget(facts)
             body.addStretch()
             footer = box(QVBoxLayout, margin=(18, 14, 18, 18), space=8)
             layout.addWidget(line())

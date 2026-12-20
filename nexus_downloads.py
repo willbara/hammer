@@ -39,6 +39,10 @@ def downloads_dir():
     return Path(location) if location else Path.home() / "Downloads"
 
 
+# Long enough to see that everything was approved.
+PAUSE = 900
+
+
 class Approvals:
     def __init__(self, ui, items, reason=""):
         self.ui = ui
@@ -52,7 +56,7 @@ class Approvals:
         layout.addWidget(label("Choose a download for each file", "head"))
         layout.addWidget(
             label(
-                "Open Nexus and approve the mod manager download in your browser. Hammer will receive the link here. For a manual download, save the archive in Downloads or choose it with the folder button.",
+                "Open Nexus and approve the mod manager download in your browser. Hammer receives the link here and continues once every file is ready. For a manual download, save the archive in Downloads or choose it with the folder button.",
                 "muted",
                 True,
             )
@@ -89,6 +93,7 @@ class Approvals:
         self.counter = label("", "muted")
         self.review = btn("Review ready files", self.sheet.accept, "check", "primary")
         layout.addLayout(row(self.counter, None, btn("Cancel", self.sheet.reject), self.review))
+        self.running = self.leaving = False
         self.timer = QTimer(self.sheet)
         self.timer.timeout.connect(self.refresh)
         self.refresh()
@@ -182,16 +187,31 @@ class Approvals:
             self.status[i].setText(text)
             self.status[i].setStyleSheet("color:#73d6a4" if complete or signed(params) else "")
         self.review.setEnabled(bool(self.ready))
-        self.counter.setText(f"{len(self.ready)} of {len(self.items)} ready")
+        complete = bool(self.items) and len(self.ready) == len(self.items)
+        self.counter.setText(
+            "All files ready. Continuing…" if complete else f"{len(self.ready)} of {len(self.items)} ready"
+        )
+        if complete and self.running and not self.leaving:
+            self.leaving = True
+            QTimer.singleShot(PAUSE, self.sheet, self.proceed)
+
+    def proceed(self):
+        """Move on once every file is ready, unless another panel is open on top."""
+        self.leaving = False
+        if self.running and len(self.ready) == len(self.items) and self.ui.steps[-1:] == [self.sheet]:
+            self.sheet.accept()
 
     def run(self):
         self.ui.download_panel = self
         self.timer.start(1000)
+        self.running = True
+        self.refresh()
         try:
             if not self.sheet.exec():
                 return
         finally:
             self.timer.stop()
+            self.running = False
             self.ui.download_panel = None
         selection = [self.items[i] for i, _ in self.ready]
         archives = {self.items[i][2]: path for i, path in self.ready if path}
