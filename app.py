@@ -879,6 +879,7 @@ class Hammer(
             self.catalog_rows(names)
         else:
             compact = l.pref("layout") == "list"
+            positions = {name: i for i, name in enumerate(l.order, 1)}
             for title, state in [("Enabled", True), ("Disabled", False)]:
                 group = [n for n in names if (n in l.enabled) == state]
                 if not group:
@@ -903,7 +904,7 @@ class Hammer(
                     )
                 )
                 if not collapsed:
-                    cards = [d.Card(self, n, compact) for n in group]
+                    cards = [d.Card(self, n, positions[n], compact) for n in group]
                     self.cards.extend(cards)
                     self.stack.addWidget(d.Tiles(cards, compact, l.pref("cards")))
                     self.stack.addSpacing(3)

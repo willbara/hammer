@@ -483,23 +483,24 @@ def pattern():
     return pm
 
 
-def artwork(ui, n, info):
+def artwork(ui, n, info, target=None):
     path = ui.lib.root / "covers" / (n + ".jpg")
     if not path.is_file():
         path = ui.thumbs.get(info, ui.lib.pref("thumbnails"))
     if path:
-        pm = QPixmap(str(path))
+        pm = QPixmap(str(path)) if target is None else ui.thumbs.card_pixmap(path, target)
         if not pm.isNull():
             return pm
     return pattern()
 
 
 class Card(QPushButton):
-    def __init__(self, ui, n, compact=False):
+    def __init__(self, ui, n, position, compact=False):
         super().__init__()
         self.ui, self.n, self.compact = ui, n, compact
         lib = ui.lib
-        self.art = artwork(ui, n, lib.info(n))
+        self.art = None
+        self.art_size = None
         ui.thumbs.ready.connect(self.thumbnail)
         self.name = lib.title(n)
         self.setAccessibleName(self.name)
@@ -512,7 +513,7 @@ class Card(QPushButton):
             self.date = (
                 datetime.fromtimestamp(lib.folders[n].stat().st_mtime).astimezone().strftime(lib.pref("date"))
             )
-        self.pos = lib.order.index(n) + 1
+        self.pos = position
         self.mark = "Update" if lib.update(n) else "Issue" if n in ui.problem_names else ""
         self.on = n in lib.enabled
         self.setCursor(Qt.PointingHandCursor)
@@ -534,7 +535,7 @@ class Card(QPushButton):
 
     def thumbnail(self, url):
         if source(self.ui.lib.info(self.n)) == url:
-            self.art = artwork(self.ui, self.n, self.ui.lib.info(self.n))
+            self.art = None
             self.update()
 
     def release_area(self, pt):
@@ -587,6 +588,10 @@ class Card(QPushButton):
         p.setClipPath(path)
         p.fillPath(path, QColor("#1f1f23" if self.underMouse() else SURFACE))
         thumb = QRect(0, 0, 112 if self.compact else w, h if self.compact else h - 71)
+        target = thumb.size() * self.devicePixelRatioF()
+        if self.art is None or self.art_size != target:
+            self.art = artwork(self.ui, self.n, self.ui.lib.info(self.n), target)
+            self.art_size = target
         pic = self.art
         sw, sh = pic.width(), pic.height()
         ratio = min(sw / thumb.width(), sh / thumb.height())

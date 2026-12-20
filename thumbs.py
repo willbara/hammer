@@ -6,7 +6,7 @@ from hashlib import sha256
 from urllib.request import Request, urlopen
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QImageReader
+from PySide6.QtGui import QImageReader, QPixmap
 
 import public
 from library import NEXUS, VERSION, atomic, nxid
@@ -78,7 +78,34 @@ class Thumbnails(QObject):
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(4)
         self.seen = set()
+        self.scaled = {}
+        self.ready.connect(self.invalidate)
         self.result.connect(self.finish)
+
+    def card_pixmap(self, path, target):
+        """Share display-sized covers across page rebuilds, discarding stale sizes on file changes."""
+        try:
+            modified = path.stat().st_mtime_ns
+        except OSError:
+            return QPixmap()
+        stamp, sizes = self.scaled.get(path, (None, None))
+        if stamp != modified:
+            sizes = {}
+            self.scaled[path] = modified, sizes
+        if target not in sizes:
+            reader = QImageReader(str(path))
+            size = reader.size()
+            if size.isEmpty() or target.isEmpty():
+                return QPixmap()
+            reader.setScaledSize(size.scaled(target, Qt.KeepAspectRatioByExpanding))
+            sizes[target] = QPixmap.fromImage(reader.read())
+        return sizes[target]
+
+    def path(self, url):
+        return self.root / (sha256(url.encode()).hexdigest() + ".jpg")
+
+    def invalidate(self, url):
+        self.scaled.pop(self.path(url), None)
 
     def finish(self, url, ok):
         if ok:
@@ -87,16 +114,15 @@ class Thumbnails(QObject):
     def refresh(self, info):
         url = source(info)
         if url:
-            self.seen.discard(url)
-            path = self.root / (sha256(url.encode()).hexdigest() + ".jpg")
+            self.invalidate(url)
             self.seen.add(url)
-            self.pool.start(Download(self, url, path))
+            self.pool.start(Download(self, url, self.path(url)))
 
     def get(self, info, network=True):
         url = source(info)
         if not url:
             return None
-        path = self.root / (sha256(url.encode()).hexdigest() + ".jpg")
+        path = self.path(url)
         if path.is_file():
             return path
         if network and url not in self.seen:

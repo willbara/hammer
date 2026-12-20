@@ -34,6 +34,43 @@ if [[ -n "${LICENSES:-}" ]]; then
  cp "$LICENSES"/{python.txt,*GPL*.txt} "$app/usr/share/licenses/hammer/"
 fi
 if [[ -f README.md ]]; then cp README.md "$app/usr/share/"; fi
+
+# Trim only PyInstaller's staged files. Hammer uses Fusion, Qt Widgets and the desktop portal.
+libs="$app/usr/hammer/_internal"
+qt="$libs/PySide6/Qt"
+plugins="$qt/plugins"
+rm -f "$plugins/platformthemes/libqgtk3.so" \
+    "$plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" \
+    "$plugins/imageformats/libqpdf.so"
+rm -rf "$qt/translations" "$plugins/egldeviceintegrations"
+for plugin in "$plugins"/platforms/*.so; do
+    case "${plugin##*/}" in
+        libqxcb.so|libqwayland-*.so|libqoffscreen.so) ;;
+        *) rm -f "$plugin" ;;
+    esac
+done
+# Remove both the Qt libraries and PyInstaller's matching top-level symlinks.
+for dir in "$qt/lib" "$libs"; do
+    rm -f "$dir"/libQt6{Quick*,Qml*,VirtualKeyboard,Pdf,EglFS*,EglFs*}.so*
+done
+# GTK, PDF and their private dependencies. Fontconfig now resolves libxml2 on the host.
+rm -f "$libs"/lib{gtk-3,gdk-3,gdk_pixbuf-2.0,glycin-2,tinysparql-3.0,sqlite3,xml2}.so* \
+    "$libs"/lib{cairo,cairo-gobject,pango-1.0,pangocairo-1.0,pangoft2-1.0,pixman-1}.so* \
+    "$libs"/lib{atk-1.0,atk-bridge-2.0,atspi,epoxy,lcms2,cloudproviders,json-glib-1.0}.so* \
+    "$libs"/lib{thai,datrie,fribidi,seccomp,atomic}.so* \
+    "$libs"/libX{composite,cursor,damage,ext,fixes,i,inerama,randr,render}.so*
+
+# Strip the staged ELF files, keeping dynamic exports. --strip-unneeded leaves
+# libpython's static relocation tables and the symbols they reference.
+find "$app" -type f -name '*.so*' -exec strip --strip-all -- {} +
+while IFS= read -r -d '' library; do
+    if ! deps=$(LC_ALL=C LD_LIBRARY_PATH="$libs:$qt/lib" ldd "$library" 2>&1) ||
+        [[ "$deps" == *"not found"* ]]; then
+        printf 'Unresolved dependencies in %s\n%s\n' "$library" "$deps" >&2
+        exit 1
+    fi
+done < <(find "$app" -name '*.so*' -print0)
+
 export ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1
 "${APPIMAGETOOL:-appimagetool}" --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$base/Hammer-x86_64.AppImage"
 mv -f "$base/Hammer-x86_64.AppImage" "$PWD/Hammer-x86_64.AppImage"

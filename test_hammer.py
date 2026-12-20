@@ -413,6 +413,62 @@ class Fixture(unittest.TestCase):
             self.assertIsNone(thumbs.get(self.l.info("First"), False))
             start.assert_not_called()
 
+    def test_lazy_card_art_and_order(self):
+        w = self.window()
+        w.lib.order.reverse()
+        w.sort = "Name"
+        w.redraw()
+        self.assertTrue(all(c.art is None for c in w.cards))
+        self.assertEqual({c.n: c.pos for c in w.cards}, {"First": 3, "Second": 2, "Third": 1})
+        self.app.processEvents()
+        self.assertEqual(w.cards[0].art.cacheKey(), design.pattern().cacheKey())
+
+    def test_card_cover_cache(self):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QColor, QImage
+
+        path = self.cfg / "covers/First.jpg"
+        path.parent.mkdir()
+        image = QImage(880, 540, QImage.Format_RGB32)
+        image.fill(QColor("red"))
+        self.assertTrue(image.save(str(path)))
+        w = self.window()
+        first = w.cards[0].art
+        self.assertLess(first.width(), image.width())
+        self.assertEqual(design.artwork(w, "First", {}).size(), image.size())
+        w.redraw()
+        self.app.processEvents()
+        self.assertEqual(w.cards[0].art.cacheKey(), first.cacheKey())
+        small = w.thumbs.card_pixmap(path, QSize(112, 70))
+        self.assertEqual(small.height(), 70)
+        self.assertGreaterEqual(small.width(), 112)
+        old = path.stat().st_mtime_ns
+        image.fill(QColor("blue"))
+        self.assertTrue(image.save(str(path)))
+        os.utime(path, ns=(old, old + 1_000_000_000))
+        changed = w.thumbs.card_pixmap(path, QSize(112, 70))
+        self.assertGreater(changed.toImage().pixelColor(0, 0).blue(), 240)
+
+    def test_thumbnail_invalidates_scaled_art(self):
+        w = self.window()
+        url = source(w.lib.info("First"))
+        path = w.thumbs.path(url)
+        path.parent.mkdir(exist_ok=True)
+        self.assertTrue(design.pattern().save(str(path), "JPEG"))
+        w.thumbs.ready.emit(url)
+        self.app.processEvents()
+        self.assertIn(path, w.thumbs.scaled)
+        with patch.object(w.thumbs.pool, "start") as start:
+            w.refresh_thumb("First")
+            start.assert_called_once()
+        self.assertNotIn(path, w.thumbs.scaled)
+        w.redraw()
+        self.app.processEvents()
+        self.assertIn(path, w.thumbs.scaled)
+        w.thumbs.ready.emit(url)
+        self.assertNotIn(path, w.thumbs.scaled)
+        self.assertIsNone(w.cards[0].art)
+
     def test_thumbnail_fallback(self):
         import io
 
