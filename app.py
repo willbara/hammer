@@ -1,6 +1,5 @@
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, Qt, QThread, QTimer, QUrl
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
 
 import design as d
 import desktop
+import journal
 import storage
 from commandbar import Commands
 from design import box, btn, icon, label, line, row
@@ -36,7 +36,6 @@ from library import (
     SYSTEM,
     VERSION_FIELDS,
     Library,
-    atomic,
     declared_version,
     dump,
     read,
@@ -46,7 +45,7 @@ from library import (
 from nexus_downloads import downloads_dir
 from online import Online
 from options import SORTS
-from pages import Pages
+from pages import LOG_PAGE, Pages
 from panels import Panels
 from prefs import TABS, Preferences
 from presence import Presence, scaled_application
@@ -75,6 +74,12 @@ class Hammer(
         self.setAcceptDrops(True)
         self.setMinimumSize(930, 610)
         self.lib = Library(root)
+        self.log_timer = QTimer(self)
+        self.log_timer.setSingleShot(True)
+        self.log_timer.timeout.connect(self.refresh_log)
+        self.log_kind = ""
+        self.log_shown = LOG_PAGE
+        self.lib.listener = self.logged
         self.resize(1280, 800)
         size = self.lib.config.get("window")
         if isinstance(size, list) and len(size) == 2 and all(type(v) is int for v in size):
@@ -136,7 +141,7 @@ class Hammer(
             self.start_watching()
 
     def focus_search(self):
-        if self.page in ("Installed", "Browse", "Settings"):
+        if self.page in ("Installed", "Browse", "Settings", "Activity"):
             self.search.setFocus()
             self.search.selectAll()
 
@@ -147,21 +152,36 @@ class Hammer(
             return self.close_inspector()
         if self.selecting:
             self.select_mode()
-        elif self.page in ("Installed", "Browse", "Settings"):
+        elif self.page in ("Installed", "Browse", "Settings", "Activity"):
             self.search.clear()
 
-    def log(self, s):
-        path = self.lib.root / "activity.log"
-        now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
-        atomic(path, (read(path) + now + "   " + s + "\n")[-200000:])
+    def log(self, kind, text):
+        self.lib.log(kind, text)
 
-    def notify(self, s):
-        self.log(s)
+    def logged(self):
+        """Show new entries while the activity page is open."""
+        if self.page == "Activity" and not self.log_timer.isActive():
+            self.log_timer.start(150)
+
+    def refresh_log(self):
+        if self.page == "Activity":
+            position = self.area.verticalScrollBar().value()
+            self.refill()
+            QTimer.singleShot(0, lambda: self.area.verticalScrollBar().setValue(position))
+
+    def notify(self, s, kind="Hammer"):
+        """Show a notice and keep it in the activity log."""
+        self.log(kind, s)
+        self.hint(s)
+
+    def hint(self, s):
+        """Show a notice that is only useful right now."""
         self.status.setText(s)
         self.status.setVisible(True)
         self.notice_timer.start(4200)
 
     def fail(self, e):
+        self.log("Problems", e)
         self.message("Hammer", str(e))
 
     def open_path(self, path):
@@ -215,6 +235,7 @@ class Hammer(
                 self.lib.config["window"] = [self.width(), self.height()]
             self.lib.config["last_page"] = self.page
             self.lib.save()
+            self.log("Hammer", "Hammer closed")
         if self.job:
             # The worker stops at its next step, then finish() ends the application.
             self.closing = True
@@ -234,12 +255,13 @@ class Hammer(
             return
         if self.lib.changed_outside():
             self.reload()
-            self.notify("Refreshed after changes outside Hammer")
+            self.notify("Refreshed after changes outside Hammer", "Mods")
 
     def reload(self):
         if not self.clean():
             return
         self.lib = Library(self.lib.root)
+        self.lib.listener = self.logged
         self.lib.remember_catalogue()
         self.selection.clear()
         self.redraw()
@@ -251,6 +273,9 @@ class Hammer(
                 self.pending_action = None
                 self.pending_updates = None
                 self.queries.pop("Settings", None)
+            if self.page == "Activity":
+                self.queries.pop("Activity", None)
+                self.log_kind, self.log_shown = "", LOG_PAGE
             if page != "Browse":
                 self.forget_results()
             self.category = ""
@@ -345,7 +370,7 @@ class Hammer(
                     section.setContentsMargins(12, 16, 0, 5)
                     self.rail_headers.append(section)
                     self.rail.addWidget(section)
-            on = self.page == name
+            on = name == {"Activity": "Game tools"}.get(self.page, self.page)
             extra = None
             if counts.get(name):
                 extra = label(counts[name])
@@ -411,14 +436,18 @@ class Hammer(
                 self.rail_buttons.remove(old)
             old.hide()
             old.deleteLater()
-        if self.game_on:
+        if self.game_state:
+            running = self.game_state == "running"
+            text = "Darktide is running" if running else "Starting Darktide…"
+            self.status_line = label(self.game_detail(), "gameDetail")
             status = self.rail_item(
-                "Darktide is running",
-                "gamepad",
+                text,
+                "gamepad" if running else "rocket",
                 lambda: None,
-                "railPlain",
-                "Mod changes load the next time Darktide starts",
-                color="#73d6a4",
+                "railLive" if running else "railWait",
+                "Darktide is running. Mod changes load the next time it starts." if running else text,
+                color="#73d6a4" if running else d.ACCENT,
+                lines=[label(text), self.status_line],
             )
             status.setCursor(Qt.ArrowCursor)
             status.setFocusPolicy(Qt.NoFocus)
@@ -464,7 +493,7 @@ class Hammer(
             for b in self.rail_buttons[:2]:
                 b.setFixedSize(34, 34)
             for b in self.play.findChildren(d.QPushButton):
-                b.setFixedHeight(42)
+                b.setFixedHeight(54 if self.game_state else 42)
             self.account_btn.setFixedHeight(48)
             self.gear.setFixedSize(44, 44)
 
@@ -548,7 +577,7 @@ class Hammer(
             self.activity_page()
         elif self.page == "Updates":
             self.updates_page()
-        if self.page not in ("Activity", "Load order"):
+        if self.page != "Load order":
             self.stack.addStretch()
         if self.inspecting:
             n, tab = self.inspecting
@@ -726,7 +755,7 @@ class Hammer(
         self.debounce.start(100)
 
     def refill(self):
-        if self.page not in ("Installed", "Browse", "Settings"):
+        if self.page not in ("Installed", "Browse", "Settings", "Activity"):
             return
         old = self.area.takeWidget()
         old.deleteLater()
@@ -735,6 +764,8 @@ class Hammer(
         self.area.setWidget(self.content)
         if self.page == "Settings":
             self.fill_settings()
+        elif self.page == "Activity":
+            self.fill_activity()
         else:
             self.fill_library()
             self.fit_library()
@@ -964,7 +995,7 @@ class Hammer(
             self.fail(e)
             return False
         self.redraw()
-        self.notify("Saved load order   ·   " + str(len(self.lib.enabled)) + " enabled")
+        self.hint("Saved load order   ·   " + str(len(self.lib.enabled)) + " enabled")
         return True
 
     def order_page(self):
@@ -1072,7 +1103,7 @@ class Hammer(
     def autosort(self):
         self.lib.order = self.lib.sorted_order()
         self.go("Load order")
-        self.notify("Sorted using mandatory, custom and dependency rules. Review before applying.")
+        self.hint("Sorted using mandatory, custom and dependency rules. Review before applying.")
 
     def fix_dependencies(self):
         enabled = self.lib.enabled.copy()
@@ -1089,20 +1120,25 @@ class Hammer(
         self.lib.enabled = enabled
         self.lib.order = order
         self.redraw()
-        self.notify(
+        self.hint(
             "Enabled installed requirements and sorted the order. Review remaining issues before applying."
         )
 
     def refresh_thumb(self, n):
         self.thumbs.refresh(self.lib.info(n))
-        self.notify("Requested Nexus thumbnail for " + self.lib.title(n))
+        self.hint("Requested Nexus thumbnail for " + self.lib.title(n))
 
     def reset_cover(self, n):
         (self.lib.root / "covers" / (n + ".jpg")).unlink(missing_ok=True)
+        self.log("Mods", "Reset the artwork of " + self.lib.title(n))
         self.redraw()
 
     def favorite(self, n):
-        self.lib.meta.setdefault(n, {})["favorite"] = not self.lib.info(n).get("favorite")
+        on = not self.lib.info(n).get("favorite")
+        self.lib.meta.setdefault(n, {})["favorite"] = on
+        self.log(
+            "Mods", f"{'Added' if on else 'Removed'} {self.lib.title(n)} {'to' if on else 'from'} favourites"
+        )
         self.write_meta()
 
     def write_meta(self):
@@ -1128,6 +1164,7 @@ class Hammer(
                 self.lib.meta.setdefault(n, {}).pop("nexus_picture_url", None)
                 self.lib.latest.pop(n, None)
                 dump(self.lib.root / "updates.json", self.lib.latest)
+            edits = []
             for k, w in fields.items():
                 val = w.text() if isinstance(w, QLineEdit) else w.toPlainText()
                 if val != (self.lib.version(n) if k == "version" else info.get(k, "")):
@@ -1136,6 +1173,9 @@ class Hammer(
                         for field in VERSION_FIELDS:
                             entry.pop(field, None)
                     entry[k] = val.strip()
+                    edits.append(k.replace("_", " "))
+            if edits:
+                self.log("Mods", f"Edited {self.lib.title(n)}   ·   " + journal.names(edits))
             self.write_meta()
 
     def add_menu(self):
@@ -1299,7 +1339,14 @@ class Hammer(
                 return
             if not self.clean() or not self.game_closed():
                 return
+            lines = [
+                ("Updated " if n in self.lib.folders else "Installed ")
+                + f"{self.lib.title(n)}   ·   {self.version_change(n, folder, known)}"
+                for n, folder in plan.mods.items()
+            ] + ["Installed game file " + n for n in plan.files]
             plan.install(self.lib, activate=activate)
+            for line in lines:
+                self.log("Mods", line)
             if versions or mapped:
                 versions = versions or {}
                 for n in plan.mods:
@@ -1314,7 +1361,9 @@ class Hammer(
         cleared = self.clear_archives(paths) if offered == set(plan.mods) else 0
         self.reload()
         self.go("Installed")
-        self.notify(
+        if cleared:
+            self.log("Mods", f"Moved {cleared} installed archive{'s' * (cleared > 1)} to the trash")
+        self.hint(
             "Installed "
             + ", ".join(list(plan.mods) + list(plan.rules) + list(plan.files))[:130]
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
@@ -1358,11 +1407,13 @@ class Hammer(
             )
             and self.game_closed()
         ):
+            titles = journal.names((self.lib.title(n) for n in sorted(names)), 40)
             storage.Plan().install(self.lib, remove=names, reason="Removal")
+            self.log("Mods", "Removed " + titles)
             self.selection.clear()
             self.selecting = False
             self.redraw()
-            self.notify(
+            self.hint(
                 f"Removed {next(iter(names)) if len(names) == 1 else f'{len(names)} mods'}."
                 + (" Restore from Backups." if saved else "")
             )
@@ -1378,6 +1429,7 @@ class Hammer(
         if self.confirm("Repair folder", f"{action} {n} and reinstall as {t}?"):
             plan.install(self.lib, remove=[n], reason="Repair")
             self.redraw()
+            self.notify(f"Repaired {n} as {t}", "Mods")
 
 
 def main():

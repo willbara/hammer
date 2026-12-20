@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from itertools import pairwise
@@ -24,11 +25,14 @@ import options
 import prefs
 import storage
 from app import PAGES, Hammer
+from journal import entries as log_entries
 from library import DB, NEXUS, ORDER, RULES, Library, dump
 from nexus_downloads import downloads_dir
 from online import choose_file, parse_link
 from pages import edited, entries
 from thumbs import source
+
+find_session = desktop.game_session  # The real one, which most tests replace.
 
 
 class Fixture(unittest.TestCase):
@@ -70,8 +74,9 @@ class Fixture(unittest.TestCase):
             },
         )
         self.l = Library(self.cfg)
-        closed = patch("desktop.game_running", return_value=False)
-        self.running = closed.start()
+        # "running", "starting" or "" as Linux would report it.
+        closed = patch("desktop.game_session", return_value=("", 0))
+        self.session = closed.start()
         self.addCleanup(closed.stop)
         offline = patch("public.urlopen", side_effect=OSError("Tests stay offline"))
         self.public = offline.start()
@@ -1164,14 +1169,14 @@ class Fixture(unittest.TestCase):
 
     def test_running_game_blocks_changes(self):
         w = self.window()
-        self.running.return_value = True
+        self.session.return_value = ("running", time.time() - 300)
         with patch.object(w, "confirm", side_effect=lambda title, *_: title != "Darktide is running"):
             w.remove({"First"})
             self.assertTrue((self.mods / "First").is_dir())
             with patch("storage.patch") as change:
                 w.change_patch(True)
                 change.assert_not_called()
-            self.running.return_value = False
+            self.session.return_value = ("", 0)
             w.remove({"First"})
         self.assertFalse((self.mods / "First").exists())
 
@@ -1251,7 +1256,7 @@ class Fixture(unittest.TestCase):
         w.status.cancel.click()
         self.wait_request(w)
         self.assertIsNone(w.job)
-        self.assertEqual((done, w.status.text()), ([], "Cancelled"))
+        self.assertEqual((done, w.status.text()), ([], "Cancelled the Nexus request"))
 
     def test_quit_during_request(self):
         w = self.window()
@@ -1295,7 +1300,7 @@ class Fixture(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}):
             self.assertEqual(desktop.nxm_handler(), "hammer.desktop")
         w = self.window()
-        self.running.return_value = True
+        self.session.return_value = ("running", time.time() - 300)
         with patch("desktop.open_target") as opened:
             w.launch(True)
             opened.assert_not_called()
@@ -1378,7 +1383,7 @@ class Fixture(unittest.TestCase):
 
     def test_crash_found_when_game_closes(self):
         w = self.window()
-        self.running.return_value = True
+        self.session.return_value = ("running", time.time() - 300)
         w.watch_game()
         self.assertIn(
             "Darktide is running",
@@ -1390,7 +1395,12 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "alert") as alert:
             w.after_game()
             self.assertIn("First Mod", alert.call_args.args[2])
-        self.running.return_value = False
+            # A later session that left no log does not report the same crash again.
+            alert.reset_mock()
+            w.game_since = time.time() + 60
+            w.after_game()
+            alert.assert_not_called()
+        self.session.return_value = ("", 0)
         w.watch_game()
         self.assertIn("Launch modded", [x.text() for x in w.play.findChildren(QLabel)])
 
@@ -1943,7 +1953,9 @@ class Fixture(unittest.TestCase):
         ):
             main.click()
             patcher.assert_called_once_with(False)
+            w.launch_failed()
             w.launch(True)
+            w.launch_failed()
             ask.assert_not_called()
             self.assertEqual(opened.call_count, 2)
             w.lib.config["launch_warn"] = True
@@ -2053,3 +2065,172 @@ class Fixture(unittest.TestCase):
             desktop.relaunch()
         self.assertEqual(run.call_args[0][0], ["/x/Hammer"])
         self.assertNotIn("_PYI_HOME", run.call_args[1]["env"])
+
+    def activity(self):
+        return [(kind, text) for _, _, kind, text in log_entries((self.cfg / "activity.log").read_text())]
+
+    def test_find_real_game_processes(self):
+        """The engine renames its main thread, so the process name is not Darktide.exe."""
+        sleep = "import time; time.sleep(20)"
+        game = [r"S:\common\Warhammer 40,000 DARKTIDE\binaries\Darktide.exe", "-c", sleep]
+        steam = ["/steam/reaper", "-c", sleep, "SteamLaunch", "AppId=1361210", "--"]
+        others = [
+            ["vim", "-c", sleep, "Darktide.exe"],
+            ["/steam/reaper", "-c", sleep, "SteamLaunch", "AppId=4"],
+        ]
+        before = find_session()[0]
+        if before:
+            self.skipTest("Darktide is open on this computer")
+
+        def start(args):
+            child = subprocess.Popen(args, executable=sys.executable)
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            for _ in range(100):
+                if args[0].encode() in Path(f"/proc/{child.pid}/cmdline").read_bytes():
+                    break
+                time.sleep(0.01)
+
+        for args in others:
+            start(args)
+        self.assertEqual(find_session(), ("", 0))
+        start(steam)
+        self.assertEqual(find_session()[0], "starting")
+        start(game)
+        state, since = find_session()
+        self.assertEqual(state, "running")
+        self.assertLess(abs(time.time() - since), 5)
+
+    def test_launch_status_from_click_to_exit(self):
+        w = self.window()
+        w.watched = True
+
+        def shown():
+            return [x.text() for x in w.play.findChildren(QLabel) if x.text() and not x.isHidden()]
+
+        with patch("pages.desktop.open_target") as opened, patch.object(w, "confirm", return_value=True):
+            with patch.object(w, "change_patch", return_value=True):
+                w.launch(True)
+                self.assertIn("Starting Darktide…", shown())
+                w.launch(True)
+            opened.assert_called_once()  # The second click only explains.
+            self.assertIn("already starting", w.status.text())
+        self.session.return_value = ("starting", 0)
+        w.watch_game()
+        self.assertIn("Launcher is open", shown())
+        self.session.return_value = ("running", time.time() - 130)
+        w.watch_game()
+        self.assertIn("Darktide is running", shown())
+        self.assertTrue(any("2 min" in t for t in shown()))
+        # Steam stays around for a moment after the game.
+        self.session.return_value = ("starting", 0)
+        w.watch_game()
+        self.assertIn("Launch modded", shown())
+        self.session.return_value = ("", 0)
+        w.watch_game()
+        self.assertIn("Launch modded", shown())
+        game = [t for k, t in self.activity() if k == "Game"]
+        self.assertEqual(len(game), 3)
+        self.assertTrue(game[2].startswith("Asked Steam to launch Darktide"))
+        self.assertTrue(game[1].startswith("Darktide started"))
+        self.assertIn("Played for 2 min", game[0])
+
+    def test_launch_that_never_arrives(self):
+        w = self.window()
+        w.asked = time.monotonic()
+        w.watch_game()
+        self.assertEqual(w.game_state, "starting")
+        w.asked -= 1000
+        w.watch_game()
+        self.assertEqual(w.game_state, "")
+        self.assertEqual(self.activity()[0][0], "Problems")
+        w.asked = time.monotonic()
+        w.watch_game()
+        w.launch_failed()
+        self.assertEqual(w.game_state, "")
+        self.assertFalse(any("launcher closed" in t for _, t in self.activity()))
+
+    def test_activity_covers_changes(self):
+        w = self.window()
+        seen = lambda: " | ".join(f"{k}: {t}" for k, t in self.activity())
+        w.toggle(["First"], False)
+        w.lib.order.reverse()
+        w.apply()
+        self.assertRegex(
+            seen(), r"Mods: Saved load order   ·   Disabled First Mod   ·   Reordered".replace("   ", " ")
+        )
+        path = self.root / "new.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("New/New.mod", 'return {\n version = "3.1",\n}\n')
+        with patch.object(w, "review_install", return_value=True):
+            w.install([path])
+        self.assertIn("Mods: Installed New · New 3.1", seen())
+        self.assertIn("Backups: Saved backup “Install New”", seen())
+        w.config("limit", 1)
+        with patch.object(w, "confirm", return_value=True):
+            w.remove({"New", "Third"})
+        self.assertIn("Mods: Removed New, Third", seen())
+        self.assertIn("Backups: Deleted the old automatic backup", seen())
+        w.favorite("First")
+        w.set_ignored("First", "Pinned First Mod", pinned=True)
+        w.pref_tab = "Appearance"
+        w.go("Settings")
+        self.click(w, "True black", design.Switch)
+        self.assertIn("Settings: True black: On", seen())
+        w.config("black", False)
+        w.change_accent("#65c9a4")
+        self.assertIn("Settings: Accent colour: Mint", seen())
+        with patch.object(w, "message"):
+            w.fail("Something broke\nbadly")
+        self.assertIn("Problems: Something broke badly", seen())
+        count = len(self.activity())
+        w.hint("Only for now")
+        self.assertEqual(len(self.activity()), count)
+
+    def test_activity_page(self):
+        log = self.cfg / "activity.log"
+        today = time.strftime("%Y-%m-%d")
+        log.write_text(
+            "2026-12-19 23.48.01   Installed FpsDoctor\n"
+            "broken line\n"
+            f"{today} 01:48:01   Launch request sent to Steam\n"
+            + "".join(f"{today} 02:{i % 60:02}:00   [Nexus] Checked {i} items\n" for i in range(200))
+        )
+        w = self.window()
+        w.go("Activity")
+
+        def texts():
+            self.app.processEvents()
+            return [x.text() for x in w.content.findChildren(QLabel) if not x.isHidden()]
+
+        self.assertIn("TODAY", texts())
+        # Activity opens from Game tools, so that stays marked in the sidebar.
+        on = [b.accessibleName() for b in w.rail_buttons if b.objectName() == "railOn"]
+        self.assertEqual(on, ["Game tools"])
+        self.assertIn("Checked 199 items", texts())
+        self.assertNotIn("Installed FpsDoctor", texts())
+        self.click(w, "Show older")
+        self.assertIn("Installed FpsDoctor", texts())
+        self.click(w, "Game")
+        self.assertIn("Launch request sent to Steam", texts())
+        self.assertNotIn("Checked 199 items", texts())
+        w.log("Game", "Happened just now")
+        QTest.qWait(300)
+        self.assertIn("Happened just now", texts())
+        w.search.setText("steam")
+        QTest.qWait(250)
+        self.assertNotIn("Happened just now", texts())
+        w.go("Installed")
+        self.assertEqual((w.log_kind, w.queries.get("Activity")), ("", None))
+
+    def test_log_stays_bounded_and_never_blocks(self):
+        log = self.cfg / "activity.log"
+        log.write_text(
+            "2026-12-19 10:00:00   [Mods] " + "é" * 400_000 + "\n" + "2026-12-19 10:00:00   [Mods] kept\n" * 9
+        )
+        self.l.log("Game", "newest")
+        self.assertLess(log.stat().st_size, 310_000)
+        self.assertEqual(self.activity()[0], ("Game", "newest"))
+        self.assertEqual(len(self.activity()), 10)
+        with patch("pathlib.Path.open", side_effect=OSError):
+            self.l.log("Game", "lost")

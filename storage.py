@@ -162,6 +162,7 @@ def backup(lib, reason="Manual", extras=()):
         extras,
         lib.pref("backup_settings"),
     )
+    lib.log("Backups", f"Saved backup “{reason}”   ·   {path.stat().st_size / 1048576:.1f} MB")
     if reason != "Manual":
         prune(lib)
     return path
@@ -176,6 +177,7 @@ def prune(lib):
         total += f.stat().st_size
         if i and (i >= limit or (size and total > size)):
             f.unlink()
+            lib.log("Backups", f"Deleted the old automatic backup “{f.stem}”")
 
 
 # Each automatic snapshot that can be turned off. Restoring and switching profiles always saves one.
@@ -373,6 +375,7 @@ class Plan:
             if target.is_file():
                 atomic(lib.root / "rules-history" / (stamp() + " " + n), target.read_bytes())
             atomic(target, path.read_bytes())
+            lib.log("Mods", "Installed sorting file " + n)
 
 
 def restore(lib, src, only=None):
@@ -465,3 +468,4 @@ def patch(lib, enable):
         else:
             atomic(bak, old)
         atomic(db, new)
+        lib.log("Game", "Turned mods " + ("on" if enable else "off") + " in the game files")

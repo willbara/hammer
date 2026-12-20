@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 import design as d
@@ -30,9 +30,16 @@ FORMAT = "hammer_settings"
 
 
 class Preferences:
+    limit_timer = None
+
     def config(self, k, v):
         self.lib.config[k] = v
         self.lib.save()
+
+    def set_pref(self, key, value, title, caption):
+        """A change made by the person, which belongs in the activity log."""
+        self.config(key, value)
+        self.log("Settings", f"{title}: {caption}")
 
     def settings_page(self):
         self.search = d.Search(self.queries.get("Settings", ""), "Search settings")
@@ -124,7 +131,7 @@ class Preferences:
         toggle.setAccessibleName(title)
 
         def set_value(on):
-            self.config(key, on)
+            self.set_pref(key, on, title, "On" if on else "Off")
             if changed:
                 changed()
 
@@ -133,7 +140,8 @@ class Preferences:
 
     def pref_choice(self, key, title, description, choices, glyph, changed=None, extra=()):
         def select(v):
-            self.config(key, v)
+            if v != value:
+                self.set_pref(key, v, title, choices[v])
             (changed or self.redraw)()
 
         def options():
@@ -384,6 +392,14 @@ class Preferences:
         limit.setFixedWidth(100)
         limit.setAccessibleName("Automatic backups to keep")
         limit.valueChanged.connect(lambda v: self.config("limit", v))
+        # Holding an arrow passes many values. Only the one it stops at is worth a line in the log.
+        if not self.limit_timer:
+            self.limit_timer = QTimer(self)
+            self.limit_timer.setSingleShot(True)
+            self.limit_timer.timeout.connect(
+                lambda: self.log("Settings", f"Automatic backups to keep: {self.lib.pref('limit')}")
+            )
+        limit.valueChanged.connect(lambda _: self.limit_timer.start(900))
         self.panel(
             "Automatic backups to keep",
             "The oldest are deleted at the next automatic backup. Manual backups stay until you remove them.",
@@ -472,8 +488,9 @@ class Preferences:
 
     def change_accent(self, c):
         if not colour(c):
-            return self.notify("Enter a hex colour such as #FF8138")
-        self.config("accent", c.lower())
+            return self.hint("Enter a hex colour such as #FF8138")
+        if c.lower() != self.lib.pref("accent"):
+            self.set_pref("accent", c.lower(), "Accent colour", PALETTE.get(c.lower(), c.upper()))
         self.redraw()
 
     def export_prefs(self):
@@ -482,7 +499,7 @@ class Preferences:
         )
         if name:
             dump(Path(name), {FORMAT: portable(self.lib.config), "version": VERSION})
-            self.notify("Exported settings to " + Path(name).name)
+            self.notify("Exported Hammer settings to " + name, "Settings")
 
     def import_prefs(self):
         name = self.pick_path("Import settings", str(Path.home()), "Settings (*.json)")
@@ -504,7 +521,8 @@ class Preferences:
             ignored = len(values) - len(usable)
             self.notify(
                 f"Imported {len(usable)} setting{'s' * (len(usable) != 1)}"
-                + (f"   ·   {ignored} not recognised" if ignored else "")
+                + (f"   ·   {ignored} not recognised" if ignored else ""),
+                "Settings",
             )
 
     def reset_prefs(self):
@@ -516,7 +534,7 @@ class Preferences:
             "danger",
         ):
             self.replace_prefs({})
-            self.notify("Settings are back to their defaults")
+            self.notify("Reset Hammer settings to their defaults", "Settings")
 
     def replace_prefs(self, values):
         config = self.lib.config

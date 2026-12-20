@@ -65,13 +65,14 @@ class Account:
         self.api_key = ""
         self.username = ""
         self.login_error = message
+        self.log("Problems", "Nexus login   ·   " + message)
         self.redraw()
 
     def authenticate(self, key="", remember=False, restore=False):
         from online import api
 
         if self.job:
-            return self.notify("Wait for the current request to finish.")
+            return self.hint("Wait for the current request to finish.")
         if not restore and not key.strip():
             self.key_edit.setFocus()
             self.key_hint.setText("Paste your personal key to finish signing in.")
@@ -101,12 +102,13 @@ class Account:
         def done(data):
             self.api_key, self.username, stored, self.premium = data
             self.auth_state = "Logged in"
+            self.log("Nexus", "Logged in to Nexus Mods" + (" with the saved login" if restore else ""))
             self.verifying = False
             if not restore:
                 self.config("remember_key", stored)
             self.redraw()
             if remember and not stored:
-                self.notify("Logged in for this session. The keyring was unavailable.")
+                self.notify("Logged in for this session. The keyring was unavailable.", "Nexus")
             pending = self.pending_updates
             action = self.pending_action
             self.pending_updates = self.pending_action = None
@@ -136,7 +138,8 @@ class Account:
 
     def logout(self):
         if self.job:
-            return self.notify("Wait for the current request to finish.")
+            return self.hint("Wait for the current request to finish.")
+        self.log("Nexus", "Logged out of Nexus Mods")
         self.premium = None
         self.api_key = ""
         self.username = ""
@@ -148,7 +151,7 @@ class Account:
             self.config("remember_key", False)
             self.work(
                 lambda _: keyring("clear"),
-                lambda _: self.notify("Saved Nexus login removed"),
+                lambda _: self.notify("Saved Nexus login removed", "Nexus"),
                 lambda _: self.session_error(
                     "Logged out. The desktop keyring could not remove the saved entry."
                 ),

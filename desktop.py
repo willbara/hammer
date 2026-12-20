@@ -1,6 +1,7 @@
 """Launch host applications without exposing them to the AppImage's bundled Qt."""
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -59,14 +60,47 @@ def relaunch():
 
 
 def game_running():
-    """Wine names each process after its executable."""
-    for path in Path("/proc").glob("[0-9]*/comm"):
+    return game_session()[0] == "running"
+
+
+GAME_ID = "1361210"
+
+
+def game_session():
+    """Return "running", "starting" or "" with the time the game process began.
+
+    Linux shows the name of a program's main thread as the process name, and Darktide renames that thread. The
+    command line keeps the executable. Steam's own process is there from the launcher until everything closed.
+    """
+    waiting = ""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
         try:
-            if path.read_text(errors="replace").strip().casefold() == "darktide.exe":
-                return True
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read(4096).decode(errors="replace").split("\0")[:6]
         except OSError:
             continue
-    return False
+        programs = [re.split(r"[\\/]", a)[-1].casefold() for a in args]
+        if programs[0] == "darktide.exe" or (
+            programs[0].startswith("wine") and "darktide.exe" in programs[1:3]
+        ):
+            return "running", started(pid)
+        if "SteamLaunch" in args and "AppId=" + GAME_ID in args:
+            waiting = "starting"
+    return waiting, 0
+
+
+def started(pid):
+    """When a process began, in seconds since the epoch."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            ticks = int(f.read().rpartition(")")[2].split()[19])
+        with open("/proc/uptime", encoding="utf-8") as f:
+            up = float(f.read().split()[0])
+        return time.time() - up + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return time.time()
 
 
 def nxm_handler():
@@ -85,7 +119,7 @@ def nxm_handler():
     return ""
 
 
-def open_target(window, target, success=None):
+def open_target(window, target, success=None, failed=None):
     """Wait for the desktop opener's exit status without blocking the UI."""
     commands = iter((["xdg-open", target], ["gio", "open", target]))
     env = host_env()
@@ -114,6 +148,9 @@ def open_target(window, target, success=None):
             timer.start()
             return
         timer.deleteLater()
+        if failed:
+            failed()
+        window.log("Problems", "Could not open " + target.split("?")[0])
         window.message(
             "Could not open destination",
             "Check your default applications or copy the address below.\n\n"

@@ -27,6 +27,7 @@ import design as d
 import public
 from account import Account
 from design import box, btn, label, row
+from journal import names
 from library import CORE, NEXUS, VERSION, dump, nxid, release_order
 from nexus_downloads import DOMAIN, Approvals, parse_link, signed
 from thumbs import source
@@ -202,7 +203,7 @@ class Online(Account):
             if self.closing:
                 return QApplication.quit()
             if job.cancelled:
-                self.notify("Cancelled")
+                self.notify("Cancelled the Nexus request", "Nexus")
             elif job.error:
                 if failed:
                     failed(job.error)
@@ -361,6 +362,7 @@ class Online(Account):
             revision = found[2] if found[2] and found[2].isdigit() else ""
             return self.collection(found[1] + (f"/revisions/{revision}" if revision else ""))
         mid, fid, params = parse_link(link)
+        self.log("Nexus", "Received a download link for " + self.lib.title(self.by_id(mid)))
         if not self.need_key():
             self.pending_link = link
             return
@@ -372,7 +374,7 @@ class Online(Account):
         ):
             return
         if self.job:
-            return self.notify("Wait for the current Nexus request to finish.")
+            return self.hint("Wait for the current Nexus request to finish.")
         archives = archives or {}
         if any(
             fid not in archives and not signed(params) and (self.premium is False or params)
@@ -442,6 +444,12 @@ class Online(Account):
                 return Approvals(
                     self, [(n, m, f, {}, info) for n, m, f, params, info in items], str(result)
                 ).run()
+            for title, (_, _, fid, _, _), path in zip(titles, items, result[0]):
+                size = f"   ·   {path.stat().st_size / 1048576:.1f} MB"
+                if fid in archives:
+                    self.log("Nexus", f"Found the download for {title}   ·   {path.name}")
+                else:
+                    self.log("Nexus", "Downloaded " + title + size)
             self.alert("notify_downloads", "Downloads are ready", "Review the installation in Hammer.")
             try:
                 self.install(*result, extras)
@@ -529,20 +537,20 @@ class Online(Account):
 
         self.work(lambda progress: graph(self.api_key, query, args), done)
 
-    def check_updates(self, names=None, automatic=False):
+    def check_updates(self, only=None, automatic=False):
         if not self.api_key:
             self.pending_action = None
-            self.pending_updates = list(names or [])
+            self.pending_updates = list(only or [])
             self.account()
             return
         lib = self.lib
-        targets = names or dict.fromkeys([*CORE, *lib.folders])
+        targets = only or dict.fromkeys([*CORE, *lib.folders])
         mods = {}
         for n in targets:
             info = lib.info(n)
             if nxid(info.get("url")):
                 mods[n] = info
-        if not names and lib.rules:
+        if not only and lib.rules:
             mods["Sorting Rules"] = {"url": NEXUS + "139"}
 
         def run(progress):
@@ -596,7 +604,7 @@ class Online(Account):
             dump(self.lib.root / "metadata.json", self.lib.meta)
             self.lib.latest.update(results)
             dump(self.lib.root / "updates.json", self.lib.latest)
-            if not names and not errors:
+            if not only and not errors:
                 self.config("last_check", time.time())
             if automatic:
                 self.redraw()
@@ -615,17 +623,23 @@ class Online(Account):
                     filter(
                         None,
                         [
-                            f"Checked {len(mods)} item" + "s" * (len(mods) != 1),
+                            ("Automatic check   ·   " if automatic else "")
+                            + f"Checked {len(mods)} item"
+                            + "s" * (len(mods) != 1),
                             f"{updates} update{'s' * (updates != 1)} available"
                             if updates
                             else ""
                             if errors
                             else "Up to date",
                             f"{len(errors)} failed" if errors else "",
+                            names(waiting, 6) if updates else "",
                         ],
                     )
-                )
+                ),
+                "Nexus",
             )
+            for error in errors if automatic else ():  # Otherwise the message below logs them.
+                self.log("Problems", "Update check   ·   " + error)
             if errors and not automatic:
                 self.fail("\n".join(errors[:8]))
 
@@ -633,7 +647,7 @@ class Online(Account):
             # A scheduled check at startup should not interrupt with a panel.
             if "Invalid or expired Nexus" in error:
                 return self.session_error(error)
-            self.notify("Update check failed   ·   " + error)
+            self.notify("Update check failed   ·   " + error, "Problems")
 
         self.work(run, done, quiet if automatic else None)
 
@@ -650,7 +664,7 @@ class Online(Account):
             else:
                 entry.pop(key, None)
         self.write_meta()
-        self.notify(text)
+        self.notify(text, "Mods")
 
     def ignore_actions(self, n):
         """Menu entries that decide whether updates for one mod are offered."""
@@ -702,12 +716,13 @@ class Online(Account):
         if ok:
             version = version.strip()
             if version and not re.fullmatch(r"[vV]?\d[0-9A-Za-z._+-]{0,39}", version):
-                return self.notify("Enter a version such as 26.10.22")
+                return self.hint("Enter a version such as 26.10.22")
             data = self.lib.meta.setdefault(n, {})
             data["version"] = version
             data.pop("timestamp", None)
             data.pop("version_source", None)
             data.pop("version_digest", None)
+            self.log("Mods", f"Set the installed version of {self.lib.title(n)} to {version or 'unknown'}")
             self.write_meta()
 
     def core_panel(self, n, choices=None):
@@ -810,7 +825,7 @@ class Online(Account):
 
         def install():
             if not any(w.isChecked() for w in choices.values()):
-                return self.notify("Select at least one update first.")
+                return self.hint("Select at least one update first.")
             self.batch([self.update_item(n) for n, w in choices.items() if w.isChecked()])
 
         if updates or choices:

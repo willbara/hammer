@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from library import load
+from library import VERSION, load
 from options import accepts
 
 active_scale = 100
@@ -46,6 +46,7 @@ class Presence:
 
     def begin(self, links=False):
         """Show the window in the way the person chose."""
+        self.log("Hammer", "Hammer " + VERSION + " started")
         self.set_tray()
         if links or not self.lib.pref("start_small"):
             self.show()
@@ -118,7 +119,6 @@ class Presence:
             self.summon = False
 
     def after_launch(self):
-        self.notify("Launch request sent to Steam")
         choice = self.lib.pref("after_launch")
         if choice == "stay":
             return

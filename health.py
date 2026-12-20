@@ -2,6 +2,7 @@
 
 import shutil
 import sys
+import time
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
@@ -12,14 +13,20 @@ import desktop
 import storage
 from design import box, btn, label, row
 from finder import Finder, valid
+from journal import names, span
 from library import VERSION, dump, load, nxid
 
 WATCH = 3000
+PATIENCE = 90  # Seconds for Steam to open and start the launcher.
 
 
 class Health:
     def init_health(self):
-        self.game_on = False
+        self.game_state = ""  # starting, running or empty
+        self.game_since = 0
+        self.asked = 0  # When Hammer asked Steam to start the game.
+        self.played = False
+        self.watched = False
         self.mods_lost = False
         self.crash = None
         self.notices = set()
@@ -31,6 +38,7 @@ class Health:
 
     def start_watching(self):
         self.watch_game()
+        self.watched = True
         self.find_crash()
         self.show_banner()
         self.watcher.start()
@@ -40,23 +48,68 @@ class Health:
     def watch_game(self):
         if self.lib.pref("tray") and not self.tray:
             self.set_tray()
-        running = desktop.game_running()
-        if running != self.game_on:
-            self.game_on = running
-            self.show_play()
-            if not running:
-                # The log is finished a moment after the process ends.
-                QTimer.singleShot(1500, self.after_game)
+        self.follow_game(*desktop.game_session())
         lost = self.patch_lost()
         if lost != self.mods_lost:
             self.mods_lost = lost
             self.show_banner()
             if lost:
+                self.log("Problems", "Mods are turned off. A Darktide update usually causes this.")
                 self.alert(
                     "notify_game",
                     "Mods are turned off",
                     "A Darktide update usually causes this. Open Hammer to turn them on.",
                 )
+
+    def follow_game(self, state, since, failed=False):
+        now = time.monotonic()
+        if state:
+            self.asked = 0
+        if state == "running":
+            self.played = True
+            self.game_since = since
+        elif not state:
+            self.played = False
+            if self.asked and now - self.asked < PATIENCE:
+                state = "starting"
+            elif self.asked:
+                self.asked, failed = 0, True
+                self.notify("Steam did not start Darktide. Check Steam for a message.", "Problems")
+        elif self.played:
+            state = ""  # Steam is still cleaning up after the game.
+        before, self.game_state = self.game_state, state
+        pace = 1000 if state == "starting" else WATCH
+        if self.watcher.interval() != pace:
+            self.watcher.setInterval(pace)
+        if state == before:
+            if state:
+                self.status_line.setText(self.game_detail())
+            return
+        self.show_play()
+        if self.tray:
+            self.tray.setToolTip("Hammer" + ("   ·   Darktide is " + state if state else ""))
+        if state == "running":
+            # The game was already there when Hammer opened, so its start is not news.
+            self.log(
+                "Game", "Darktide " + ("started" if self.watched else "is running") + "   ·   " + self.mode()
+            )
+        elif before == "running":
+            self.log("Game", "Darktide closed   ·   Played for " + span(time.time() - self.game_since))
+            # The log is finished a moment after the process ends.
+            QTimer.singleShot(1500, self.after_game)
+        elif before == "starting" and not state and not failed:
+            self.log("Game", "The launcher closed without starting Darktide")
+
+    def mode(self):
+        if not self.lib.patched:
+            return "Vanilla"
+        count = len(self.lib.initial[1])
+        return f"Modded, {count} mod{'s' * (count != 1)} on"
+
+    def game_detail(self):
+        if self.game_state == "starting":
+            return "Waiting for Steam" if self.asked else "Launcher is open"
+        return ("Modded" if self.lib.patched else "Vanilla") + "   ·   " + span(time.time() - self.game_since)
 
     def patch_lost(self):
         """True when the mod patch disappeared without Hammer or the person removing it here."""
@@ -70,8 +123,16 @@ class Health:
     def after_game(self):
         self.find_crash()
         self.show_banner()
-        if self.crash:
+        # A session that ended before writing a log leaves an older crash as the newest one.
+        if self.crash and self.crash.when.timestamp() >= self.game_since:
             name = self.suspect(self.crash)
+            self.log(
+                "Problems",
+                "Darktide crashed"
+                + (
+                    f"   ·   The likely cause is {self.lib.title(name)}" if name else "   ·   No mod is named"
+                ),
+            )
             self.alert(
                 "notify_game",
                 "Darktide crashed",
@@ -171,6 +232,7 @@ class Health:
         self.banners.show()
 
     def keep_vanilla(self):
+        self.log("Game", "Kept mods off")
         self.config("modded", False)
         self.mods_lost = False
         self.show_banner()
@@ -351,7 +413,7 @@ class Health:
         self.lib.enabled -= names
         if self.apply():
             others = len(names) - 1
-            self.notify(
+            self.hint(
                 f"Disabled {self.lib.title(n)}"
                 + (
                     f" and {others} mod{'s' * (others > 1)} that need{'s' * (others == 1)} it"
@@ -378,7 +440,7 @@ class Health:
             return
         count = len(self.lib.enabled)
         if count < 2:
-            return self.notify("Enable at least two mods first")
+            return self.hint("Enable at least two mods first")
         finder = Finder.start(self.lib.order, self.lib.enabled, self.needs())
         if self.confirm(
             "Problem finder",
@@ -398,6 +460,15 @@ class Health:
             return self.undo()
         self.finder = finder
         dump(self.lib.root / "finder.json", finder.state)
+        suspects = names(self.lib.title(n) for n in finder.suspects)
+        self.log(
+            "Mods",
+            "Problem finder   ·   "
+            + {
+                "found": "Found " + suspects,
+                "unclear": "No single mod explains the problem",
+            }.get(finder.phase, f"Test {finder.step} with {len(finder.testing)} mods on"),
+        )
         self.go("Issues")
 
     def finder_answer(self, broken):
@@ -405,13 +476,14 @@ class Health:
             return
         if self.lib.enabled != set(self.finder.testing) & set(self.lib.order):
             self.run_test(self.finder)
-            return self.notify(
+            return self.hint(
                 "The enabled mods had changed, so Hammer set up this test again. Run it once more."
             )
         import copy
 
         finder = Finder(copy.deepcopy(self.finder.state))
         finder.answer(broken)
+        self.log("Mods", "Problem finder   ·   Answered " + ("still broken" if broken else "problem gone"))
         self.run_test(finder)
 
     def stop_finder(self, keep_off=()):
@@ -426,7 +498,10 @@ class Health:
         self.finder = None
         (self.lib.root / "finder.json").unlink(missing_ok=True)
         self.redraw()
-        self.notify("Restored your setup" + (" without the problem mod" if keep_off else ""))
+        self.notify(
+            "Problem finder ended. Restored your setup" + (" without the problem mod." if keep_off else "."),
+            "Mods",
+        )
 
     def finder_section(self):
         self.section("Problem finder")

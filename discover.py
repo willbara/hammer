@@ -189,7 +189,7 @@ class Discover:
     def load_feed(self, feed, more=False):
         """Fetch one sorted page. The text in the search field narrows it on Nexus."""
         if self.job:
-            return self.notify("Wait for the current request to finish.")
+            return self.hint("Wait for the current request to finish.")
         text = self.searched if more else self.queries.get("Browse", "").strip()
         offset = len(self.remote) if more else 0
 
@@ -210,7 +210,7 @@ class Discover:
                     "updated": i.get("updatedAt"),
                 }
             if not remote:
-                return self.notify(f"No results on Nexus for “{text}”" if text else "No results on Nexus")
+                return self.hint(f"No results on Nexus for “{text}”" if text else "No results on Nexus")
             if not more:
                 self.browse_offset = 0
                 self.category = self.filter = ""
@@ -222,7 +222,9 @@ class Discover:
                 self.page = "Browse"
                 self.go("Browse")
 
-        self.work(lambda progress: public.search(feed, text, offset), done, self.notify)
+        self.work(
+            lambda progress: public.search(feed, text, offset), done, lambda e: self.notify(e, "Problems")
+        )
         self.status.setText("Loading from Nexus Mods…")
 
     def online_stats(self, info):

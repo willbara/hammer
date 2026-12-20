@@ -5,8 +5,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -27,6 +28,8 @@ import design as d
 import desktop
 import storage
 from design import box, btn, label, row
+from journal import KINDS, names
+from journal import entries as log_entries
 from library import (
     CORE,
     CUSTOM,
@@ -46,6 +49,8 @@ from library import (
     version_text,
 )
 from nexus_downloads import downloads_dir
+
+LOG_PAGE = 150
 
 
 def entries(text, mod=None):
@@ -207,7 +212,7 @@ class Pages:
         if self.clean() and (p := self.name_dialog("Save a copy")):
             storage.pack(self.lib, p)
             self.redraw()
-            self.notify("Saved " + p.stem)
+            self.notify("Saved profile " + p.stem, "Backups")
 
     def sync_profile(self):
         if not self.clean():
@@ -219,7 +224,7 @@ class Pages:
             return
         storage.pack(self.lib, p)
         self.redraw()
-        self.notify("Synced " + p.stem)
+        self.notify("Synced profile " + p.stem, "Backups")
 
     def switch(self, path):
         if self.job:
@@ -236,7 +241,7 @@ class Pages:
         self.lib.config["profile"] = path.stem
         self.lib.save()
         self.show_page()
-        self.notify("Switched to " + path.stem)
+        self.notify("Switched to profile " + path.stem, "Backups")
 
     def rename(self, p, active):
         if dest := self.name_dialog("Rename profile", p.stem):
@@ -245,6 +250,7 @@ class Pages:
             if active:
                 self.lib.config["profile"] = dest.stem
                 self.lib.save()
+            self.log("Backups", f"Renamed profile {p.stem} to {dest.stem}")
             self.redraw()
 
     def delete_profile(self, path):
@@ -253,6 +259,7 @@ class Pages:
         ):
             path.unlink()
             self.redraw()
+            self.notify("Deleted profile " + path.stem, "Backups")
 
     def export_profile(self, p, active):
         if active and not self.clean():
@@ -268,7 +275,7 @@ class Pages:
                 storage.pack(self.lib, Path(name))
             else:
                 shutil.copyfile(p, name)
-            self.notify("Exported " + p.stem)
+            self.notify(f"Exported profile {p.stem} to {name}", "Backups")
 
     def import_servo(self, p):
         if dest := self.name_dialog("Import Servo profile", "Servo " + p.name):
@@ -291,6 +298,7 @@ class Pages:
                             z.write(p / rel, rel)
                 tmp.rename(dest)
             self.redraw()
+            self.notify(f"Imported Servo profile {p.name} as {dest.stem}", "Backups")
 
     def import_profile(self):
         src = self.pick_path("Import mod profile", str(Path.home()), "ZIP (*.zip)")
@@ -302,6 +310,7 @@ class Pages:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
             self.redraw()
+            self.notify("Imported profile " + dest.stem, "Backups")
 
     def backups_page(self):
         self.title.addWidget(btn("Open folder", lambda: self.open_dir(self.lib.root / "backups"), "folder"))
@@ -348,13 +357,13 @@ class Pages:
         if self.clean():
             storage.backup(self.lib)
             self.show_page()
-            self.notify("Mod snapshot saved")
+            self.hint("Mod snapshot saved")
 
     def delete_backup(self, path):
         if self.confirm("Delete snapshot", f"Permanently delete {path.stem}?", "Delete", "danger"):
             path.unlink(missing_ok=True)
             self.redraw()
-            self.notify("Deleted snapshot " + path.stem)
+            self.notify("Deleted backup " + path.stem, "Backups")
 
     def game_closed(self):
         """Changes made while the game runs are ignored until restart, or overwritten when it exits."""
@@ -388,7 +397,11 @@ class Pages:
                     self.back_settings()
                 atomic(self.lib.settings, settings)
             self.redraw()
-            self.notify("Restored " + (only or path.name))
+            self.notify(
+                f"Restored {only or 'mods'} from {path.stem}"
+                + (" with game settings" if answer == 2 else ""),
+                "Backups",
+            )
 
     def restore_one(self, p):
         with zipfile.ZipFile(p) as z:
@@ -433,7 +446,7 @@ class Pages:
 
     def back_settings(self):
         atomic(self.lib.root / "settings-backups" / (stamp() + ".config"), self.lib.settings.read_bytes())
-        self.notify("Game settings backed up")
+        self.notify("Backed up the game settings", "Backups")
 
     def restore_settings(self):
         f = self.pick_path(
@@ -447,7 +460,7 @@ class Pages:
             if self.lib.settings.exists():
                 self.back_settings()
             atomic(self.lib.settings, Path(f).read_bytes())
-            self.notify("Restored settings")
+            self.notify("Restored game settings from " + Path(f).stem, "Backups")
 
     def mod_settings(self, n=None):
         path = self.lib.settings
@@ -531,6 +544,10 @@ class Pages:
                 atomic(
                     path, (b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b"") + result.encode()
                 )
+                edits = [e[1].split(" / ")[-1] for e in data if changes[e[0]].strip() != e[3]]
+                self.log(
+                    "Settings", f"Changed {self.lib.title(n) if n else 'game'} settings   ·   " + names(edits)
+                )
             dlg.accept()
 
         search.textChanged.connect(find)
@@ -581,6 +598,7 @@ class Pages:
             if before and before.startswith(b"\xef\xbb\xbf"):
                 text = "\ufeff" + text
             atomic(target, text)
+            self.log("Mods" if target.suffix == ".mod" else "Settings", "Edited " + target.name)
             if target.suffix == ".mod":
                 self.lib.keep_version(target.stem)
             dlg.accept()
@@ -644,6 +662,7 @@ class Pages:
                     raise ValueError("Manifest changed. Reopen the editor.")
                 storage.automatic(self.lib, "Manifest")
                 atomic(path, result)
+                self.log("Mods", "Changed the dependency rules of " + self.lib.title(n))
                 self.lib.keep_version(n)
             dlg.accept()
 
@@ -701,11 +720,13 @@ class Pages:
                 .save(str(path), "JPEG", 94)
             ):
                 raise ValueError("Cannot save cover.")
+            self.log("Mods", "Changed the artwork of " + self.lib.title(n))
             self.redraw()
 
     def launch(self, enable):
-        if desktop.game_running():
-            return self.notify("Darktide is already running")
+        self.watch_game()
+        if self.game_state:
+            return self.hint("Darktide is already " + self.game_state)
         if self.lib.pref("sort_launch") and enable:
             self.lib.order = self.lib.sorted_order()
             if self.lib.dirty:
@@ -725,8 +746,17 @@ class Pages:
             try:
                 storage.before_launch(self.lib)
             except (OSError, ValueError) as error:
-                self.notify(f"Launched without a backup   ·   {error}")
-        desktop.open_target(self, "steam://rungameid/1361210", self.after_launch)
+                self.notify(f"Launching without a backup   ·   {error}", "Problems")
+        self.log("Game", "Asked Steam to launch Darktide   ·   " + self.mode())
+        self.asked = time.monotonic()
+        self.follow_game("", 0)
+        desktop.open_target(
+            self, f"steam://rungameid/{desktop.GAME_ID}", self.after_launch, self.launch_failed
+        )
+
+    def launch_failed(self):
+        self.asked = 0
+        self.follow_game("", 0, True)
 
     def change_patch(self, enabled):
         l = self.lib
@@ -750,6 +780,7 @@ class Pages:
         if self.confirm("Autopatcher", f"Rename {p.name} to {dest.name}? Close the game before continuing."):
             p.rename(dest)
             self.redraw()
+            self.notify("Autopatcher " + ("off" if dest.suffix == ".disabled" else "on"), "Game")
 
     def setup_guide(self):
         l = self.lib
@@ -832,7 +863,7 @@ class Pages:
             plan.files["tools/dtkit-patch"] = Path(path)
             plan.install(self.lib, reason="Patcher")
             self.redraw()
-            self.notify("Installed Linux patcher")
+            self.notify("Installed the Linux patch tool", "Game")
 
     def tools_page(self):
         l = self.lib
@@ -931,7 +962,7 @@ class Pages:
         )
         self.panel(
             "Hammer activity",
-            "Installs, updates, backups and launches made here.",
+            "Everything Hammer did, from launches and installs to backups and settings.",
             [btn("View", lambda: self.go("Activity"), "right")],
             "history",
         )
@@ -948,18 +979,74 @@ class Pages:
             dest.mkdir(parents=True)
             for p in paths:
                 shutil.move(p, dest / p.name)
-            self.notify("Caches moved to " + str(dest))
+            self.notify(f"Moved {len(paths)} shader cache files to {dest}", "Game")
 
     def activity_page(self):
-        self.title.addWidget(btn("Open folder", lambda: self.open_dir(self.lib.root), "folder"))
-        self.title.addWidget(btn("Refresh", self.redraw, "refresh"))
-        view = QPlainTextEdit()
-        view.setReadOnly(True)
-        view.setPlainText(
-            "\n".join(reversed(read(self.lib.root / "activity.log").splitlines()))
-            or "No Hammer activity recorded yet."
-        )
-        self.stack.addWidget(view, 1)
+        self.search = d.Search(self.queries.get("Activity", ""), "Search activity")
+        self.search.setFixedWidth(230)
+        self.search.textChanged.connect(self.search_changed)
+        self.title.addWidget(self.search)
+        self.title.addWidget(btn("", lambda: self.open_dir(self.lib.root), "folder", "", "Open log folder"))
+        chips = row(space=7)
+        for kind in ("", *(k for k in KINDS if k != "Hammer")):
+            chip = btn(
+                kind or "All",
+                lambda k=kind: self.filter_activity(k),
+                "",
+                "chipOn" if kind == self.log_kind else "chip",
+            )
+            chip.setMinimumHeight(34)
+            chips.addWidget(chip)
+        chips.addStretch()
+        self.head.addLayout(chips)
+        self.fill_activity()
+
+    def filter_activity(self, kind):
+        self.log_kind, self.log_shown = kind, LOG_PAGE
+        self.show_page()
+
+    def fill_activity(self):
+        """One block per day, newest first."""
+        words = self.queries.get("Activity", "").casefold().split()
+        found = [
+            e
+            for e in log_entries(read(self.lib.root / "activity.log"))
+            if (not self.log_kind or e[2] == self.log_kind)
+            and all(w in f"{e[2]} {e[3]}".casefold() for w in words)
+        ]
+        if not found:
+            self.stack.addSpacing(36)
+            narrowed = words or self.log_kind
+            self.stack.addWidget(label("No matching activity" if narrowed else "No activity yet", "head"))
+        today = datetime.now().astimezone().date()
+        relative = {str(today): "Today", str(today - timedelta(days=1)): "Yesterday"}
+        day = None
+        for date, clock, kind, text in found[: self.log_shown]:
+            if date != day:
+                day = date
+                shown = datetime.fromisoformat(date).strftime(self.lib.pref("date"))
+                self.section(relative.get(date, shown))
+                frame = QWidget()
+                frame.setObjectName("panel")
+                block = box(QVBoxLayout, frame, (16, 5, 16, 5), 0)
+                self.stack.addWidget(frame)
+            else:
+                block.addWidget(d.line())
+            mark = d.glyph(KINDS[kind], "#ff9485" if kind == "Problems" else d.ACCENT, 17)
+            mark.setToolTip(kind)
+            message = label(text.replace("/", "/\u200b"), "", True)
+            message.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            line = box(QHBoxLayout, margin=(0, 9, 0, 9), space=13)
+            line.addWidget(mark, 0, Qt.AlignTop)
+            line.addWidget(message, 1)
+            line.addWidget(label(clock, "muted"), 0, Qt.AlignTop)
+            block.addLayout(line)
+        if len(found) > self.log_shown:
+            self.stack.addLayout(row(None, btn("Show older", self.older_activity, "down"), None))
+
+    def older_activity(self):
+        self.log_shown += LOG_PAGE
+        self.redraw()
 
     def choose_path(self, key):
         if self.job:
@@ -979,6 +1066,8 @@ class Pages:
         if key == "data" and not (Path(s) / DB).exists():
             raise ValueError("Choose the directory containing mod_database.json.")
         self.config(key, s)
+        title = {"game": "Darktide folder", "data": "Catalogue folder", "settings_path": "Game settings file"}
+        self.log("Settings", f"{title[key]}: {s}")
         self.reload()
         if key == "game":
             self.go("Installed" if self.lib.order else "Game tools")
@@ -991,6 +1080,7 @@ class Pages:
         )
         if path or reset:
             self.config("download_dir", path)
+            self.log("Settings", f"Download folder: {path or 'Default'}")
             self.redraw()
 
     def shortcut(self, nxm=False):
@@ -1025,4 +1115,4 @@ class Pages:
                 else ["xdg-mime", "default", "hammer.desktop", "x-scheme-handler/nxm"]
             )
             subprocess.run(cmd, check=True, env=env)
-        self.notify("Launcher saved")
+        self.notify("Registered Hammer for Nexus links" if nxm else "Saved a desktop shortcut", "Settings")

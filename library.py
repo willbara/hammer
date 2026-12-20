@@ -10,9 +10,10 @@ from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
+import journal
 from options import PREFS, accepts
 
-VERSION = "1.8"
+VERSION = "1.9"
 HOME = Path.home()
 SERVO = HOME / ".config/Servo-Modquisitor"
 DATA = HOME / "Downloads/Servo-Modquisitor-2"
@@ -331,6 +332,13 @@ class Library:
     def save(self):
         dump(self.root / "settings.json", self.config)
 
+    listener = None
+
+    def log(self, kind, text):
+        journal.record(self.root, kind, text)
+        if self.listener:
+            self.listener()
+
     def pref(self, key):
         """A preference, or its default when the settings file holds something unusable."""
         value = self.config.get(key)
@@ -601,7 +609,25 @@ class Library:
         if self.raw is not None:
             atomic(self.root / "orders" / (stamp() + ".txt"), self.raw)
         atomic(self.orderfile, self.render(self.order, self.enabled))
+        self.log("Mods", self.describe_changes())
         self.scan()
+
+    def describe_changes(self):
+        """What saving the load order changes."""
+        order, enabled = self.initial
+        on = [self.title(n) for n in self.order if n in self.enabled - enabled]
+        off = [self.title(n) for n in self.order if n in enabled - self.enabled]
+        parts = ["Saved load order"]
+        if on:
+            parts.append("Enabled " + journal.names(on))
+        if off:
+            parts.append("Disabled " + journal.names(off))
+        if order != self.order:
+            moved = [self.title(b) for a, b in zip(order, self.order) if a != b]
+            parts.append(
+                f"Reordered {len(moved)} mods" if len(moved) > 2 else "Reordered " + " and ".join(moved)
+            )
+        return "   ·   ".join(parts)
 
     def edges(self):
         for n, rules in self.constraints.items():

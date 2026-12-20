@@ -2,7 +2,7 @@
 
 A Linux desktop mod manager for Warhammer 40,000 Darktide under Steam and Proton.
 
-[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [Appearance](previews/appearance.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png) · [Updates](previews/updates.png) · [Trending](previews/trending.png) · [Issues](previews/issues.png) · [Command bar](previews/command-bar.png)
+[Installed](previews/installed.png) · [Details](previews/details.png) · [Mod actions](previews/actions.png) · [Compact sidebar](previews/collapsed.png) · [Settings](previews/settings.png) · [Appearance](previews/appearance.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png) · [Updates](previews/updates.png) · [Trending](previews/trending.png) · [Issues](previews/issues.png) · [Activity](previews/activity.png) · [Game running](previews/running.png) · [Command bar](previews/command-bar.png)
 
 ## Start
 
@@ -41,7 +41,9 @@ Search all settings from the top of the page, or open a tab. A preference that h
 
 - **Crashes** in **Issues** reads the game's console logs under Proton and names the first mod in the error trail. The report explains the evidence, and can disable the mod, check it for updates, or copy a summary for the author. It is a strong hint rather than proof. Some engine crashes name no mod.
 - **Problem finder** works for bugs without a clear culprit. It turns part of your mods off, you check the game and answer **Still broken** or **Problem gone**. Eighteen mods take about six tests. Required mods stay on with the mods that need them. Progress survives a restart, and **Stop and restore** brings your setup back. It looks for one mod, and tells you when no single mod explains the problem.
-- While Darktide runs, the launch button shows its status. After a crash, Hammer points to the likely cause. When a game update removes the mod patch, a strip offers to turn mods back on.
+- After you launch, the launch button is replaced by a status: **Starting Darktide…** while Steam and the Fatshark launcher are open, then **Darktide is running** with the play time. It also appears when you start the game from Steam. Hammer does not launch the game a second time while either is shown. If Steam has not responded after 90 seconds, Hammer says so and the button returns.
+- **Game tools → Hammer activity** lists what Hammer did, newest first: launches with play time, crashes, installs, updates, removals, mods turned on or off, load order, Nexus downloads and update checks, backups, profiles, changed settings and every problem. Filter by kind or search it. The plain text is in `activity.log` in Hammer's data folder, and the oldest half is dropped above 600 KB. Browsing, account names, keys and download links are not recorded.
+- After a crash, Hammer points to the likely cause. When a game update removes the mod patch, a strip offers to turn mods back on.
 - Desktop notifications cover updates, finished downloads and crashes while Hammer is in the background. They use `notify-send`, and each kind can be turned off in **Settings → General**. Daily and weekly update checks also run while Hammer stays open.
 
 ## Profiles and recovery
@@ -105,6 +107,6 @@ The self-test probes the system KDE opener with `--version` when available, visi
 
 ## Scope
 
-Icons are from [Lucide](https://lucide.dev) under the ISC licence, included in `assets/LUCIDE-LICENSE`. The Hammer activity log is in **Game tools**.
+Icons are from [Lucide](https://lucide.dev) under the ISC licence, included in `assets/LUCIDE-LICENSE`.
 
 The app interface is English. Local catalogue data supports the supplied translations. Hammer uses a dark theme with adjustable accent colours, its own sorting and backup logic, and API-key authentication. Exact Servo sorting ties, theme and translation options, browser OAuth, self-updates and custom collection installation logic are outside this build. Use trusted mods and loader binaries only. Linked directories and special archive entries are rejected. Extraction is limited to fewer than 50,000 entries and 2 GiB of expanded files per archive.
