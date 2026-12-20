@@ -1,4 +1,6 @@
 """Darktide library model. Scanning never writes to the game or Servo."""
+
+import itertools
 import json
 import os
 import re
@@ -12,285 +14,473 @@ DATA = HOME / "Downloads/Servo-Modquisitor-2"
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
 ORDER = "mod_load_order.txt"
-SYSTEM = {"base","dmf"}
+SYSTEM = {"base", "dmf"}
 RULES = "mandatory_obsolete_incompatible_dependencies.json"
 DB = "mod_database.json"
 CUSTOM = "english_sort_order.txt"
 NEXUS = "https://www.nexusmods.com/warhammer40kdarktide/mods/"
 PATCH = "9ba626afa44a3aa3.patch_999"
-GLOBAL = ["binaries/mod_loader","bundle/"+PATCH,"tools/dtkit-patch","tools/dtkit-patch.exe",
-          "toggle_darktide_mods.bat","handle_darktide_mods.sh","toggle_dt_mod_autopatch.cmd",
-          "binaries/_dt_mod_autopatch.dll","binaries/plugins/_dt_mod_autopatch.dll"]
-def read(path,default=""):
-    try: return Path(path).read_text("utf-8-sig",errors="replace")
-    except OSError: return default
+GLOBAL = [
+    "binaries/mod_loader",
+    "bundle/" + PATCH,
+    "tools/dtkit-patch",
+    "tools/dtkit-patch.exe",
+    "toggle_darktide_mods.bat",
+    "handle_darktide_mods.sh",
+    "toggle_dt_mod_autopatch.cmd",
+    "binaries/_dt_mod_autopatch.dll",
+    "binaries/plugins/_dt_mod_autopatch.dll",
+]
+
+
+def read(path, default=""):
+    try:
+        return Path(path).read_text("utf-8-sig", errors="replace")
+    except OSError:
+        return default
+
 
 def load(path):
     try:
-        obj=json.loads(read(path))
-        if isinstance(obj,dict): return obj
-    except ValueError: pass
+        obj = json.loads(read(path))
+        if isinstance(obj, dict):
+            return obj
+    except ValueError:
+        pass
     return {}
 
+
 def atomic(path, data):
-    path.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
-        tmp=Path(f.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
         try:
-            f.write(data if isinstance(data,bytes) else data.encode())
+            f.write(data if isinstance(data, bytes) else data.encode())
             f.flush()
             os.fsync(f.fileno())
-            if path.is_file(): tmp.chmod(path.stat().st_mode & 0o777)
+            if path.is_file():
+                tmp.chmod(path.stat().st_mode & 0o777)
             tmp.replace(path)
-        finally: tmp.unlink(missing_ok=True)
+        finally:
+            tmp.unlink(missing_ok=True)
 
-def dump(path,obj): atomic(path,json.dumps(obj,ensure_ascii=False,indent=2)+"\n")
+
+def dump(path, obj):
+    atomic(path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+
 
 def valid(name):
-    return bool(name and name.lower()!=ORDER and name==name.strip() and len(name)<=190 and not name.startswith((".","#","--"))
-                and not re.search(r'[\\/:*?"<>|\x00-\x1f]',name))
+    return bool(
+        name
+        and name.lower() != ORDER
+        and name == name.strip()
+        and len(name) <= 190
+        and not name.startswith((".", "#", "--"))
+        and not re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
+    )
+
 
 def detect():
-    candidates=[load(SERVO/"config.json").get("game_root","")]
-    for steam in [HOME/".local/share/Steam",HOME/".steam/steam",HOME/".var/app/com.valvesoftware.Steam/.local/share/Steam"]:
-        libs=[steam,*map(Path,re.findall(r'"path"\s+"([^"]+)"',read(steam/"steamapps/libraryfolders.vdf")))]
-        candidates.extend(p/"steamapps/common"/GAME for p in libs)
-    candidates += list(Path("/mnt").glob("*/Steam*/steamapps/common/"+GAME))
-    return next((str(p) for p in candidates if p and (Path(p)/"binaries/Darktide.exe").exists()),"")
+    candidates = [load(SERVO / "config.json").get("game_root", "")]
+    for steam in [
+        HOME / ".local/share/Steam",
+        HOME / ".steam/steam",
+        HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    ]:
+        libs = [
+            steam,
+            *map(Path, re.findall(r'"path"\s+"([^"]+)"', read(steam / "steamapps/libraryfolders.vdf"))),
+        ]
+        candidates.extend(p / "steamapps/common" / GAME for p in libs)
+    candidates += list(Path("/mnt").glob("*/Steam*/steamapps/common/" + GAME))
+    return next((str(p) for p in candidates if p and (Path(p) / "binaries/Darktide.exe").exists()), "")
+
 
 def pretty(name):
-    if name=="DragonVox": return name
-    return re.sub(r'(?<=[a-z])(?=[A-Z])',' ',name.replace('_',' ')).title()
+    if name == "DragonVox":
+        return name
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.replace("_", " ")).title()
 
-def local(d,language):
-    return (d.get(language) or d.get("en","")) if isinstance(d,dict) else d or ""
+
+def local(d, language):
+    return (d.get(language) or d.get("en", "")) if isinstance(d, dict) else d or ""
+
 
 def nxid(url):
-    m=re.search(r'/warhammer40kdarktide/mods/(\d+)',url or "")
+    m = re.search(r"/warhammer40kdarktide/mods/(\d+)", url or "")
     return int(m[1]) if m else 0
 
-def validate_rules(filename,obj):
-    def strings(val): return isinstance(val,list) and all(isinstance(s,str) for s in val)
-    fields={DB:{"mod_database":("folder",)}, RULES:{"incompatible_pairs":("mod1","mod2"),"dependencies":("required","dependents"),"load_order":("before","after")}}
-    if not isinstance(obj,dict): raise ValueError("Expected a JSON object")
-    for k,keys in fields[filename].items():
-        if not isinstance(obj.get(k),list): raise ValueError("Missing list "+k)
+
+def validate_rules(filename, obj):
+    def strings(val):
+        return isinstance(val, list) and all(isinstance(s, str) for s in val)
+
+    fields = {
+        DB: {"mod_database": ("folder",)},
+        RULES: {
+            "incompatible_pairs": ("mod1", "mod2"),
+            "dependencies": ("required", "dependents"),
+            "load_order": ("before", "after"),
+        },
+    }
+    if not isinstance(obj, dict):
+        raise TypeError("Expected a JSON object")
+    for k, keys in fields[filename].items():
+        if not isinstance(obj.get(k), list):
+            raise TypeError("Missing list " + k)
         for entry in obj[k]:
-            if not isinstance(entry,dict) or not all((strings if key in ('dependents','after') else lambda x:isinstance(x,str))(entry.get(key)) for key in keys):
+            if not isinstance(entry, dict) or not all(
+                (strings if key in ("dependents", "after") else lambda x: isinstance(x, str))(entry.get(key))
+                for key in keys
+            ):
                 raise ValueError(f"Invalid entry in {k}")
-            if filename==DB:
-                for key in ('name','description','note','category','author','url','source_code_url','nexus_picture_url','nexus_file_pattern'):
-                    v=entry.get(key,'')
-                    if not (isinstance(v,str) or isinstance(v,dict) and all(isinstance(s,str) for s in v.values())): raise ValueError(f"Invalid {key}")
-    if filename==RULES and not all(strings(obj.get(k)) for k in ('mandatory_order','obsolete_mods')): raise ValueError("Invalid order or obsolete list")
+            if filename == DB:
+                for key in (
+                    "name",
+                    "description",
+                    "note",
+                    "category",
+                    "author",
+                    "url",
+                    "source_code_url",
+                    "nexus_picture_url",
+                    "nexus_file_pattern",
+                ):
+                    v = entry.get(key, "")
+                    if not (
+                        isinstance(v, str)
+                        or isinstance(v, dict)
+                        and all(isinstance(s, str) for s in v.values())
+                    ):
+                        raise ValueError(f"Invalid {key}")
+    if filename == RULES and not all(strings(obj.get(k)) for k in ("mandatory_order", "obsolete_mods")):
+        raise ValueError("Invalid order or obsolete list")
+
 
 @dataclass
 class Issue:
     kind: str
     name: str
     message: str
-    target: str=""
-    url: str=""
+    target: str = ""
+    url: str = ""
+
 
 class Library:
-    def __init__(self,root=ROOT,game=None,data=None):
-        self.root=Path(root)
-        self.config=load(self.root/"settings.json")
-        self.meta=load(self.root/"metadata.json")
-        self.latest=load(self.root/"updates.json")
-        self.data=Path(data or self.config.get("data") or DATA)
-        self.game=Path(game or self.config.get("game") or detect() or self.root/"unconfigured")
-        self.mods=self.game/"mods"
-        self.orderfile=self.mods/ORDER
-        self.settings=Path(self.config.get('settings_path') or self.game.parent.parent/"compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/user_settings.config")
-        self.catalog={}
-        self.lang=self.config.get("language","en")
-        self.errors=[]
-        for filename in (DB,RULES):
-            obj=load(self.source(filename))
+    def __init__(self, root=ROOT, game=None, data=None):
+        self.root = Path(root)
+        self.config = load(self.root / "settings.json")
+        self.meta = load(self.root / "metadata.json")
+        self.latest = load(self.root / "updates.json")
+        self.data = Path(data or self.config.get("data") or DATA)
+        self.game = Path(game or self.config.get("game") or detect() or self.root / "unconfigured")
+        self.mods = self.game / "mods"
+        self.orderfile = self.mods / ORDER
+        self.settings = Path(
+            self.config.get("settings_path")
+            or self.game.parent.parent
+            / "compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/user_settings.config"
+        )
+        self.catalog = {}
+        self.lang = self.config.get("language", "en")
+        self.errors = []
+        for filename in (DB, RULES):
+            obj = load(self.source(filename))
             if obj:
-                try: validate_rules(filename,obj)
-                except ValueError as e:
+                try:
+                    validate_rules(filename, obj)
+                except (TypeError, ValueError) as e:
                     self.errors.append(f"{filename} • {e}")
-                    obj={}
-            if filename==DB:
-                self.dbversion=obj.get('version','—')
-                for entry in obj.get("mod_database",[]):
-                    self.catalog[entry['folder']]={k:local(v,self.lang) for k,v in entry.items()}
-            else: self.rules=obj
-        self.custom=[s.strip() for s in read(self.source(CUSTOM)).splitlines() if valid(s.strip())]
-        self.versions=load(self.root/"imported-versions.json")
-        servo_profile=load(SERVO/"config.json").get("active_profile","Default")
+                    obj = {}
+            if filename == DB:
+                self.dbversion = obj.get("version", "—")
+                for entry in obj.get("mod_database", []):
+                    self.catalog[entry["folder"]] = {k: local(v, self.lang) for k, v in entry.items()}
+            else:
+                self.rules = obj
+        self.custom = [s.strip() for s in read(self.source(CUSTOM)).splitlines() if valid(s.strip())]
+        self.versions = load(self.root / "imported-versions.json")
+        servo_profile = load(SERVO / "config.json").get("active_profile", "Default")
         if valid(servo_profile):
-            for path in [SERVO,SERVO/"profiles"/servo_profile]:
-                for item in load(path/"nexus_versions.json").values():
-                    if isinstance(item,dict): self.versions[item.get("folder")]=item
+            for path in [SERVO, SERVO / "profiles" / servo_profile]:
+                for item in load(path / "nexus_versions.json").values():
+                    if isinstance(item, dict):
+                        self.versions[item.get("folder")] = item
         self.scan()
 
-    def source(self,file):
-        own=self.root/"rules"/file
-        if own.is_file():return own
-        if (self.data/file).is_file():return self.data/file
-        return self.root/"imported"/file
+    def source(self, file):
+        own = self.root / "rules" / file
+        if own.is_file():
+            return own
+        if (self.data / file).is_file():
+            return self.data / file
+        return self.root / "imported" / file
+
     def remember_catalogue(self):
         # A private fallback survives moving the original download directory.
-        if self.errors:return
-        for filename in (DB,RULES,CUSTOM):
-            src=self.data/filename
-            dest=self.root/"imported"/filename
-            if src.is_file() and (not dest.is_file() or src.stat().st_mtime>dest.stat().st_mtime):
-                atomic(dest,src.read_bytes())
-        if self.versions:dump(self.root/"imported-versions.json",self.versions)
+        if self.errors:
+            return
+        for filename in (DB, RULES, CUSTOM):
+            src = self.data / filename
+            dest = self.root / "imported" / filename
+            if src.is_file() and (not dest.is_file() or src.stat().st_mtime > dest.stat().st_mtime):
+                atomic(dest, src.read_bytes())
+        if self.versions:
+            dump(self.root / "imported-versions.json", self.versions)
         if self.ready and not self.config.get("game"):
-            self.config["game"]=str(self.game)
+            self.config["game"] = str(self.game)
             self.save()
 
-    def save(self): dump(self.root/"settings.json",self.config)
-    def info(self,n):
-        info=dict(self.catalog.get(n,{}),**self.meta.get(n,{}))
-        if info.get('url') and info.get('url')!=self.catalog.get(n,{}).get('url') and 'nexus_picture_url' not in self.meta.get(n,{}):
-            info.pop("nexus_picture_url",None)
+    def save(self):
+        dump(self.root / "settings.json", self.config)
+
+    def info(self, n):
+        info = dict(self.catalog.get(n, {}), **self.meta.get(n, {}))
+        if not info.get("url") and n in self.links and "url" not in self.meta.get(n, {}):
+            info["url"] = self.links[n]
+        if (
+            info.get("url")
+            and info.get("url") != self.catalog.get(n, {}).get("url")
+            and "nexus_picture_url" not in self.meta.get(n, {})
+        ):
+            info.pop("nexus_picture_url", None)
         return info
-    def title(self,n):
+
+    def title(self, n):
         return self.info(n).get("name") or pretty(n)
-    def category(self,n):
-        return self.info(n).get("category") or {"funny_hats":"Cosmetics","prism_paws":"Visuals","universal_ambience":"Visuals","DragonVox":"Audio","ShockTrooperAllWeapons":"Gameplay"}.get(n,"Local")
-    def version(self,n):
-        return self.meta.get(n,{}).get("version") or self.declared.get(n) or self.versions.get(n,{}).get("version","")
-    def update(self,n):
-        item=self.latest.get(n,{})
-        v=self.version(n)
-        if not item or item.get("ambiguous") or not v or item.get('version')==v: return False
-        old=self.meta.get(n,{}).get("timestamp",self.versions.get(n,{}).get("timestamp",0))
-        if old and not self.declared.get(n): return item.get("uploaded_timestamp",0)>old
-        a,b=[tuple(map(int,re.findall(r'\d+',s))) for s in (item.get("version",""),v)]
-        return a>b
+
+    def category(self, n):
+        return self.info(n).get("category") or {
+            "funny_hats": "Cosmetics",
+            "prism_paws": "Visuals",
+            "universal_ambience": "Visuals",
+            "DragonVox": "Audio",
+            "ShockTrooperAllWeapons": "Gameplay",
+        }.get(n, "Local")
+
+    def version(self, n):
+        return (
+            self.meta.get(n, {}).get("version")
+            or self.declared.get(n)
+            or self.versions.get(n, {}).get("version", "")
+        )
+
+    def update(self, n):
+        item = self.latest.get(n, {})
+        v = self.version(n)
+        if not item or item.get("ambiguous") or not v or item.get("version") == v:
+            return False
+        old = self.meta.get(n, {}).get("timestamp", self.versions.get(n, {}).get("timestamp", 0))
+        if old and not self.declared.get(n):
+            return item.get("uploaded_timestamp", 0) > old
+        a, b = [tuple(map(int, re.findall(r"\d+", s))) for s in (item.get("version", ""), v)]
+        return a > b
+
     @property
-    def ready(self): return (self.game/"binaries/Darktide.exe").is_file()
+    def ready(self):
+        return (self.game / "binaries/Darktide.exe").is_file()
+
     @property
-    def dirty(self): return self.initial!=(self.order,self.enabled)
+    def dirty(self):
+        return self.initial != (self.order, self.enabled)
+
     @property
-    def aml(self): return any(n.lower() in ("aml","aml_base","auto_mod_loading") for n in self.folders) or any((self.mods/"base").glob("*auto*load*")) or "aml_hook_load_order" in read(self.mods/"base/mod_manager.lua")
+    def aml(self):
+        return (
+            any(n.lower() in ("aml", "aml_base", "auto_mod_loading") for n in self.folders)
+            or any((self.mods / "base").glob("*auto*load*"))
+            or "aml_hook_load_order" in read(self.mods / "base/mod_manager.lua")
+        )
+
     @property
     def patched(self):
-        db=self.game/"bundle/bundle_database.data"
+        db = self.game / "bundle/bundle_database.data"
         return db.is_file() and PATCH.encode() in db.read_bytes()
+
     def scan(self):
-        self.folders={}
-        self.broken={}
+        self.folders = {}
+        self.broken = {}
         from manifest import parse
-        self.constraints={}
-        self.declared={}
-        self.problems=[]
-        self.order=[]
-        self.enabled=set()
-        self.lines=[]
+
+        self.constraints = {}
+        self.declared = {}
+        self.links = {}
+        self.problems = []
+        self.order = []
+        self.enabled = set()
+        self.lines = []
         if self.mods.is_dir():
-            for p in sorted(self.mods.iterdir(),key=lambda p:p.name.casefold()):
-                n=p.name
-                if not p.is_dir() or n.startswith('.'): continue
+            for p in sorted(self.mods.iterdir(), key=lambda p: p.name.casefold()):
+                n = p.name
+                if not p.is_dir() or n.startswith("."):
+                    continue
                 if p.is_symlink() or not valid(n):
-                    self.problems.append(Issue("Unmanaged",n,"Linked or unsupported folder. Inspect it manually."))
+                    self.problems.append(
+                        Issue("Unmanaged", n, "Linked or unsupported folder. Inspect it manually.")
+                    )
                     continue
-                f=p/(n+".mod")
+                f = p / (n + ".mod")
                 if not f.is_file():
-                    files=list(p.glob("*.mod")) or list(p.glob("*/*.mod"))
-                    target=files[0].stem if len(files)==1 and valid(files[0].stem) else ""
-                    self.broken[n]=target
-                    self.problems.append(Issue("Folder",n,"Expected "+n+".mod"+(f" • Found {target}.mod" if target else ""),target))
+                    files = list(p.glob("*.mod")) or list(p.glob("*/*.mod"))
+                    target = files[0].stem if len(files) == 1 and valid(files[0].stem) else ""
+                    self.broken[n] = target
+                    self.problems.append(
+                        Issue(
+                            "Folder",
+                            n,
+                            "Expected " + n + ".mod" + (f" • Found {target}.mod" if target else ""),
+                            target,
+                        )
+                    )
                     continue
-                self.folders[n]=p
-                manifest=read(f)
-                if parsed:=parse(manifest):self.constraints[n]=parsed
-                v=re.search(r'''(?im)^\s*version\s*=\s*["']([^"']+)''',manifest)
-                if v: self.declared[n]=v[1]
-        self.raw=self.orderfile.read_bytes() if self.orderfile.exists() else None
-        self.saved_dirs=set(self.folders)
-        seen=set()
-        for line in (self.raw or b"").decode("utf-8-sig","replace").splitlines():
-            s=line.strip()
-            on=not s.startswith("--")
-            n=(s if on else s[2:]).split("--")[0].strip()
+                self.folders[n] = p
+                manifest = read(f)
+                if mid := nxid(manifest):
+                    self.links[n] = NEXUS + str(mid)
+                if parsed := parse(manifest):
+                    self.constraints[n] = parsed
+                v = re.search(r"""(?im)^\s*version\s*=\s*["']([^"']+)""", manifest)
+                if v:
+                    self.declared[n] = v[1]
+        self.raw = self.orderfile.read_bytes() if self.orderfile.exists() else None
+        self.saved_dirs = set(self.folders)
+        seen = set()
+        for line in (self.raw or b"").decode("utf-8-sig", "replace").splitlines():
+            s = line.strip()
+            on = not s.startswith("--")
+            n = (s if on else s[2:]).split("--")[0].strip()
             if not valid(n) or (not on and n not in self.folders and n not in self.broken):
                 self.lines.append(line)
                 continue
             if n.lower() in SYSTEM or n in seen:
-                self.problems.append(Issue("Order",n,"System or duplicate entry. Apply a clean order to omit it."))
+                self.problems.append(
+                    Issue("Order", n, "System or duplicate entry. Apply a clean order to omit it.")
+                )
                 continue
             seen.add(n)
             if n not in self.folders:
-                self.problems.append(Issue("Missing",n,"No matching installed folder. Apply a clean order to omit it."))
+                self.problems.append(
+                    Issue("Missing", n, "No matching installed folder. Apply a clean order to omit it.")
+                )
                 continue
             self.order.append(n)
             self.lines.append(None)
-            if on: self.enabled.add(n)
+            if on:
+                self.enabled.add(n)
         self.order.extend(n for n in self.folders if n.lower() not in SYSTEM and n not in seen)
-        self.initial=(self.order.copy(),self.enabled.copy())
+        self.initial = (self.order.copy(), self.enabled.copy())
 
     def check(self):
-        if not self.ready: raise ValueError("Choose the Darktide game folder in Settings first.")
-        if self.mods.is_symlink() or self.orderfile.is_symlink(): raise ValueError("Linked mods folder or load order. Choose a regular installation.")
-        if (self.orderfile.read_bytes() if self.orderfile.exists() else None)!=self.raw:
+        if not self.ready:
+            raise ValueError("Choose the Darktide game folder in Settings first.")
+        if self.mods.is_symlink() or self.orderfile.is_symlink():
+            raise ValueError("Linked mods folder or load order. Choose a regular installation.")
+        if (self.orderfile.read_bytes() if self.orderfile.exists() else None) != self.raw:
             raise ValueError("Load order changed outside Hammer. Refresh to review it before writing.")
-        current={p.name for p in self.mods.iterdir() if not p.is_symlink() and (p/(p.name+".mod")).is_file()} if self.mods.exists() else set()
-        if current!=self.saved_dirs: raise ValueError("Installed folders changed. Refresh and try again.")
-    def render(self,order,enabled):
-        if len(set(order))!=len(order) or any(not valid(n) or n.lower() in SYSTEM for n in order): raise ValueError("Invalid load order")
-        values=iter([("" if n in enabled else "-- ")+n for n in order])
-        lines=[next(values,"") if s is None else s for s in self.lines]
+        current = (
+            {p.name for p in self.mods.iterdir() if not p.is_symlink() and (p / (p.name + ".mod")).is_file()}
+            if self.mods.exists()
+            else set()
+        )
+        if current != self.saved_dirs:
+            raise ValueError("Installed folders changed. Refresh and try again.")
+
+    def render(self, order, enabled):
+        if len(set(order)) != len(order) or any(not valid(n) or n.lower() in SYSTEM for n in order):
+            raise ValueError("Invalid load order")
+        values = iter([("" if n in enabled else "-- ") + n for n in order])
+        lines = [next(values, "") if s is None else s for s in self.lines]
         lines.extend(values)
-        return ("\r\n" if b"\r\n" in (self.raw or b"") else "\n").join(lines+[""])
+        return ("\r\n" if b"\r\n" in (self.raw or b"") else "\n").join(lines + [""])
+
     def apply(self):
         self.check()
-        if set(self.order)!=self.saved_dirs-SYSTEM: raise ValueError("Order does not match installed folders.")
-        if self.raw is not None: atomic(self.root/"orders"/(stamp()+".txt"),self.raw)
-        atomic(self.orderfile,self.render(self.order,self.enabled))
+        if set(self.order) != self.saved_dirs - SYSTEM:
+            raise ValueError("Order does not match installed folders.")
+        if self.raw is not None:
+            atomic(self.root / "orders" / (stamp() + ".txt"), self.raw)
+        atomic(self.orderfile, self.render(self.order, self.enabled))
         self.scan()
+
     def edges(self):
-        for n,rules in self.constraints.items():
-            for a in rules.get("require",[]): yield a,n,self.info(a).get("url","")
-            for a in rules.get("load_after",[]): yield a,n,None
-            for b in rules.get("load_before",[]): yield n,b,None
-        for dep in self.rules.get("dependencies",[]):
-            for n in dep["dependents"]: yield dep["required"],n,dep.get("url","")
-        for pair in self.rules.get("load_order",[]):
-            for n in pair['after']: yield pair["before"],n,None
-        mandatory=[n for n in self.rules.get("mandatory_order",[]) if n in self.order]
-        for a,b in zip(mandatory,mandatory[1:]): yield a,b,None
+        for n, rules in self.constraints.items():
+            for a in rules.get("require", []):
+                yield a, n, self.info(a).get("url", "")
+            for a in rules.get("load_after", []):
+                yield a, n, None
+            for b in rules.get("load_before", []):
+                yield n, b, None
+        for dep in self.rules.get("dependencies", []):
+            for n in dep["dependents"]:
+                yield dep["required"], n, dep.get("url", "")
+        for pair in self.rules.get("load_order", []):
+            for n in pair["after"]:
+                yield pair["before"], n, None
+        mandatory = [n for n in self.rules.get("mandatory_order", []) if n in self.order]
+        for a, b in itertools.pairwise(mandatory):
+            yield a, b, None
+
     def sorted_order(self):
-        priority=self.rules.get("mandatory_order",[])+self.custom
-        rank={n:i for i,n in reversed(list(enumerate(priority)))}
-        todo=sorted(self.order,key=lambda n:rank.get(n,len(priority)))
-        pred={n:set() for n in todo}
-        for a,b,_ in self.edges():
-            if a in pred and b in pred: pred[b].add(a)
-        result=[]
+        priority = self.rules.get("mandatory_order", []) + self.custom
+        rank = {n: i for i, n in reversed(list(enumerate(priority)))}
+        todo = sorted(self.order, key=lambda n: rank.get(n, len(priority)))
+        pred = {n: set() for n in todo}
+        for a, b, _ in self.edges():
+            if a in pred and b in pred:
+                pred[b].add(a)
+        result = []
         while todo:
-            n=next((x for x in todo if not pred[x].intersection(todo)),None)
-            if not n: raise ValueError("Circular sorting rules involving "+", ".join(todo))
+            n = next((x for x in todo if not pred[x].intersection(todo)), None)
+            if not n:
+                raise ValueError("Circular sorting rules involving " + ", ".join(todo))
             result.append(n)
             todo.remove(n)
         return result
+
     def issues(self):
-        issues=self.problems.copy()
-        if self.aml: issues.append(Issue("AML","AML_base","Auto Mod Loading can override the order. Edit individual .mod files in Installed."))
+        issues = self.problems.copy()
+        if self.aml:
+            issues.append(
+                Issue(
+                    "AML",
+                    "AML_base",
+                    "Auto Mod Loading can override the order. Edit individual .mod files in Installed.",
+                )
+            )
         for n in SYSTEM:
-            if n not in self.folders: issues.append(Issue("Core",n,"Install the required component in Game tools."))
-        for n in self.rules.get("obsolete_mods",[]):
-            if n in self.folders: issues.append(Issue("Obsolete",n,"Flagged by the local rules. Check for a maintained version."))
-        for i in self.rules.get("incompatible_pairs",[]):
-            a,b=i["mod1"],i["mod2"]
-            if {a,b}<=self.enabled:
-                issues.append(Issue("Conflict",a,local(i.get("desc"),self.lang) or f"Overlaps with {self.title(b)}. Choose one.",b))
-        for a,b,url in self.edges():
-            if b not in self.enabled: continue
+            if n not in self.folders:
+                issues.append(Issue("Core", n, "Install the required component in Game tools."))
+        for n in self.rules.get("obsolete_mods", []):
+            if n in self.folders:
+                issues.append(
+                    Issue("Obsolete", n, "Flagged by the local rules. Check for a maintained version.")
+                )
+        for i in self.rules.get("incompatible_pairs", []):
+            a, b = i["mod1"], i["mod2"]
+            if {a, b} <= self.enabled:
+                issues.append(
+                    Issue(
+                        "Conflict",
+                        a,
+                        local(i.get("desc"), self.lang) or f"Overlaps with {self.title(b)}. Choose one.",
+                        b,
+                    )
+                )
+        for a, b, url in self.edges():
+            if b not in self.enabled:
+                continue
             if a not in self.enabled and url is not None and a not in SYSTEM:
-                issues.append(Issue("Dependency",b,"Requires "+self.title(a),a,url))
-            elif a in self.enabled and self.order.index(a)>self.order.index(b):
-                issues.append(Issue("Priority",b,"Load after "+self.title(a),a))
-        if not self.rules: issues.append(Issue("Rules","","Select the Servo data folder in Settings to enable compatibility checks."))
-        return list({(i.kind,i.name,i.target):i for i in issues}.values())
+                issues.append(Issue("Dependency", b, "Requires " + self.title(a), a, url))
+            elif a in self.enabled and self.order.index(a) > self.order.index(b):
+                issues.append(Issue("Priority", b, "Load after " + self.title(a), a))
+        if not self.rules:
+            issues.append(
+                Issue("Rules", "", "Select the Servo data folder in Settings to enable compatibility checks.")
+            )
+        return list({(i.kind, i.name, i.target): i for i in issues}.values())
+
 
 def stamp():
     from datetime import datetime
-    return datetime.now().strftime("%Y-%m-%d %H.%M.%S.%f")
+
+    return datetime.now().astimezone().strftime("%Y-%m-%d %H.%M.%S.%f")

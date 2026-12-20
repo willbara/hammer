@@ -1,4 +1,5 @@
 """Bounded archive extraction, file transactions, profiles and recovery."""
+
 import ctypes as ct
 import json
 import os
@@ -10,248 +11,348 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from library import (ORDER, GLOBAL, DB, RULES, CUSTOM, SYSTEM, atomic, read, stamp,
-                     valid, validate_rules, dump)
+from library import CUSTOM, DB, GLOBAL, ORDER, RULES, SYSTEM, atomic, dump, read, stamp, valid, validate_rules
 
-MAX_BYTES=2*1024**3
-MAX_FILES=50000
+MAX_BYTES = 2 * 1024**3
+MAX_FILES = 50000
 
-def destination(root,name):
-    parts=name.replace("\\","/").rstrip("/").split("/")
-    while parts and parts[0]==".": parts.pop(0)
-    if not parts or any(x in ("",".","..") or ":" in x or "\x00" in x for x in parts):
-        raise ValueError("Unsafe archive path: "+name)
+
+def destination(root, name):
+    parts = name.replace("\\", "/").rstrip("/").split("/")
+    while parts and parts[0] == ".":
+        parts.pop(0)
+    if not parts or any(x in ("", ".", "..") or ":" in x or "\x00" in x for x in parts):
+        raise ValueError("Unsafe archive path: " + name)
     return root.joinpath(*parts)
 
-def extract(src,root):
+
+def extract(src, root):
     """Read ZIP, RAR, 7z via libarchive. Never invoke archive-supplied paths."""
-    lib=ct.CDLL("libarchive.so.13")
-    ptr,num,string=ct.c_void_p,ct.c_int,ct.c_char_p
-    def api(name,result=num,*args):
-        fn=getattr(lib,"archive_"+name)
-        fn.restype=result
-        fn.argtypes=[ptr,*args]
+    lib = ct.CDLL("libarchive.so.13")
+    ptr, num, string = ct.c_void_p, ct.c_int, ct.c_char_p
+
+    def api(name, result=num, *args):
+        fn = getattr(lib, "archive_" + name)
+        fn.restype = result
+        fn.argtypes = [ptr, *args]
         return fn
-    new=lib.archive_read_new
-    new.restype=ptr
-    obj=new()
+
+    new = lib.archive_read_new
+    new.restype = ptr
+    obj = new()
+
     def checked(code):
-        if code<0: raise ValueError((api("error_string",string)(obj) or b"Cannot read archive").decode(errors="replace"))
+        if code < 0:
+            raise ValueError(
+                (api("error_string", string)(obj) or b"Cannot read archive").decode(errors="replace")
+            )
         return code
+
     try:
         checked(api("read_support_filter_all")(obj))
-        for fmt in ("zip","7zip","rar","rar5","tar"): api("read_support_format_"+fmt)(obj)
-        checked(api("read_open_filename",num,string,ct.c_size_t)(obj,os.fsencode(src),65536))
-        head=api("read_next_header",num,ct.POINTER(ptr))
-        entry=ptr()
-        total=0
-        buf=ct.create_string_buffer(131072)
-        get=api("read_data",ct.c_ssize_t,ptr,ct.c_size_t)
+        for fmt in ("zip", "7zip", "rar", "rar5", "tar"):
+            api("read_support_format_" + fmt)(obj)
+        checked(api("read_open_filename", num, string, ct.c_size_t)(obj, os.fsencode(src), 65536))
+        head = api("read_next_header", num, ct.POINTER(ptr))
+        entry = ptr()
+        total = 0
+        buf = ct.create_string_buffer(131072)
+        get = api("read_data", ct.c_ssize_t, ptr, ct.c_size_t)
         for i in range(MAX_FILES):
-            if checked(head(obj,ct.byref(entry)))==1: return
-            name=os.fsdecode(api("entry_pathname",string)(entry))
-            kind=api("entry_filetype")(entry)
-            if kind==stat.S_IFDIR: continue
-            if kind!=stat.S_IFREG or api("entry_hardlink",string)(entry): raise ValueError("Only regular files can be installed.")
-            path=destination(root,name)
-            path.parent.mkdir(parents=True,exist_ok=True)
-            with path.open('xb') as out:
-                while size:=checked(get(obj,buf,len(buf))):
-                    total+=size
-                    if total>MAX_BYTES: raise ValueError("Archive exceeds 2 GiB.")
+            if checked(head(obj, ct.byref(entry))) == 1:
+                return
+            name = os.fsdecode(api("entry_pathname", string)(entry))
+            kind = api("entry_filetype")(entry)
+            if kind == stat.S_IFDIR:
+                continue
+            if kind != stat.S_IFREG or api("entry_hardlink", string)(entry):
+                raise ValueError("Only regular files can be installed.")
+            path = destination(root, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as out:
+                while size := checked(get(obj, buf, len(buf))):
+                    total += size
+                    if total > MAX_BYTES:
+                        raise ValueError("Archive exceeds 2 GiB.")
                     out.write(buf.raw[:size])
         raise ValueError("Too many files in archive")
-    finally: api("read_free")(obj)
+    finally:
+        api("read_free")(obj)
+
 
 def regular(path):
-    if path.is_symlink() or not (path.is_dir() or path.is_file()): raise ValueError("Unsupported link or special file: "+str(path))
+    if path.is_symlink() or not (path.is_dir() or path.is_file()):
+        raise ValueError("Unsupported link or special file: " + str(path))
+
+
 def walk(root):
     regular(root)
     for path in root.rglob("*"):
         regular(path)
-        if path.is_file(): yield path
+        if path.is_file():
+            yield path
 
-def pack(lib,dest,extras=()):
+
+def pack(lib, dest, extras=()):
     lib.check()
-    dest.parent.mkdir(parents=True,exist_ok=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:
-        temp=Path(td)/"snapshot.zip"
-        total=count=0
-        with zipfile.ZipFile(temp,"w",zipfile.ZIP_DEFLATED,compresslevel=2) as z:
-            def add(path,key):
-                nonlocal total,count
-                total+=path.stat().st_size
-                count+=1
-                if count>=MAX_FILES or total>MAX_BYTES: raise ValueError("Snapshot exceeds the restore limit.")
-                z.write(path,key)
-            for n in [*lib.folders,*extras]:
-                for path in walk(lib.mods/n): add(path,path.relative_to(lib.game))
+        temp = Path(td) / "snapshot.zip"
+        total = count = 0
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=2) as z:
+
+            def add(path, key):
+                nonlocal total, count
+                total += path.stat().st_size
+                count += 1
+                if count >= MAX_FILES or total > MAX_BYTES:
+                    raise ValueError("Snapshot exceeds the restore limit.")
+                z.write(path, key)
+
+            for n in [*lib.folders, *extras]:
+                for path in walk(lib.mods / n):
+                    add(path, path.relative_to(lib.game))
             for rel in GLOBAL:
-                p=lib.game/rel
+                p = lib.game / rel
                 if p.is_file():
-                    safe_parent(lib,p)
-                    add(p,rel)
-            z.writestr("mods/"+ORDER,lib.raw if lib.raw is not None else lib.render(lib.order,lib.enabled))
-            z.writestr("hammer-versions.json",json.dumps({n:lib.version(n) for n in lib.order}))
+                    safe_parent(lib, p)
+                    add(p, rel)
+            z.writestr(
+                "mods/" + ORDER, lib.raw if lib.raw is not None else lib.render(lib.order, lib.enabled)
+            )
+            z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.order}))
         temp.replace(dest)
     return dest
 
-def backup(lib,reason="Manual",extras=()):
-    path=pack(lib,lib.root/"backups"/(stamp()+" "+reason+".zip"),extras)
-    if reason!="Manual":
-        old=sorted(path.parent.glob("*.zip"),reverse=True)
-        for f in [p for p in old if not p.name.endswith(" Manual.zip")][lib.config.get("limit",15):]:
+
+def backup(lib, reason="Manual", extras=()):
+    path = pack(lib, lib.root / "backups" / (stamp() + " " + reason + ".zip"), extras)
+    if reason != "Manual":
+        old = sorted(path.parent.glob("*.zip"), reverse=True)
+        for f in [p for p in old if not p.name.endswith(" Manual.zip")][lib.config.get("limit", 15) :]:
             f.unlink()
     return path
 
-def safe_parent(lib,path):
+
+def safe_parent(lib, path):
     path.relative_to(lib.game)
-    if path.is_symlink() or any(p.is_symlink() for p in path.parents if p!=lib.game and lib.game in p.parents):
-        raise ValueError("Linked destination: "+str(path))
+    if path.is_symlink() or any(
+        p.is_symlink() for p in path.parents if p != lib.game and lib.game in p.parents
+    ):
+        raise ValueError("Linked destination: " + str(path))
+
 
 @contextmanager
-def transaction(lib,mapping):
+def transaction(lib, mapping):
     """Stage all copies before swapping. Retain displaced files until commit."""
     lib.check()
-    with tempfile.TemporaryDirectory(prefix=".hammer-",dir=lib.game) as td:
-        stage=Path(td)
-        moves=[]
-        for i,(dst,src) in enumerate(mapping.items()):
-            safe_parent(lib,dst)
-            tmp=stage/str(i)
-            if isinstance(src,bytes): tmp.write_bytes(src)
+    with tempfile.TemporaryDirectory(prefix=".hammer-", dir=lib.game) as td:
+        stage = Path(td)
+        moves = []
+        for i, (dst, src) in enumerate(mapping.items()):
+            safe_parent(lib, dst)
+            tmp = stage / str(i)
+            if isinstance(src, bytes):
+                tmp.write_bytes(src)
             elif src is not None:
                 regular(src)
                 if src.is_dir():
                     list(walk(src))
-                    shutil.copytree(src,tmp)
-                else: shutil.copy2(src,tmp)
-            if tmp.exists() and dst.name in ("dtkit-patch","handle_darktide_mods.sh"): tmp.chmod(0o755)
-            moves.append((dst,tmp,stage/("old"+str(i))))
-        undo=[]
+                    shutil.copytree(src, tmp)
+                else:
+                    shutil.copy2(src, tmp)
+            if tmp.exists() and dst.name in ("dtkit-patch", "handle_darktide_mods.sh"):
+                tmp.chmod(0o755)
+            moves.append((dst, tmp, stage / ("old" + str(i))))
+        undo = []
         lib.check()
         try:
-            for dst,tmp,old in moves:
-                dst.parent.mkdir(parents=True,exist_ok=True)
-                if dst.exists(): dst.rename(old)
-                undo.append((dst,old))
-                if tmp.exists(): tmp.rename(dst)
+            for dst, tmp, old in moves:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if dst.exists():
+                    dst.rename(old)
+                undo.append((dst, old))
+                if tmp.exists():
+                    tmp.rename(dst)
             yield
         except BaseException:
-            for dst,old in reversed(undo):
-                if dst.is_dir(): shutil.rmtree(dst)
-                else: dst.unlink(missing_ok=True)
-                if old.exists(): old.rename(dst)
+            for dst, old in reversed(undo):
+                if dst.is_dir():
+                    shutil.rmtree(dst)
+                else:
+                    dst.unlink(missing_ok=True)
+                if old.exists():
+                    old.rename(dst)
             raise
     lib.scan()
 
+
 class Plan:
     def __init__(self):
-        self.mods={}
-        self.files={}
-        self.rules={}
-    def add(self,root):
-        regular(root)
-        files=list(walk(root))
-        for p in files:
-            if p.suffix.lower()==".mod":
-                n=p.stem
-                if not valid(n) or n.lower() in SYSTEM and n not in SYSTEM: raise ValueError("Invalid mod name: "+n)
-                if n.casefold() in {x.casefold() for x in self.mods}: raise ValueError("Duplicate mod: "+n)
-                if any(s.parent==p.parent and s!=p and s.suffix==".mod" for s in files): raise ValueError("Multiple manifests in one folder.")
-                self.mods[n]=p.parent
-            for rel in GLOBAL:
-                if p.as_posix().endswith("/"+rel): self.files[rel]=p
-            if p.name in (DB,RULES,CUSTOM):
-                if p.name!=CUSTOM: validate_rules(p.name,json.loads(read(p)))
-                self.rules[p.name]=p
-        if not self.mods and not self.files and not self.rules: raise ValueError("No Darktide .mod manifests, loader files or sorting rules found.")
-    def install(self,lib,remove=(),restore=None,reason="Install",versions=None):
-        remove=set(remove)
-        if not remove<=set(lib.folders)|set(lib.broken): raise ValueError("Unknown folder")
-        if remove.intersection(SYSTEM): raise ValueError("Core components cannot be removed here.")
-        for n in self.mods:
-            if (lib.mods/n).exists() and n not in lib.folders and n not in remove: raise ValueError("Unmanaged folder already exists: "+n)
-        if self.mods or self.files or remove or restore is not None:
-            backup(lib,reason,remove.intersection(lib.broken))
-            mapping={lib.mods/n:None for n in remove}
-            mapping.update({lib.mods/n:p for n,p in self.mods.items()})
-            mapping.update({lib.game/rel:p for rel,p in self.files.items()})
-            if restore is not None: raw=restore
-            else:
-                new=[n for n in self.mods if n not in lib.order and n not in SYSTEM]
-                enabled=lib.enabled-remove
-                if lib.config.get("activate",True): enabled.update(new)
-                raw=lib.render([n for n in lib.order if n not in remove]+new,enabled).encode()
-            mapping[lib.orderfile]=raw
-            with transaction(lib,mapping): pass
-            for n in set(self.mods)|remove:
-                item=lib.meta.setdefault(n,{})
-                for k in ("version","timestamp"): item.pop(k,None)
-                if versions and versions.get(n): item["version"]=versions[n]
-            dump(lib.root/"metadata.json",lib.meta)
-        for n,path in self.rules.items(): atomic(lib.root/"rules"/n,path.read_bytes())
+        self.mods = {}
+        self.files = {}
+        self.rules = {}
 
-def restore(lib,src,only=None):
+    def add(self, root):
+        regular(root)
+        before = len(self.mods) + len(self.files) + len(self.rules)
+        files = list(walk(root))
+        for p in files:
+            if p.suffix == ".mod":
+                n = p.stem
+                if not valid(n) or n.lower() in SYSTEM and n not in SYSTEM:
+                    raise ValueError("Invalid mod name: " + n)
+                if n.casefold() in {x.casefold() for x in self.mods}:
+                    raise ValueError("Duplicate mod: " + n)
+                if any(s.parent == p.parent and s != p and s.suffix == ".mod" for s in files):
+                    raise ValueError("Multiple manifests in one folder.")
+                self.mods[n] = p.parent
+            for rel in GLOBAL:
+                if p.as_posix().endswith("/" + rel):
+                    self.files[rel] = p
+            if p.name in (DB, RULES, CUSTOM):
+                if p.name != CUSTOM:
+                    validate_rules(p.name, json.loads(read(p)))
+                self.rules[p.name] = p
+        if len(self.mods) + len(self.files) + len(self.rules) == before:
+            raise ValueError("No Darktide .mod manifests, loader files or sorting rules found.")
+
+    def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
+        remove = set(remove)
+        if activate is None:
+            activate = lib.config.get("activate", True)
+        if not remove <= set(lib.folders) | set(lib.broken):
+            raise ValueError("Unknown folder")
+        if remove.intersection(SYSTEM):
+            raise ValueError("Core components cannot be removed here.")
+        for n in self.mods:
+            if (lib.mods / n).exists() and n not in lib.folders and n not in remove:
+                raise ValueError("Unmanaged folder already exists: " + n)
+        if self.mods or self.files or remove or restore is not None:
+            backup(lib, reason, remove.intersection(lib.broken))
+            mapping = {lib.mods / n: None for n in remove}
+            mapping.update({lib.mods / n: p for n, p in self.mods.items()})
+            mapping.update({lib.game / rel: p for rel, p in self.files.items()})
+            if restore is not None:
+                raw = restore
+            else:
+                new = [n for n in self.mods if n not in lib.order and n not in SYSTEM]
+                enabled = lib.enabled - remove
+                if activate:
+                    enabled.update(new)
+                raw = lib.render([n for n in lib.order if n not in remove] + new, enabled).encode()
+            mapping[lib.orderfile] = raw
+            with transaction(lib, mapping):
+                if lib.orderfile.read_bytes() != raw:
+                    raise OSError("Failed to verify saved order")
+            for n in set(self.mods) | remove:
+                item = lib.meta.setdefault(n, {})
+                for k in ("version", "timestamp"):
+                    item.pop(k, None)
+                if versions and versions.get(n):
+                    item["version"] = versions[n]
+            dump(lib.root / "metadata.json", lib.meta)
+        for n, path in self.rules.items():
+            target = lib.root / "rules" / n
+            if target.is_file():
+                atomic(lib.root / "rules-history" / (stamp() + " " + n), target.read_bytes())
+            atomic(target, path.read_bytes())
+
+
+def restore(lib, src, only=None):
     with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        extract(src,root)
-        order=root/"mods"/ORDER
+        root = Path(td)
+        extract(src, root)
+        order = root / "mods" / ORDER
         if not order.exists():
-            candidates=list(root.rglob(ORDER))
-            if len(candidates)!=1: raise ValueError("Expected a profile with mods/mod_load_order.txt.")
-            order=candidates[0]
-            root=order.parent.parent
-        plan=Plan()
+            candidates = list(root.rglob(ORDER))
+            if len(candidates) != 1:
+                raise ValueError("Expected a profile with mods/mod_load_order.txt.")
+            order = candidates[0]
+            root = order.parent.parent
+        plan = Plan()
         for path in order.parent.iterdir():
-            if path.is_dir() and valid(path.name) and (path/(path.name+".mod")).is_file():
-                plan.mods[path.name]=path
-        versions=json.loads(read(root/"hammer-versions.json","{}"))
-        if not isinstance(versions,dict) or not all(isinstance(v,str) for v in versions.values()): raise ValueError("Invalid version data")
+            if path.is_dir() and valid(path.name) and (path / (path.name + ".mod")).is_file():
+                plan.mods[path.name] = path
+        if not plan.mods:
+            raise ValueError("This archive contains no restorable mod folders.")
+        versions = json.loads(read(root / "hammer-versions.json", "{}"))
+        if not isinstance(versions, dict) or not all(isinstance(v, str) for v in versions.values()):
+            raise ValueError("Invalid version data")
         if only:
-            if only not in plan.mods: raise ValueError("This backup does not contain "+only)
-            plan.mods={only:plan.mods[only]}
-            plan.install(lib,reason="Restore mod",versions=versions)
+            if only not in plan.mods:
+                raise ValueError("This backup does not contain " + only)
+            plan.mods = {only: plan.mods[only]}
+            plan.install(lib, reason="Restore mod", versions=versions)
         else:
             for rel in GLOBAL:
-                if (root/rel).is_file(): plan.files[rel]=root/rel
-            if any(n.lower() in SYSTEM and n not in SYSTEM for n in plan.mods): raise ValueError("Invalid core folder")
+                if (root / rel).is_file():
+                    plan.files[rel] = root / rel
+            if any(n.lower() in SYSTEM and n not in SYSTEM for n in plan.mods):
+                raise ValueError("Invalid core folder")
             for line in read(order).splitlines():
-                name=line.split('--')[0].strip()
-                if name and (not valid(name) or name.lower() in SYSTEM): raise ValueError("Invalid profile entry: "+name)
-            plan.install(lib,set(lib.order)-set(plan.mods),order.read_bytes(),"Restore",versions)
+                name = line.split("--")[0].strip()
+                if name and (not valid(name) or name.lower() in SYSTEM):
+                    raise ValueError("Invalid profile entry: " + name)
+            plan.install(lib, set(lib.order) - set(plan.mods), order.read_bytes(), "Restore", versions)
 
-def patch(lib,enable):
+
+def patch(lib, enable):
     lib.check()
-    if lib.patched==enable: return
-    exe=lib.game/"tools/dtkit-patch"
-    db=lib.game/"bundle/bundle_database.data"
-    safe_parent(lib,exe)
-    safe_parent(lib,db)
-    if not exe.is_file() or not db.exists(): raise ValueError("Install the Linux dtkit-patch tool and verify the game files first.")
-    if enable and not (SYSTEM<=set(lib.folders) and (lib.game/"binaries/mod_loader").exists() and (lib.game/GLOBAL[1]).is_file()): raise ValueError("Install the loader and framework first.")
-    if "LD_LIBRARY_PATH_ORIG" in os.environ: env=dict(os.environ,LD_LIBRARY_PATH=os.environ["LD_LIBRARY_PATH_ORIG"])
-    else: env={k:v for k,v in os.environ.items() if k!="LD_LIBRARY_PATH"}
+    if enable and not (
+        SYSTEM <= set(lib.folders)
+        and (lib.game / "binaries/mod_loader").is_file()
+        and (lib.game / GLOBAL[1]).is_file()
+    ):
+        raise ValueError("Install the loader and framework in Game tools first.")
+    if lib.patched == enable:
+        return
+    exe = lib.game / "tools/dtkit-patch"
+    db = lib.game / "bundle/bundle_database.data"
+    safe_parent(lib, exe)
+    safe_parent(lib, db)
+    if not exe.is_file() or not db.exists():
+        raise ValueError("Install the Linux dtkit-patch tool and verify the game files first.")
+
+    if "LD_LIBRARY_PATH_ORIG" in os.environ:
+        env = dict(os.environ, LD_LIBRARY_PATH=os.environ["LD_LIBRARY_PATH_ORIG"])
+    else:
+        env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
     with tempfile.TemporaryDirectory(dir=lib.game) as temp:
-        stage=Path(temp)/"bundle"
+        stage = Path(temp) / "bundle"
         stage.mkdir()
-        old=db.read_bytes()
-        copy=stage/db.name
+        old = db.read_bytes()
+        copy = stage / db.name
         copy.write_bytes(old)
-        bak=db.with_suffix(".data.bak")
-        safe_parent(lib,bak)
+        bak = db.with_suffix(".data.bak")
+        safe_parent(lib, bak)
         if not enable:
-            if not bak.exists(): raise ValueError("The loader backup bundle_database.data.bak is missing.")
-            shutil.copy2(bak,stage/bak.name)
-        result=subprocess.run([exe,"--patch" if enable else "--unpatch","bundle"],cwd=temp,capture_output=True,text=True,timeout=45,env=env)
+            if not bak.exists():
+                raise ValueError("The loader backup bundle_database.data.bak is missing.")
+            shutil.copy2(bak, stage / bak.name)
+        result = subprocess.run(
+            [exe, "--patch" if enable else "--unpatch", "bundle"],
+            cwd=temp,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=45,
+            env=env,
+        )
         from library import PATCH
-        new=copy.read_bytes()
-        if result.returncode or (PATCH.encode() in new)!=enable or abs(len(new)-len(old))>4096:
-            raise ValueError("Patcher failed. "+(result.stderr or result.stdout)[-500:])
-        if db.read_bytes()!=old: raise ValueError("Game database changed during patching.")
-        atomic(lib.root/"previous-bundle.data",old)
+
+        new = copy.read_bytes()
+        if result.returncode or (PATCH.encode() in new) != enable or abs(len(new) - len(old)) > 4096:
+            raise ValueError("Patcher failed. " + (result.stderr or result.stdout)[-500:])
+        if db.read_bytes() != old:
+            raise ValueError("Game database changed during patching.")
+        atomic(lib.root / "previous-bundle.data", old)
         if not enable:
-            verify=subprocess.run([exe,"--patch","bundle"],cwd=temp,capture_output=True,timeout=45,env=env)
-            if verify.returncode or copy.read_bytes()!=old: raise ValueError("The loader backup does not match this game build.")
-        else: atomic(bak,old)
-        atomic(db,new)
+            verify = subprocess.run(
+                [exe, "--patch", "bundle"], cwd=temp, check=False, capture_output=True, timeout=45, env=env
+            )
+            if verify.returncode or copy.read_bytes() != old:
+                raise ValueError("The loader backup does not match this game build.")
+        else:
+            atomic(bak, old)
+        atomic(db, new)

@@ -27,7 +27,7 @@ Comment=Manage Darktide mods and profiles
 Exec=hammer %u
 Icon=hammer
 Terminal=false
-Categories=Game;Utility;
+Categories=Game;
 MimeType=x-scheme-handler/nxm;
 EOF
 if [[ -n "${LICENSES:-}" ]]; then

@@ -1,60 +1,131 @@
 """Load and cache public Nexus thumbnails without blocking the event loop."""
+
+import logging
 from hashlib import sha256
+from html.parser import HTMLParser
 from urllib.parse import urlparse
-from urllib.request import Request,urlopen
-from PySide6.QtCore import QObject,QRunnable,Signal,QThreadPool,QBuffer,QByteArray,QIODevice,Qt
+from urllib.request import Request, urlopen
+
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImageReader
-from library import atomic,nxid
+
+from library import NEXUS, atomic, nxid
+
+
+def image_link(url):
+    u = urlparse(url)
+    return (
+        u.hostname in ("staticdelivery.nexusmods.com", "images.nexusmods.com")
+        and u.scheme == "https"
+        and "/4943/" in u.path
+    )
+
 
 def source(info):
-    n=nxid(info.get("url"))
-    url=info.get('nexus_picture_url') or ''
-    u=urlparse(url)
-    if n and u.hostname in ('staticdelivery.nexusmods.com','images.nexusmods.com') and u.scheme=='https' and '/4943/' in u.path:return url
-    return ''
+    mid = nxid(info.get("url"))
+    if not mid:
+        return ""
+    url = info.get("nexus_picture_url") or ""
+    return url if image_link(url) else NEXUS + str(mid)
+
+
+class PageImage(HTMLParser):
+    url = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "meta":
+            return
+        data = dict(attrs)
+        if (data.get("property") or data.get("name")) in ("og:image", "twitter:image"):
+            url = data.get("content") or ""
+            if image_link(url):
+                self.url = url
+
+
+def page_image(url):
+    request = Request(url, headers={"User-Agent": "Hammer/1.0", "Accept": "text/html"})
+    parser = PageImage()
+    with urlopen(request, timeout=10) as response:
+        parser.feed(response.read(512 * 1024).decode(errors="replace"))
+    if not parser.url:
+        raise ValueError("No public Nexus thumbnail found")
+    return parser.url
+
 
 def fetch(url):
-    req=Request(url,headers={'User-Agent':'Hammer/1.0','Accept':'image/webp,image/jpeg,image/png'})
-    with urlopen(req,timeout=12) as response:
-        raw=response.read(10*1024**2+1)
-    if len(raw)>10*1024**2:raise ValueError("Image exceeds 10 MiB")
-    data=QByteArray(raw);buf=QBuffer(data);buf.open(QIODevice.ReadOnly)
-    reader=QImageReader(buf)
-    size=reader.size()
-    if not size.isValid() or size.width()*size.height()>30000000:raise ValueError("Invalid image size")
-    reader.setScaledSize(size.scaled(880,540,Qt.KeepAspectRatio))
-    image=reader.read()
-    if image.isNull():raise ValueError("Unsupported image")
-    out=QByteArray();f=QBuffer(out);f.open(QIODevice.WriteOnly)
-    if not image.save(f,"JPEG",90):raise ValueError("Cannot encode thumbnail")
+    if url.startswith(NEXUS):
+        url = page_image(url)
+    req = Request(url, headers={"User-Agent": "Hammer/1.0", "Accept": "image/webp,image/jpeg,image/png"})
+    with urlopen(req, timeout=12) as response:
+        raw = response.read(10 * 1024**2 + 1)
+    if len(raw) > 10 * 1024**2:
+        raise ValueError("Image exceeds 10 MiB")
+    data = QByteArray(raw)
+    buf = QBuffer(data)
+    buf.open(QIODevice.ReadOnly)
+    reader = QImageReader(buf)
+    size = reader.size()
+    if not size.isValid() or size.width() * size.height() > 30000000:
+        raise ValueError("Invalid image size")
+    reader.setScaledSize(size.scaled(880, 540, Qt.KeepAspectRatio))
+    image = reader.read()
+    if image.isNull():
+        raise ValueError("Unsupported image")
+    out = QByteArray()
+    f = QBuffer(out)
+    f.open(QIODevice.WriteOnly)
+    if not image.save(f, "JPEG", 90):
+        raise ValueError("Cannot encode thumbnail")
     return bytes(out)
 
+
 class Download(QRunnable):
-    def __init__(self,owner,url,path):
+    def __init__(self, owner, url, path):
         super().__init__()
-        self.owner,self.url,self.path=owner,url,path
+        self.owner, self.url, self.path = owner, url, path
+
     def run(self):
-        ok=False
+        ok = False
         try:
-            atomic(self.path,fetch(self.url));ok=True
-        except Exception:pass
-        self.owner.result.emit(self.url,ok)
+            atomic(self.path, fetch(self.url))
+            ok = True
+        except (OSError, ValueError, RuntimeError) as exc:
+            logging.getLogger(__name__).debug("Cover unavailable: %s", exc)
+        self.owner.result.emit(self.url, ok)
+
 
 class Thumbnails(QObject):
-    result=Signal(str,bool)
-    ready=Signal(str)
-    def __init__(self,lib):
+    result = Signal(str, bool)
+    ready = Signal(str)
+
+    def __init__(self, lib):
         super().__init__()
-        self.root=lib.root/'thumbnails'
-        self.pool=QThreadPool(self);self.pool.setMaxThreadCount(4)
-        self.seen=set();self.result.connect(self.finish)
-    def finish(self,url,ok):
-        if ok:self.ready.emit(url)
-    def get(self,info,network=True):
-        url=source(info)
-        if not url:return None
-        path=self.root/(sha256(url.encode()).hexdigest()+'.jpg')
-        if path.is_file():return path
+        self.root = lib.root / "thumbnails"
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(4)
+        self.seen = set()
+        self.result.connect(self.finish)
+
+    def finish(self, url, ok):
+        if ok:
+            self.ready.emit(url)
+
+    def refresh(self, info):
+        url = source(info)
+        if url:
+            self.seen.discard(url)
+            path = self.root / (sha256(url.encode()).hexdigest() + ".jpg")
+            self.seen.add(url)
+            self.pool.start(Download(self, url, path))
+
+    def get(self, info, network=True):
+        url = source(info)
+        if not url:
+            return None
+        path = self.root / (sha256(url.encode()).hexdigest() + ".jpg")
+        if path.is_file():
+            return path
         if network and url not in self.seen:
-            self.seen.add(url);self.pool.start(Download(self,url,path))
+            self.seen.add(url)
+            self.pool.start(Download(self, url, path))
         return None

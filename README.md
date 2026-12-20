@@ -1,0 +1,66 @@
+# Hammer
+
+A Linux desktop mod manager for Warhammer 40,000 Darktide under Steam and Proton.
+
+[Installed](previews/installed.png) · [List](previews/list.png) · [Mod settings](previews/mod-settings.png) · [Load order](previews/load-order.png) · [Game tools](previews/game-tools.png)
+
+## Start
+
+Open **Hammer-x86_64.AppImage**. If FUSE is unavailable, run `./Hammer-x86_64.AppImage --appimage-extract-and-run`. The package targets x86-64 Linux and uses the system's `libarchive.so.13`. The Python source runs with `python3 app.py` and PySide6.
+
+Hammer looks for the Steam installation and reads the current game's mod folders and load order. With an existing setup, no profile import is needed. Check **Settings** if the game directory is wrong. **Game tools → Set up** walks through the loader, framework, Linux patcher and activation.
+
+The first normal launch caches the local Servo catalogue and sorting files in Hammer's own data folder. Keep the originals available for that first launch. A different data folder can be selected in **Settings**. The original Servo application, profiles, account tokens and sorting files are left alone. Avoid managing the same game in two managers at once. Close Darktide before making changes.
+
+## Library
+
+- **Installed** groups enabled and disabled mods. Click a switch to stage a change, then **Apply changes** to write it. Collapse either group, find by name, author or folder, sort, filter, select several mods, or switch to the compact list. Display sorting leaves the game's actual order alone.
+- Click a card for details, or open its three-dot menu for saved DMF settings, notes, versions, AML rules, the manifest, Nexus actions, folder, custom cover, restore or removal. The list has a direct settings button. Saved scalar preferences can be edited by mod. Hover a setting to see the original key. Use the raw game settings editor for arrays and complex values.
+- **Add mods** accepts folders and archives. You can also drop several archives or a Vortex staging directory onto the window. Review the listed changes. The folder name follows the .mod manifest. Replacement updates replace the entire mod folder, so review local customisations before accepting. Importing a Vortex directory copies the mods it finds and leaves Vortex's deployment, rules and profiles alone.
+- **Browse** searches the local catalogue offline. Nexus thumbnails load in the background and are cached. Local mods and unavailable images use a dark pattern. Set the Nexus URL in a mod's metadata if the association is missing. Disable network image requests in **Settings**.
+- **Load order** supports dragging, multi-selection, exact positions, and auto-sorting. Auto-sort uses the mandatory list, custom ranking, dependencies, before/after constraints and simple AML arrays. Review the result before applying. Later entries have higher priority. The loader and framework stay out of this file.
+- **Issues** checks missing, malformed and duplicate entries, dependency order, missing requirements, obsolete mods and incompatible pairs. The checks depend on the installed rules and cannot guarantee runtime compatibility. Review conflicts manually. AML can override the game's load order.
+- **Updates** checks Nexus versions. Unknown versions and ambiguous main files require manual review. Select the intended updates and review the installation. **Game tools** also provides the loader, framework, autopatcher and sorting files.
+
+## Profiles and recovery
+
+The active profile is the live game setup. **New profile** saves a separate copy. **Switch** saves the outgoing setup, backs up the current mods and restores the selected ZIP. **Sync** updates the active saved copy, and **Reset to last sync** rolls back to it. Use **Import copy** for an existing Servo profile. Profiles include managed mod folders, the order and recognised loader files. They can contain hidden files and local changes. Review profile contents before sharing. Game settings and Hammer's notes are shared across profiles.
+
+**Backups** offers manual and automatic mod snapshots, individual mod recovery, game settings backups and previous load orders. The default retention is 15 automatic snapshots. Manual snapshots are kept separately. The active bundle database is managed separately from profiles. **Launch modded** and **Launch vanilla** set the requested patch state before opening Steam. The state persists after exit. Disable an installed autopatcher in Game tools before using vanilla. The Linux patcher works on a temporary copy. Unpatching requires a matching bundle_database.data.bak.
+
+Hammer stores its own data under `~/.local/share/Hammer`. The `HAMMER_HOME` environment variable changes that directory. For isolated testing, also set a test game path in that directory's settings.json. Merely relocating Hammer's data leaves game detection enabled.
+
+## Nexus
+
+Public catalogue covers do not need a login. To use Nexus searches, file listings, update checks, downloads and collections, connect a personal API key in **Settings**. Keys stay in memory unless you opt into the desktop keyring via secret-tool. Hammer does not reuse Servo's OAuth credentials. The Nexus service controls download access. Use a signed Download with Manager link for a free account, or install a browser download. [Nexus API download documentation](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls) and [GraphQL documentation](https://graphql.nexusmods.com/).
+
+NXM registration is optional and changes the desktop's default handler for all games. Hammer accepts Darktide file links only. Paste a link from **Add mods** to avoid changing the system handler. For a collection, create and switch to a separate profile first if desired. Hammer downloads selected Nexus files into the active setup. It does not run custom collection installers or apply third-party collection overrides.
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| Ctrl+F | Focus search |
+| Ctrl+O | Choose archives |
+| Ctrl+S | Apply order and toggles |
+| Ctrl+Z | Discard the pending order and toggles |
+| F5 | Refresh |
+| Esc | Exit multi-selection or clear search |
+
+## Development
+
+Tested with Python 3.12 and PySide6 6.8.3 for the packaged build, and Python 3.14 with PySide6 6.11.2 from source. Run the test suite with `python3 -m unittest -v`. The tests work in temporary directories. The 7z fixture uses the system 7z command when available.
+
+Build with PyInstaller 6.17, appimagetool and an x86-64 type 2 AppImage runtime. Supply their paths via the environment.
+
+```sh
+PYTHON=/path/to/venv/bin/python APPIMAGETOOL=/path/to/appimagetool \
+RUNTIME=/path/to/runtime-x86_64 ./build.sh
+QT_QPA_PLATFORM=offscreen ./Hammer-x86_64.AppImage --appimage-extract-and-run --self-test
+```
+
+The self-test visits every page and imports a temporary test archive. It does not launch the game or perform authenticated requests. The screenshots are from an isolated copy with public Nexus thumbnails. No game files or Servo databases are bundled in the executable.
+
+## Scope
+
+The app interface is English. Local catalogue data supports the supplied translations. Hammer uses the dark theme with adjustable accent colours, its own sorting and backup logic, and API-key authentication. Exact Servo sorting ties, theme and translation options, browser OAuth, self-updates and custom collection installation logic are outside this build. Use trusted mods and loader binaries only. Linked directories and special archive entries are rejected. Extraction is limited to fewer than 50,000 entries and 2 GiB of expanded files per archive.
