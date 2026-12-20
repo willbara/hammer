@@ -2403,6 +2403,33 @@ class Fixture(unittest.TestCase):
         self.assertTrue(game[1].startswith("Darktide started"))
         self.assertIn("Played for 2 min", game[0])
 
+    def test_launcher_hands_over_to_the_game(self):
+        """The launcher closes a moment before the game appears, which is not a failed launch."""
+        w = self.window()
+        self.session.return_value = ("starting", 0)
+        w.watch_game()
+        self.session.return_value = ("", 0)
+        w.watch_game()
+        self.assertEqual(w.game_state, "starting")
+        self.assertEqual(w.game_detail(), "Waiting for the game")
+        self.session.return_value = ("running", time.time() - 2)
+        w.watch_game()
+        self.assertEqual(w.game_state, "running")
+        self.assertFalse(any("launcher closed" in t for _, t in self.activity()))
+        self.session.return_value = ("", 0)
+        w.watch_game()
+        self.assertEqual(w.game_state, "")
+        # Closing the launcher without playing is still reported, once the game had time to appear.
+        self.session.return_value = ("starting", 0)
+        w.watch_game()
+        self.session.return_value = ("", 0)
+        w.watch_game()
+        self.assertEqual(w.game_state, "starting")
+        w.handover -= 60
+        w.watch_game()
+        self.assertEqual(w.game_state, "")
+        self.assertEqual(self.activity()[0], ("Game", "The launcher closed without starting Darktide"))
+
     def test_launch_that_never_arrives(self):
         w = self.window()
         w.asked = time.monotonic()

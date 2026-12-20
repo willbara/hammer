@@ -18,6 +18,8 @@ from library import IGNORABLE, dump, issue_key, load, nxid
 
 WATCH = 3000
 PATIENCE = 90  # Seconds for Steam to open and start the launcher.
+# The launcher exits a moment before the game appears. Nothing running for this long means it really closed.
+HANDOVER = 20
 
 
 class Health:
@@ -25,6 +27,7 @@ class Health:
         self.game_state = ""  # starting, running or empty
         self.game_since = 0
         self.asked = 0  # When Hammer asked Steam to start the game.
+        self.handover = 0  # When the launcher disappeared, while the game may still be on its way.
         self.played = False
         self.watched = False
         self.mods_lost = False
@@ -64,7 +67,7 @@ class Health:
     def follow_game(self, state, since, failed=False):
         now = time.monotonic()
         if state:
-            self.asked = 0
+            self.asked = self.handover = 0
         if state == "running":
             self.played = True
             self.game_since = since
@@ -75,6 +78,10 @@ class Health:
             elif self.asked:
                 self.asked, failed = 0, True
                 self.notify("Steam did not start Darktide. Check Steam for a message.", "Problems")
+            elif self.game_state == "starting" and not failed:
+                self.handover = self.handover or now
+                if now - self.handover < HANDOVER:
+                    state = "starting"
         elif self.played:
             state = ""  # Steam is still cleaning up after the game.
         before, self.game_state = self.game_state, state
@@ -98,6 +105,7 @@ class Health:
             # The log is finished a moment after the process ends.
             QTimer.singleShot(1500, self.after_game)
         elif before == "starting" and not state and not failed:
+            self.handover = 0
             self.log("Game", "The launcher closed without starting Darktide")
 
     def mode(self):
@@ -108,7 +116,13 @@ class Health:
 
     def game_detail(self):
         if self.game_state == "starting":
-            return "Waiting for Steam" if self.asked else "Launcher is open"
+            return (
+                "Waiting for Steam"
+                if self.asked
+                else "Waiting for the game"
+                if self.handover
+                else "Launcher is open"
+            )
         mode, passed = "Modded" if self.lib.patched else "Vanilla", time.time() - self.game_since
         return f"{mode} for {span(passed)}" if passed >= 60 else mode + ", just started"
 

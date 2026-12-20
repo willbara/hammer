@@ -14,7 +14,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.12"
+VERSION = "1.12.1"
 HOME = Path.home()
 SERVO = HOME / ".config/Servo-Modquisitor"
 DATA = HOME / "Downloads/Servo-Modquisitor-2"
