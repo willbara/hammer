@@ -149,7 +149,11 @@ class ActionList(QWidget):
             height += 38
         layout.addStretch()
         anchor = ui.stage.mapFromGlobal(point or QCursor.pos())
-        origin = QApplication.focusWidget() if point is None else None
+        from shiboken6 import isValid
+
+        origin = getattr(ui, "last_button", None) if point is None else None
+        if origin is not None and (not isValid(origin) or not origin.isVisible()):
+            origin = None
         if not isinstance(origin, QPushButton) or not ui.isAncestorOf(origin):
             origin = QApplication.widgetAt(point or QCursor.pos())
         if isinstance(origin, QPushButton) and ui.isAncestorOf(origin):
@@ -255,8 +259,8 @@ class Panels:
         l.addLayout(row(None, *buttons))
         return dlg.exec()
 
-    def confirm(self, title, text):
-        return self.decision(title, text, [(1, "Continue", "primary")]) == 1
+    def confirm(self, title, text, action="Continue", style="primary"):
+        return self.decision(title, text, [(1, action, style)]) == 1
 
     def menu(self, items, pt=None):
         self.dismiss_menu()
@@ -596,12 +600,27 @@ class Panels:
                     )
                 )
             if info.get("url"):
+                update = installed and lib.update(n) and lib.latest[n].get("file_id")
                 footer.addLayout(
                     row(
                         btn("Nexus", lambda: self.web(info["url"]), "link"),
-                        btn("Downloads", lambda: self.get_files(n), "download", "primary"),
+                        btn(
+                            "Downloads",
+                            lambda: self.get_files(n),
+                            "download",
+                            "" if installed else "primary",
+                        ),
                     )
                 )
+                if update:
+                    footer.addWidget(
+                        btn(
+                            "Update to " + lib.latest[n]["version"],
+                            lambda: self.batch([self.update_item(n)]),
+                            "updates",
+                            "primary",
+                        )
+                    )
             elif info.get("source_code_url"):
                 footer.addWidget(btn("View source", lambda: self.web(info["source_code_url"]), "link"))
             layout.addLayout(footer)
@@ -690,8 +709,14 @@ class Cover(QPushButton):
         shape = d.QPainterPath()
         shape.addRoundedRect(d.QRectF(self.rect()), 9, 9)
         p.setClipPath(shape)
-        pix = self.pic.scaled(self.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        p.drawPixmap((self.width() - pix.width()) // 2, (self.height() - pix.height()) // 2, pix)
+        size = self.pic.size().scaled(self.size(), Qt.KeepAspectRatioByExpanding)
+        target = d.QRect(
+            (self.width() - size.width()) // 2,
+            (self.height() - size.height()) // 2,
+            size.width(),
+            size.height(),
+        )
+        p.drawPixmap(target, self.pic)
         p.end()
 
     def enlarge(self):

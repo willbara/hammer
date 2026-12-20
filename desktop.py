@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
@@ -46,6 +47,22 @@ def game_running():
     return False
 
 
+def nxm_handler():
+    """The desktop file that currently receives nxm links."""
+    folder = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    section = ""
+    try:
+        lines = (folder / "mimeapps.list").read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        if line.startswith("["):
+            section = line.strip()
+        elif section == "[Default Applications]" and line.startswith("x-scheme-handler/nxm="):
+            return line.split("=", 1)[1].split(";")[0].strip()
+    return ""
+
+
 def open_target(window, target, success=None):
     """Wait for the desktop opener's exit status without blocking the UI."""
     commands = iter((["xdg-open", target], ["gio", "open", target]))
@@ -53,10 +70,11 @@ def open_target(window, target, success=None):
     timer = QTimer(window)
     timer.setInterval(75)
     child = None
+    started = 0
     errors = []
 
     def launch():
-        nonlocal child
+        nonlocal child, started
         for command in commands:
             try:
                 child = subprocess.Popen(
@@ -70,6 +88,7 @@ def open_target(window, target, success=None):
             except OSError as exc:
                 errors.append(f"{command[0]} • {exc.strerror}")
                 continue
+            started = time.monotonic()
             timer.start()
             return
         timer.deleteLater()
@@ -83,8 +102,9 @@ def open_target(window, target, success=None):
 
     def check():
         result = child.poll()
-        if result is None:
+        if result is None and time.monotonic() - started < 15:
             return
+        # Some openers stay alive for as long as the application they started.
         timer.stop()
         if result:
             errors.append(f"{child.args[0]} • exit {result}")

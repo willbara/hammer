@@ -255,6 +255,11 @@ class Plan:
             if (lib.mods / n).exists() and n not in lib.folders and n not in remove:
                 raise ValueError("Unmanaged folder already exists: " + n)
         if self.mods or self.files or remove or restore is not None:
+            changed = sorted({*self.mods, *remove}) if restore is None else []
+            if reason == "Install" and len(changed) == 1 and changed[0] in lib.folders:
+                reason = "Update"
+            if changed:
+                reason += " " + (changed[0] if len(changed) == 1 else f"{len(changed)} mods")
             backup(lib, reason, remove.intersection(lib.broken))
             mapping = {lib.mods / n: None for n in remove}
             mapping.update({lib.mods / n: p for n, p in self.mods.items()})

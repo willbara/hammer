@@ -623,7 +623,7 @@ class Fixture(unittest.TestCase):
         ]
         with patch("online.api", side_effect=[{"files": files}, {"version": "2.0"}]) as api:
             next(
-                b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Check updates"
+                b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Check"
             ).click()
             self.wait_request(w)
             self.assertEqual(
@@ -1151,7 +1151,7 @@ class Fixture(unittest.TestCase):
     def test_running_game_blocks_changes(self):
         w = self.window()
         self.running.return_value = True
-        with patch.object(w, "confirm", side_effect=lambda title, _: title != "Darktide is running"):
+        with patch.object(w, "confirm", side_effect=lambda title, *_: title != "Darktide is running"):
             w.remove({"First"})
             self.assertTrue((self.mods / "First").is_dir())
             with patch("storage.patch") as change:
@@ -1174,3 +1174,123 @@ class Fixture(unittest.TestCase):
         self.assertEqual(Library(self.cfg).config["window"], [930, 700])
         again = self.window()
         self.assertEqual((again.sort, again.width(), again.height()), ("Name", 930, 700))
+
+    def test_files_list_starts_with_current_release(self):
+        from online import ordered_files
+
+        files = [
+            {"file_id": 1, "category_name": "OLD_VERSION", "uploaded_timestamp": 1},
+            {"file_id": 2, "category_name": "OPTIONAL", "uploaded_timestamp": 9},
+            {"file_id": 3, "category_name": "MAIN", "uploaded_timestamp": 5},
+            {"file_id": 4, "category_name": "MAIN", "uploaded_timestamp": 8},
+            {"file_id": 5, "category_name": "ARCHIVED", "uploaded_timestamp": 10},
+        ]
+        self.assertEqual([f["file_id"] for f in ordered_files(files)], [4, 3, 2, 1])
+
+    def test_changelog(self):
+        w = self.window()
+        w.api_key = "demo"
+        w.lib.meta["First"] = {"version": "1.9"}
+        for data, expected in [
+            ([], "not written"),
+            ({"1.8": ["Old"], "2.0": ["B &amp; C"], "1.10": ["A"]}, "2.0\n•  B & C\n\n1.10\n•  A"),
+        ]:
+            with patch("online.api", return_value=data), patch.object(w, "message") as shown:
+                w.changelog("First")
+                self.wait_request(w)
+            self.assertIn(expected, shown.call_args.args[1])
+            self.assertNotIn("Old", shown.call_args.args[1])
+
+    def test_menu_opens_below_its_button(self):
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.window()
+        button = next(b for b in w.main.findChildren(QPushButton) if b.text().strip() == "Filters")
+        QTest.mouseClick(button, Qt.LeftButton)
+        top = button.mapTo(w.stage, QPoint(0, button.height())).y()
+        self.assertAlmostEqual(w.actions.panel.y(), top, delta=8)
+        next(b for b in w.actions.buttons if b.accessibleName() == "Category…").click()
+        self.assertAlmostEqual(w.actions.panel.y(), top, delta=8)
+
+    def slow_request(self, w):
+        import threading
+
+        started = threading.Event()
+
+        def run(progress):
+            while True:
+                started.set()
+                progress("Working")
+                threading.Event().wait(0.01)
+
+        done = []
+        w.work(run, done.append)
+        started.wait(2)
+        return done
+
+    def test_cancel_request(self):
+        w = self.window()
+        done = self.slow_request(w)
+        w.go("Updates")
+        QTest.qWait(30)
+        self.assertTrue(w.status.cancel.isVisible())
+        w.status.cancel.click()
+        self.wait_request(w)
+        self.assertIsNone(w.job)
+        self.assertEqual((done, w.status.text()), ([], "Cancelled"))
+
+    def test_quit_during_request(self):
+        w = self.window()
+        self.slow_request(w)
+        with patch("online.QApplication.quit") as quit_app:
+            w.close()
+            self.assertFalse(w.isVisible())
+            self.wait_request(w)
+            quit_app.assert_called_once()
+        w.closing = False
+
+    def test_snapshot_names_describe_the_change(self):
+        for files in ({"First/First.mod": "return {}"}, {"A/A.mod": "1", "B/B.mod": "2"}):
+            shutil.rmtree(self.root / "dest", ignore_errors=True)
+            plan = storage.Plan()
+            plan.add(self.archive(files))
+            plan.install(self.l)
+        storage.Plan().install(self.l, remove={"A"}, reason="Removal")
+        names = [p.stem.split(" ", 2)[-1] for p in sorted((self.cfg / "backups").glob("*.zip"))]
+        self.assertEqual(names, ["Update First", "Install 2 mods", "Removal A"])
+
+    def test_numbered_browser_download(self):
+        from nexus_downloads import Approvals
+
+        w = self.window()
+        (self.root / "First.zip").write_bytes(b"old")
+        (self.root / "First(1).zip").write_bytes(b"12345678")
+        (self.root / "First extra.zip").write_bytes(b"12345678")
+        with patch("nexus_downloads.downloads_dir", return_value=self.root):
+            panel = Approvals(w, [("First", 123, 77, {}, {"file_name": "First.zip", "size_in_bytes": 8})])
+        self.assertEqual(panel.ready, [(0, self.root / "First(1).zip")])
+        panel.sheet.deleteLater()
+
+    def test_link_handler_and_running_launch(self):
+        import desktop
+
+        (self.root / "mimeapps.list").write_text(
+            "[Added Associations]\nx-scheme-handler/nxm=other.desktop;\n"
+            "[Default Applications]\nx-scheme-handler/nxm=hammer.desktop;other.desktop;\n"
+        )
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}):
+            self.assertEqual(desktop.nxm_handler(), "hammer.desktop")
+        w = self.window()
+        self.running.return_value = True
+        with patch("desktop.open_target") as opened:
+            w.launch(True)
+            opened.assert_not_called()
+
+    def test_scheduled_check_stays_quiet(self):
+        w = self.window()
+        w.api_key = "demo"
+        with patch("online.api", side_effect=ValueError("Not available")), patch.object(w, "fail") as fail:
+            w.check_updates(automatic=True)
+            self.wait_request(w)
+            fail.assert_not_called()
+        self.assertIn("failed", w.status.text())

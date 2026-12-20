@@ -147,23 +147,30 @@ class Approvals:
         )
         return False
 
+    def complete(self, path, size):
+        try:
+            return not path.is_symlink() and path.is_file() and (not size or path.stat().st_size == int(size))
+        except OSError:
+            return False
+
+    def find(self, filename, size):
+        """Browsers number repeated downloads, such as file(1).zip."""
+        if not filename or Path(filename).name != filename or not size:
+            return None
+        path = self.folder / filename
+        copies = re.compile(re.escape(path.stem) + r" ?\(\d+\)" + re.escape(path.suffix))
+        try:
+            numbered = [p for p in self.folder.iterdir() if copies.fullmatch(p.name)]
+        except OSError:
+            numbered = []
+        return next((p for p in [path, *sorted(numbered)] if self.complete(p, size)), None)
+
     def refresh(self):
         self.ready = []
         for i, (_, _, _, params, info) in enumerate(self.items):
-            filename = info.get("file_name") or ""
-            path = self.paths.get(i)
             size = info.get("size_in_bytes")
-            if not path and filename and Path(filename).name == filename and size:
-                path = self.folder / filename
-            try:
-                complete = (
-                    path
-                    and not path.is_symlink()
-                    and path.is_file()
-                    and (not size or path.stat().st_size == int(size))
-                )
-            except OSError:
-                complete = False
+            path = self.paths.get(i) or self.find(info.get("file_name"), size)
+            complete = path and self.complete(path, size)
             if complete:
                 self.ready.append((i, path))
                 text = "Archive ready"

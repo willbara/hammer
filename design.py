@@ -121,7 +121,15 @@ def theme(accent):
     QPushButton:disabled {color:#727278;background:#17171a;}
     QPushButton#primary {background:@;color:&;border-color:@;font-weight:650;}
     QPushButton#primary:hover {background:^;}
+    QPushButton#primary:disabled {background:#1d1d20;color:#77777d;border-color:#303034;}
     QPushButton#danger {color:#ff9485;}
+    QPushButton#danger:disabled {color:#7d5953;}
+    QSpinBox {padding-right:26px;}
+    QSpinBox::up-button,QSpinBox::down-button {subcontrol-origin:border;width:24px;border:none;background:transparent;}
+    QSpinBox::up-button {subcontrol-position:top right;margin-top:3px;}
+    QSpinBox::down-button {subcontrol-position:bottom right;margin-bottom:3px;}
+    QSpinBox::up-arrow {image:url($/up.svg);width:10px;height:10px;}
+    QSpinBox::down-arrow {image:url($/down.svg);width:10px;height:10px;}
     QPushButton#tab,QPushButton#active {font-size:14px;text-align:left;padding:10px 12px;color:#c8c7ca;border:1px solid transparent;background:transparent;}
     QPushButton#active,QPushButton#selected {background:%;color:@;border:1px solid ~;font-weight:600;}
     QPushButton#flat,QPushButton#section {background:transparent;border:none;padding:4px;color:#bfbfc5;}
@@ -164,6 +172,10 @@ def theme(accent):
     QScrollBar::handle:vertical {background:#434348;min-height:35px;border-radius:4px;}
     QScrollBar::sub-line:vertical,QScrollBar::add-line:vertical {height:0;}
     QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
+    QScrollBar:horizontal {background:transparent;height:9px;}
+    QScrollBar::handle:horizontal {background:#434348;min-width:35px;border-radius:4px;}
+    QScrollBar::sub-line:horizontal,QScrollBar::add-line:horizontal {width:0;}
+    QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal {background:transparent;}
     QToolTip {color:#fff;background:#262629;border:1px solid #444;padding:5px;}
     QHeaderView::section {background:#1a1a1e;color:#b7b7bb;border:none;padding:8px;text-align:left;}
     QListWidget::indicator {width:15px;height:15px;border:1px solid #59595c;border-radius:4px;}
@@ -179,6 +191,7 @@ def theme(accent):
         .replace("~", "#52" + ACCENT[1:])
         .replace("^", c.lighter(115).name())
         .replace("!", str(ASSETS / "check.svg"))
+        .replace("$", str(ASSETS))
     )
 
 
@@ -225,12 +238,70 @@ def btn(s, fn=None, key="", style="", tip=""):
         b.setFixedWidth(35)
         b.setStyleSheet("QPushButton {padding:6px;}")
     if fn:
-        b.clicked.connect(lambda checked=False: fn())
+
+        def clicked(checked=False):
+            # Menus open below the control that was used, whichever widget has focus.
+            if b.objectName() != "actionRow":
+                b.window().last_button = b
+            fn()
+
+        b.clicked.connect(clicked)
     if tip:
         b.setToolTip(tip)
         b.setAccessibleName(tip)
     b.setCursor(Qt.PointingHandCursor)
     return b
+
+
+class Elided(QLabel):
+    """One line of text that shortens to the available width."""
+
+    def __init__(self, text, style="muted"):
+        super().__init__()
+        self.full = " ".join(text.split())
+        self.setObjectName(style)
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(self.full)
+
+    def resizeEvent(self, event):
+        self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width()))
+
+
+class Row(QWidget):
+    """A panel that opens when any empty part of it is clicked."""
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+        self.setObjectName("panel")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.fn()
+
+
+class StatusBar(QWidget):
+    """Progress and notices, with a way to stop the running request."""
+
+    def __init__(self, cancel):
+        super().__init__()
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setStyleSheet("background:#212124;")
+        self.message = label("", "muted", True)
+        self.cancel = btn("Cancel", cancel, "close", "flat")
+        layout = box(QHBoxLayout, self, (22, 6, 16, 6))
+        layout.addWidget(self.message, 1)
+        layout.addWidget(self.cancel)
+        self.cancel.hide()
+
+    def text(self):
+        return self.message.text()
+
+    def setText(self, text):
+        self.message.setText(text)
 
 
 def line():

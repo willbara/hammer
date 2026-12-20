@@ -69,6 +69,9 @@ class BrowserLinks:
         self.link_timer.timeout.connect(self.process_links)
 
     def receive_link(self, url):
+        if self.closing:
+            self.closing = False
+            self.show()
         if self.isMinimized():
             self.showNormal()
         self.raise_()

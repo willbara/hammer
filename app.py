@@ -1,5 +1,6 @@
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl
@@ -26,7 +27,7 @@ import desktop
 import storage
 from design import box, btn, icon, label, line, row
 from handoff import BrowserLinks, LinkRouter
-from library import NEXUS, ROOT, SYSTEM, VERSION_FIELDS, Library, atomic, dump, read, stamp
+from library import NEXUS, ROOT, SYSTEM, VERSION_FIELDS, Library, atomic, dump, read
 from online import Online
 from pages import Pages
 from panels import Panels
@@ -88,6 +89,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.init_stage()
         self.setup_links()
         self.job = None
+        self.downloading = False
+        self.closing = False
         self.api_key = ""
         self.remote = {}
         self.browse_offset = 0
@@ -124,7 +127,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
 
     def log(self, s):
         path = self.lib.root / "activity.log"
-        atomic(path, (read(path) + stamp()[:19] + "   " + s + "\n")[-200000:])
+        now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        atomic(path, (read(path) + now + "   " + s + "\n")[-200000:])
 
     def notify(self, s):
         self.log(s)
@@ -167,18 +171,23 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             self.steps[-1].reject()
             return
 
-        if self.job or not self.clean():
-            if self.job:
-                self.fail("Wait for the active download or check to finish.")
+        if not self.clean():
+            return event.ignore()
+        if self.downloading and not self.confirm("Quit Hammer", "Cancel the active download and quit?"):
+            return event.ignore()
+        self.cancel_sso()
+        self.thumbs.pool.clear()
+        if "--self-test" not in sys.argv:
+            self.lib.config["maximized"] = self.isMaximized()
+            if not self.isMaximized():
+                self.lib.config["window"] = [self.width(), self.height()]
+            self.lib.save()
+        if self.job:
+            # The worker stops at its next step, then finish() ends the application.
+            self.closing = True
+            self.job.stopped = True
+            self.hide()
             event.ignore()
-        else:
-            self.cancel_sso()
-            self.thumbs.pool.clear()
-            if "--self-test" not in sys.argv:
-                self.lib.config["maximized"] = self.isMaximized()
-                if not self.isMaximized():
-                    self.lib.config["window"] = [self.width(), self.height()]
-                self.lib.save()
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -235,7 +244,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             "Updates": sum(self.lib.update(n) for n in self.lib.folders),
         }
 
-        def item(name, key, fn, style="railItem", tip=None, account=False):
+        def item(name, key, fn, style="railItem", tip=None, account=False, arrow=False):
             b = d.QPushButton()
             b.setObjectName(style)
             b.setAccessibleName(tip or name)
@@ -278,10 +287,10 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
                     num.setFixedHeight(22)
                     num.setAlignment(Qt.AlignCenter)
                     l.addWidget(num)
-                elif account or key == "profile":
-                    arrow = label("")
-                    arrow.setPixmap(icon("right").pixmap(14))
-                    l.addWidget(arrow)
+                elif account or arrow:
+                    chevron = label("")
+                    chevron.setPixmap(icon("right").pixmap(14))
+                    l.addWidget(chevron)
             for w in b.findChildren(QLabel):
                 w.setAttribute(Qt.WA_TransparentForMouseEvents)
             self.rail_buttons.append(b)
@@ -319,9 +328,10 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             profile = self.lib.config.get("profile", "Default")
             self.profile_btn = item(
                 profile if len(profile) < 15 else profile[:13] + "…",
-                "profile",
+                "layers",
                 lambda: self.go("Profiles"),
                 tip="Current profile · " + profile,
+                arrow=True,
             )
             self.rail.addWidget(self.profile_btn)
         self.rail.addWidget(line())
@@ -391,13 +401,18 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.content = QWidget()
         self.stack = box(QVBoxLayout, self.content, (24, 3, 24, 24), 12)
         self.area.setWidget(self.content)
+        area = self.area
+        area.verticalScrollBar().rangeChanged.connect(
+            lambda low, high: self.fit_margin() if area is self.area else None
+        )
         body.addWidget(self.area, 1)
-        self.status = label("", "muted", True)
-        self.status.setStyleSheet("padding:8px 22px;background:#212124;")
+        progress = self.status.text() if self.job and hasattr(self, "status") else ""
+        self.status = d.StatusBar(self.cancel_job)
         self.status.setVisible(False)
         body.addWidget(self.status)
         if self.job:
-            self.status.setText("Working on Nexus request…")
+            self.status.setText(progress or "Working on Nexus request…")
+            self.status.cancel.show()
             self.status.show()
         self.bar = QWidget()
         self.bar.setObjectName("bar")
@@ -443,6 +458,11 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             QTimer.singleShot(0, lambda: self.area.verticalScrollBar().setValue(scroll))
         if focus:
             self.focus_search()
+
+    def fit_margin(self):
+        """Keep the content aligned with the page header when the scroll bar takes its space."""
+        bar = self.area.verticalScrollBar()
+        self.stack.setContentsMargins(24, 3, 15 if bar.maximum() else 24, 24)
 
     def library_page(self):
         lib = self.lib
@@ -571,6 +591,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.area.setWidget(self.content)
         self.fill_library()
         self.fit_library()
+        self.fit_margin()
         self.stack.addStretch()
 
     def fill_library(self):
@@ -824,17 +845,21 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         w.model().rowsMoved.connect(self.reordered)
         w.itemDoubleClicked.connect(lambda i: self.details(i.data(Qt.UserRole)))
         self.stack.addWidget(w, 1)
-        self.stack.addLayout(
-            row(
-                *[
-                    btn(s, lambda v=s: self.move_selected(v))
-                    for s in ("Top", "Up", "Down", "Bottom", "Move to…")
-                ],
-                None,
-                btn("Enable", lambda: self.order_enable(True)),
-                btn("Disable", lambda: self.order_enable(False)),
-            )
-        )
+        moves = [
+            btn(s, lambda v=s: self.move_selected(v)) for s in ("Top", "Up", "Down", "Bottom", "Move to…")
+        ]
+        states = [
+            btn("Enable", lambda: self.order_enable(True)),
+            btn("Disable", lambda: self.order_enable(False)),
+        ]
+
+        def selected():
+            for b in moves + states:
+                b.setEnabled(bool(w.selectedItems()))
+
+        w.itemSelectionChanged.connect(selected)
+        selected()
+        self.stack.addLayout(row(*moves, None, *states))
 
     def renumber(self):
         w = self.orderlist
@@ -1125,7 +1150,10 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             return
         if (
             self.confirm(
-                "Remove mods", "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25])
+                "Remove mods",
+                "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25]),
+                "Remove",
+                "danger",
             )
             and self.game_closed()
         ):
@@ -1133,7 +1161,9 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             self.selection.clear()
             self.selecting = False
             self.redraw()
-            self.notify(f"Removed {len(names)} folders. Restore them from Backups.")
+            self.notify(
+                f"Removed {next(iter(names)) if len(names) == 1 else f'{len(names)} mods'}. Restore from Backups."
+            )
 
     def repair(self, n, t):
         if not self.clean():

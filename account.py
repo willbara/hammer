@@ -14,7 +14,7 @@ from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
 
 from design import box, btn, label, row
-from desktop import host_env
+from desktop import host_env, nxm_handler
 
 KEYS = "https://www.nexusmods.com/settings/api-keys"
 # Use an application reference issued to Hammer by Nexus, never another client's identity.
@@ -324,9 +324,12 @@ class Account:
             "Manual",
             "clock",
         )
+        registered = nxm_handler() == "hammer.desktop"
         self.panel(
             "Download with Manager",
-            "Register Hammer for nxm links on this desktop. Only Darktide files are supported.",
-            [btn("Register NXM", lambda: self.shortcut(True), "link")],
-            "download",
+            "Nexus manager downloads open in Hammer. Register again if you move the AppImage."
+            if registered
+            else "Register Hammer for nxm links on this desktop. Only Darktide files are supported.",
+            [btn("Register again" if registered else "Register NXM", lambda: self.shortcut(True), "link")],
+            "check" if registered else "download",
         )

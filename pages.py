@@ -40,6 +40,7 @@ from library import (
     RULES,
     SERVO,
     SNAPSHOT_PATHS,
+    VERSION,
     atomic,
     load,
     read,
@@ -252,7 +253,9 @@ class Pages:
             self.redraw()
 
     def delete_profile(self, path):
-        if self.confirm("Delete profile", f"Permanently delete the saved profile {path.stem}?"):
+        if self.confirm(
+            "Delete profile", f"Permanently delete the saved profile {path.stem}?", "Delete", "danger"
+        ):
             path.unlink()
             self.redraw()
 
@@ -330,6 +333,10 @@ class Pages:
                     True,
                 )
             )
+        else:
+            self.stack.addWidget(
+                label("Automatic snapshots hold your setup from just before the named change.", "muted", True)
+            )
         for p in files:
             self.panel(
                 p.stem.split(" ", 2)[-1],
@@ -348,7 +355,7 @@ class Pages:
             self.notify("Mod snapshot saved")
 
     def delete_backup(self, path):
-        if self.confirm("Delete snapshot", f"Permanently delete {path.stem}?"):
+        if self.confirm("Delete snapshot", f"Permanently delete {path.stem}?", "Delete", "danger"):
             path.unlink(missing_ok=True)
             self.redraw()
             self.notify("Deleted snapshot " + path.stem)
@@ -575,6 +582,8 @@ class Pages:
             dlg.accept()
 
         l.addWidget(w)
+        w.ensurePolished()
+        w.setTabStopDistance(w.fontMetrics().horizontalAdvance(" " * 4))
         buttons = [btn("Cancel", dlg.reject), btn("Save", save, "save", "primary")]
         for b in buttons:
             b.setAutoDefault(False)
@@ -689,6 +698,8 @@ class Pages:
             self.redraw()
 
     def launch(self, enable):
+        if desktop.game_running():
+            return self.notify("Darktide is already running")
         if self.lib.config.get("sort_launch") and enable:
             self.lib.order = self.lib.sorted_order()
             if self.lib.dirty:
@@ -741,9 +752,11 @@ class Pages:
 
         def step(title, desc, ready, action, fn):
             badge = label("Ready" if ready else "Pending", "badge" if ready else "muted")
-            layout.addLayout(
-                row(label(title, "head"), badge, None, btn(action, lambda: (dlg.accept(), fn())))
-            )
+            badge.setMaximumHeight(23)
+            items = [label(title, "head"), badge, None]
+            if action:
+                items.append(btn(action, lambda: (dlg.accept(), fn())))
+            layout.addLayout(row(*items))
             layout.addWidget(label(desc, "muted", True))
 
         step(
@@ -778,7 +791,7 @@ class Pages:
             "5    Enable mods",
             "Re-enable after game updates. The autopatcher is optional.",
             l.patched,
-            "Enable",
+            "" if l.patched else "Enable",
             lambda: self.change_patch(True),
         )
         layout.addLayout(
@@ -982,11 +995,13 @@ class Pages:
         value = self.lib.config.get(key, default)
         control = btn(choices.get(value, default), options, "down")
         control.setMinimumWidth(162)
+        control.setLayoutDirection(Qt.RightToLeft)
+        control.setText(control.text().strip() + "  ")
         self.panel(title, description, [control], glyph)
 
     def settings_page(self):
         l = self.lib
-        self.title.addWidget(label("Hammer   1.4", "muted"))
+        self.title.addWidget(label("Hammer   " + VERSION, "muted"))
         tabs = row(space=6)
         for name, key in (
             ("General", "settings"),

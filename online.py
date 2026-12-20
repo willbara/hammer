@@ -5,6 +5,7 @@ import re
 import tempfile
 import time
 from datetime import datetime
+from html import unescape
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
@@ -12,6 +13,7 @@ from urllib.request import Request, urlopen
 
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QHBoxLayout,
     QLabel,
@@ -19,18 +21,24 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QVBoxLayout,
-    QWidget,
 )
 
 import design as d
 from account import Account
 from design import box, btn, label, row
-from library import CORE, NEXUS, dump, nxid
+from library import CORE, NEXUS, VERSION, dump, nxid, release_order
 from nexus_downloads import DOMAIN, Approvals, parse_link, signed
 from thumbs import source
 
 BASE = "https://api.nexusmods.com"
 GAME = f"/v1/games/{DOMAIN}/mods/"
+
+
+FILE_KINDS = {"MAIN": "Main", "UPDATE": "Update", "OPTIONAL": "Optional", "MISCELLANEOUS": "Misc"}
+
+
+class Cancelled(Exception):
+    """The person stopped a running request."""
 
 
 class ApprovalRequired(ValueError):
@@ -42,9 +50,9 @@ def api(key, path, body=None):
         BASE + path,
         data=json.dumps(body).encode() if body else None,
         headers={
-            "User-Agent": "Hammer/1.4",
+            "User-Agent": "Hammer/" + VERSION,
             "Application-Name": "Hammer",
-            "Application-Version": "1.4",
+            "Application-Version": VERSION,
             "Content-Type": "application/json",
             "Accept": "application/json",
         },
@@ -86,16 +94,18 @@ def download(key, mid, fid, params, path, progress):
     # Mirrors can return raw spaces from the uploaded filename.
     url = quote(url, safe="%/:=&?~#+!$,;'@()*[]")
     with (
-        urlopen(Request(url, headers={"User-Agent": "Hammer/1.4"}), timeout=30) as stream,
+        urlopen(Request(url, headers={"User-Agent": "Hammer/" + VERSION}), timeout=30) as stream,
         path.open("xb") as out,
     ):
+        size = getattr(stream, "length", None)
+        suffix = f" of {size / 1048576:.1f} MB" if size else " MB"
         total = 0
         while buf := stream.read(256 * 1024):
             total += len(buf)
             if total > 2 * 1024**3:
                 raise ValueError("Download exceeds 2 GiB")
             out.write(buf)
-            progress(f"Downloading mod {mid}   ·   {total / 1048576:.1f} MB")
+            progress(f"{total / 1048576:.1f}{suffix}")
 
 
 def choose_file(files, pattern):
@@ -110,6 +120,17 @@ def choose_file(files, pattern):
     return match[0] if len(match) == 1 else None
 
 
+def ordered_files(files):
+    """Current files first, newest first. Nexus lists the oldest upload first."""
+    kinds = list(FILE_KINDS)
+
+    def rank(f):
+        kind = f.get("category_name")
+        return kinds.index(kind) if kind in kinds else len(kinds), -(f.get("uploaded_timestamp") or 0)
+
+    return sorted((f for f in files if f.get("category_name") not in ("ARCHIVED", "REMOVED")), key=rank)
+
+
 class Job(QThread):
     progress = Signal(str)
 
@@ -117,10 +138,18 @@ class Job(QThread):
         super().__init__()
         self.fn = fn
         self.error = None
+        self.stopped = self.cancelled = False
+
+    def report(self, text):
+        if self.stopped:
+            raise Cancelled
+        self.progress.emit(text)
 
     def run(self):
         try:
-            self.result = self.fn(self.progress.emit)
+            self.result = self.fn(self.report)
+        except Cancelled:
+            self.cancelled = True
         except Exception as exc:  # noqa: BLE001 - forward worker errors to the main window
             if isinstance(exc, HTTPError):
                 self.error = f"The download server returned error {exc.code}. Try again later."
@@ -144,11 +173,12 @@ class Thumb(QLabel):
 
     def refresh(self, url):
         if source(self.info) == url:
-            self.setPixmap(
-                d.artwork(self.ui, self.n, self.info).scaled(
-                    108, 62, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
-                )
+            ratio = self.devicePixelRatioF()
+            pic = d.artwork(self.ui, self.n, self.info).scaled(
+                int(108 * ratio), int(62 * ratio), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
             )
+            pic.setDevicePixelRatio(ratio)
+            self.setPixmap(pic)
 
 
 class Online(Account):
@@ -157,15 +187,22 @@ class Online(Account):
             return self.fail("A Nexus request is already running.")
         self.job = Job(fn)
         self.status.show()
+        self.status.cancel.show()
         self.status.setText("Contacting Nexus Mods…")
         self.job.progress.connect(self.progress)
 
         def finish():
             job = self.job
             self.job = None
+            self.downloading = False
             self.status.hide()
+            self.status.cancel.hide()
             job.deleteLater()
-            if job.error:
+            if self.closing:
+                return QApplication.quit()
+            if job.cancelled:
+                self.notify("Cancelled")
+            elif job.error:
                 if failed:
                     failed(job.error)
                 elif "Invalid or expired Nexus" in job.error:
@@ -179,7 +216,14 @@ class Online(Account):
         self.job.finished.connect(finish)
         self.job.start()
 
+    def cancel_job(self):
+        if self.job:
+            self.job.stopped = True
+            self.status.setText("Cancelling…")
+
     def progress(self, s):
+        if self.job and self.job.stopped:
+            return
         self.status.setText(s)
         self.status.show()
 
@@ -192,16 +236,18 @@ class Online(Account):
             self.browse_offset = n
             self.show_page()
 
-        pager = row(label(f"{offset + 1}–{min(offset + 24, len(names))} of {len(names)}", "muted"), None)
-        if offset:
-            pager.addWidget(btn("Previous", lambda: page(offset - 24)))
-        if offset + 24 < len(names):
-            pager.addWidget(btn("Next", lambda: page(offset + 24)))
-        self.stack.addLayout(pager)
+        def pager():
+            bar = row(label(f"{offset + 1}–{min(offset + 24, len(names))} of {len(names)}", "muted"), None)
+            if offset:
+                bar.addWidget(btn("Previous", lambda: page(offset - 24)))
+            if offset + 24 < len(names):
+                bar.addWidget(btn("Next", lambda: page(offset + 24)))
+            self.stack.addLayout(bar)
+
+        pager()
         for n in names[offset : offset + 24]:
             info = self.remote.get(n) or self.lib.info(n)
-            frame = QWidget()
-            frame.setObjectName("panel")
+            frame = d.Row(lambda n=n: self.details(n))
             l = box(QHBoxLayout, frame, (10, 9, 12, 9), 14)
             l.addWidget(Thumb(self, n, info))
             text = box(QVBoxLayout, space=4)
@@ -222,6 +268,8 @@ class Online(Account):
                     True,
                 )
             )
+            if info.get("description"):
+                text.addWidget(d.Elided(info["description"]))
             l.addLayout(text, 1)
             l.addWidget(btn("Details", lambda n=n: self.details(n)))
             if info.get("url"):
@@ -232,6 +280,8 @@ class Online(Account):
                     action.setObjectName("catalogAction")
                     l.addWidget(action)
             self.stack.addWidget(frame)
+        if len(names) > 24:
+            pager()
 
     def clear_online(self):
         self.remote = {}
@@ -290,14 +340,23 @@ class Online(Account):
             return
 
         def done(result):
-            files = [x for x in result["files"] if x.get("category_name") not in ("ARCHIVED", "REMOVED")]
+            files = ordered_files(result["files"])
             if not files:
                 return self.fail("No current downloads.")
             dlg, l = self.dialog(info.get("name") or n, 630)
             w = QListWidget()
             l.addWidget(w)
             for i in files:
-                w.addItem(f"{i['name']}   ·   {i['version']}   ·   {i.get('category_name', '')}")
+                parts = [i["name"], i.get("version"), FILE_KINDS.get(i.get("category_name"), "Old version")]
+                if i.get("uploaded_timestamp"):
+                    parts.append(
+                        datetime.fromtimestamp(i["uploaded_timestamp"])
+                        .astimezone()
+                        .strftime(self.lib.config.get("date", "%Y-%m-%d"))
+                    )
+                if i.get("size_in_bytes"):
+                    parts.append(f"{i['size_in_bytes'] / 1048576:.1f} MB")
+                w.addItem("   ·   ".join(filter(None, parts)))
             w.setCurrentRow(0)
             l.addLayout(
                 row(
@@ -346,6 +405,7 @@ class Online(Account):
         ):
             return Approvals(self, items).run()
         tmp = tempfile.TemporaryDirectory()
+        titles = [info.get("name") or self.lib.title(n) for n, _, _, _, info in items]
 
         def run(progress):
             paths = []
@@ -357,7 +417,15 @@ class Online(Account):
                     if not info:
                         info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
                     try:
-                        download(self.api_key, mid, fid, params, path, progress)
+                        count = f" ({j + 1} of {len(items)})" if len(items) > 1 else ""
+                        download(
+                            self.api_key,
+                            mid,
+                            fid,
+                            params,
+                            path,
+                            lambda s, t=titles[j], c=count: progress(f"Downloading {t}{c}   ·   {s}"),
+                        )
                     except ApprovalRequired as error:
                         return error
                 size = info.get("size_in_bytes")
@@ -396,6 +464,7 @@ class Online(Account):
                 tmp.cleanup()
 
         self.work(run, done)
+        self.downloading = True
 
     def collection(self, value=None):
         if value is None:
@@ -525,11 +594,37 @@ class Online(Account):
                 self.redraw()
             else:
                 self.go("Updates")
-            self.notify(f"Checked {len(mods)} items   ·   {len(errors)} failed")
-            if errors:
+            updates = sum(self.lib.update(n) for n in self.lib.folders)
+            self.notify(
+                "   ·   ".join(
+                    filter(
+                        None,
+                        [
+                            f"Checked {len(mods)} item" + "s" * (len(mods) != 1),
+                            f"{updates} update{'s' * (updates != 1)} available"
+                            if updates
+                            else ""
+                            if errors
+                            else "Up to date",
+                            f"{len(errors)} failed" if errors else "",
+                        ],
+                    )
+                )
+            )
+            if errors and not automatic:
                 self.fail("\n".join(errors[:8]))
 
-        self.work(run, done)
+        def quiet(error):
+            # A scheduled check at startup should not interrupt with a panel.
+            if "Invalid or expired Nexus" in error:
+                return self.session_error(error)
+            self.notify("Update check failed   ·   " + error)
+
+        self.work(run, done, quiet if automatic else None)
+
+    def update_item(self, n):
+        latest = self.lib.latest[n]
+        return n, nxid(self.lib.info(n)["url"]), latest["file_id"], {}, latest
 
     def set_core_version(self, n):
         version, ok = self.ask_text(self.lib.title(n), "Installed version", text=self.lib.version(n))
@@ -580,7 +675,7 @@ class Online(Account):
         if choices is not None and installed:
             actions.append(
                 btn(
-                    "" if lib.update(n) else "Set version",
+                    "" if current else "Set version",
                     lambda: self.set_core_version(n),
                     "edit",
                     "",
@@ -588,7 +683,7 @@ class Online(Account):
                 )
             )
         if choices is None:
-            actions.append(btn("Check updates", lambda: self.check_updates([n]), "refresh"))
+            actions.append(btn("Check", lambda: self.check_updates([n]), "refresh", "", "Check for updates"))
         actions.extend(
             [
                 btn("Files", lambda: self.get_files(n), "download"),
@@ -644,13 +739,7 @@ class Online(Account):
         def install():
             if not any(w.isChecked() for w in choices.values()):
                 return self.notify("Select at least one update first.")
-            self.batch(
-                [
-                    (n, nxid(lib.info(n)["url"]), lib.latest[n]["file_id"], {}, lib.latest[n])
-                    for n, w in choices.items()
-                    if w.isChecked()
-                ]
-            )
+            self.batch([self.update_item(n) for n, w in choices.items() if w.isChecked()])
 
         if updates or choices:
 
@@ -694,30 +783,48 @@ class Online(Account):
             if n in updates:
                 continue
             f = lib.latest.get(n, {})
+            current = lib.version(n)
+            listed = "" if f.get("failed") else f.get("version") or ""
+            if listed and current == listed:
+                status = f"Installed   {current}     ·     Up to date"
+            else:
+                status = f"Installed   {current or 'Unknown'}     ·     Nexus   " + (
+                    "Check failed" if f.get("failed") else listed or ("Choose file" if f else "Unchecked")
+                )
+                if listed and current and release_order(current) > release_order(listed):
+                    status += "     ·     Yours is newer"
             self.panel(
                 lib.title(n),
-                "Installed   "
-                + (lib.version(n) or "Unknown")
-                + "     ·     Nexus   "
-                + (
-                    "Check failed"
-                    if f.get("failed")
-                    else f.get("version") or ("Choose file" if f else "Unchecked")
-                ),
+                status,
                 [
-                    btn("Set version", lambda n=n: self.metadata(n)),
+                    btn(
+                        "" if current else "Set version",
+                        lambda n=n: self.metadata(n),
+                        "edit",
+                        "",
+                        "Set installed version",
+                    ),
                     btn("Files", lambda n=n: self.get_files(n), "download"),
                 ],
+                "check" if listed and current == listed else "issues" if f.get("failed") else "box",
             )
 
     def changelog(self, n):
         if self.need_key(lambda: self.changelog(n), "view changes for " + self.lib.title(n)):
             mid = nxid(self.lib.info(n)["url"])
-            self.work(
-                lambda progress: api(self.api_key, GAME + f"{mid}/changelogs.json"),
-                lambda data: self.message(
-                    "Changes",
-                    "\n".join(k + "   " + ", ".join(v) for k, v in list(data.items())[:4])[:1500]
-                    or "No changelog.",
-                ),
-            )
+            current = self.lib.version(n)
+
+            def done(data):
+                # Nexus returns an empty list when the author wrote no changelog.
+                data = data if isinstance(data, dict) else {}
+                versions = sorted(data, key=release_order, reverse=True)
+                new = [v for v in versions if current and release_order(v) > release_order(current)]
+                text = "\n\n".join(
+                    v + "\n" + "\n".join("•  " + unescape(s) for s in data[v]) for v in new or versions[:4]
+                )
+                self.message(
+                    self.lib.title(n) + " changes",
+                    text or "The author has not written a changelog for this mod.",
+                )
+
+            self.work(lambda progress: api(self.api_key, GAME + f"{mid}/changelogs.json"), done)
