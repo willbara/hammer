@@ -8,6 +8,7 @@ from PySide6.QtCore import QDir, QEasingCurve, QEventLoop, QPoint, QPropertyAnim
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
     QApplication,
     QCheckBox,
     QFileSystemModel,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -54,16 +56,34 @@ class Sheet(QWidget):
         self.body = box(QVBoxLayout, self.inner, (22, 20, 22, 22), 14)
         sc.setWidget(self.inner)
         outer.addWidget(sc)
+        self.scroll = sc
         self.hide()
 
     def resizeEvent(self, event):
         w = min(self.requested, max(300, self.width() - 72))
         self.surface.setGeometry(self.width() - w, 0, w, self.height())
 
+    def fit(self):
+        """Lists, tables and editors take the height that is left, rather than the height of all their
+        content, so the panel's own buttons stay in view. They scroll inside instead."""
+        grow = []
+        for i in range(self.body.count()):
+            w = self.body.itemAt(i).widget()
+            if isinstance(w, QAbstractScrollArea) and w.minimumHeight() != w.maximumHeight():
+                policy = w.sizePolicy()
+                policy.setVerticalPolicy(QSizePolicy.Ignored)
+                w.setSizePolicy(policy)
+                w.setMinimumHeight(max(w.minimumHeight(), 120))
+                if not self.body.stretch(i):
+                    self.body.setStretch(i, 1)
+                grow.append(w)
+        return grow
+
     def exec(self):
         ui = self.ui
         if (
-            not self.inner.findChild(QListWidget)
+            not self.fit()
+            and not self.inner.findChild(QListWidget)
             and not self.inner.findChild(QWidget, "expand")
             and not any(self.body.stretch(i) for i in range(self.body.count()))
         ):

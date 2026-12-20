@@ -452,6 +452,26 @@ class Fixture(unittest.TestCase):
         with self.assertRaises(ValueError):
             w.install([bad])
 
+    def test_sheet_fits_window(self):
+        w = self.window()
+        w.resize(930, 610)
+        self.app.processEvents()
+        w.lib.save_rules([("conflict", f"Mod{i}", f"Other{i}") for i in range(30)])
+        overflow = []
+
+        def show(dlg):
+            dlg.fit()
+            dlg.setGeometry(w.stage.rect())
+            dlg.show()
+            self.app.processEvents()
+            overflow.append(dlg.scroll.verticalScrollBar().maximum())
+            dlg.hide()
+
+        with patch("panels.Sheet.exec", show):
+            w.rules_editor()
+            w.ask_item("Add mod", "Installed folder", [f"Mod {i}" for i in range(150)])
+        self.assertEqual(overflow, [0, 0])
+
     def test_rules_round_trip(self):
         from library import rule_items, rules_from
 

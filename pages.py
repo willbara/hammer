@@ -674,7 +674,6 @@ class Pages:
         area.setWidgetResizable(True)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         area.setWidget(holder)
-        area.setMinimumHeight(220)
         l.addWidget(area, 1)
 
         def sentence(kind, a, b):
@@ -707,13 +706,9 @@ class Pages:
             for item in shown:
                 line_ = QWidget()
                 line_.setObjectName("panel")
-                box(QHBoxLayout, line_, (14, 6, 8, 6)).addLayout(
-                    row(
-                        label(sentence(*item), "", True),
-                        None,
-                        btn("", lambda i=item: remove(i), "trash", "flat", "Remove rule"),
-                    )
-                )
+                inside = box(QHBoxLayout, line_, (14, 6, 8, 6))
+                inside.addWidget(label(sentence(*item), "", True), 1)
+                inside.addWidget(btn("", lambda i=item: remove(i), "trash", "flat", "Remove rule"))
                 listing.addWidget(line_)
             if not shown:
                 listing.addWidget(label("No rules yet. Add one below.", "muted"))
