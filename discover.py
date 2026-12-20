@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Browse Nexus Mods and show live details, without needing an account."""
 
 import logging

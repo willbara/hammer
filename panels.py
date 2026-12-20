@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """In-window forms, file selection and action lists for the launcher."""
 
 import re

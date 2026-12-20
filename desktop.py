@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Launch host applications without exposing them to the AppImage's bundled Qt."""
 
 import os

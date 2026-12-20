@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Starting, hiding, restarting and quitting, with an optional icon in the system tray."""
 
 import os

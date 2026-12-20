@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Nexus API integration and Nexus listings. Credentials never go to download mirrors."""
 
 import json

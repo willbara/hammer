@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Darktide's launch options in Steam's own config, and the common switches people put there.
 
 Steam keeps them in userdata/<account>/config/localconfig.vdf and writes that file again when it closes, so

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Public Nexus Mods data. These requests need no account and never carry one."""
 
 import json

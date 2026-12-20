@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Nexus login UI, validation and optional desktop keyring integration."""
 
 import json

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Find a troublesome mod by testing half of the remaining suspects at a time."""
 
 from math import ceil, log2

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Read Darktide's console logs: how each session ended, and everything the log says about a crash."""
 
 import re

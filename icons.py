@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Lucide icons, ISC licence, https://lucide.dev. The notice is in assets/LUCIDE-LICENSE."""
 
 ICONS = {

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """The activity log: one line of plain text for everything Hammer does."""
 
 import re

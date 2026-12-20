@@ -58,4 +58,6 @@ Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find any mod, page or action. [All short
 
 ---
 
+Hammer is free software under the [GNU General Public License v3.0 or later](LICENSE).
+
 Icons by [Lucide](https://lucide.dev) · [Licence](assets/LUCIDE-LICENSE)

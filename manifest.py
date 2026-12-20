@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Non-executing reader and conservative editor for simple AML string arrays."""
 
 import re

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Load and cache public Nexus thumbnails without blocking the event loop."""
 
 import logging

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Game functions that more than one mod changes, read from each mod's Lua code.
 
 DMF chains hooks, so two mods changing the same function usually both work. It goes wrong when one mod

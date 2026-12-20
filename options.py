@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Every preference with its default and the values it accepts.
 
 Locations, the login and the active profile are not preferences. They belong to one computer, so exporting,

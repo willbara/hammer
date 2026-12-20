@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Capture UI previews from a configured Hammer test copy."""
 
 import os

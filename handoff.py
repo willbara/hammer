@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Pass browser requests to the signed-in Hammer process in the same desktop session."""
 
 import os

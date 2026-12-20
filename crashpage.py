@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Crashes on the Issues page: the list, the report and what mods reported."""
 
 from PySide6.QtCore import Qt

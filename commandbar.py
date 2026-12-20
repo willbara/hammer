@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Ctrl+K: jump to any mod, page or action."""
 
 from PySide6.QtCore import QEvent, Qt, QTimer

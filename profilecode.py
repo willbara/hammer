@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """A profile as a short text: the mods, their order, on or off, and where they are on Nexus.
 
 The code holds no files. Hammer downloads what is missing from Nexus, so it can be pasted in a chat.

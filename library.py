@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Darktide library model. Scanning never writes to the game."""
 
 import json

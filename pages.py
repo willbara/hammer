@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Management views. All writes follow explicit user actions."""
 
 import json

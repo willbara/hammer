@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """An in-window list of file approvals from Nexus, or completed browser downloads."""
 
 import re

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Bounded archive extraction, file transactions, profiles and recovery."""
 
 import ctypes as ct

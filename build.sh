@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")"
 base="$PWD/.build"
@@ -10,6 +11,7 @@ app="$base/Hammer.AppDir"
     --workpath "$base/work" --specpath "$base" --distpath "$app/usr" \
     --add-data "$PWD/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter app.py
 mkdir -p "$app/usr/bin" "$app/usr/share/licenses/hammer"
+cp LICENSE "$app/usr/share/licenses/hammer/LICENSE"
 ln -sfn ../hammer/hammer "$app/usr/bin/hammer"
 cp assets/hammer.svg "$app/"
 cat > "$app/AppRun" <<'EOF'

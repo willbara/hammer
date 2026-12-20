@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Work out why Darktide crashed, from its log, its dump file, the system log and the mods' own code."""
 
 import re
