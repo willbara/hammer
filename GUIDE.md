@@ -13,7 +13,7 @@
 
 ### Load order
 
-In [Load order](previews/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
+In [Load order](previews/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. You can also drag cards on **Installed** when it is sorted by load order. Each card stays in its Enabled or Disabled group. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
 
 Auto-sort uses mandatory rules, custom rankings, dependencies and before/after constraints. Auto Mod Loading (AML) can override this order. Check [AML rules](previews/aml.png) if the game loads mods in a different sequence.
 
