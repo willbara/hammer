@@ -35,4 +35,5 @@ if [[ -n "${LICENSES:-}" ]]; then
 fi
 if [[ -f README.md ]]; then cp README.md "$app/usr/share/"; fi
 export ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1
-"${APPIMAGETOOL:-appimagetool}" --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$PWD/Hammer-x86_64.AppImage"
+"${APPIMAGETOOL:-appimagetool}" --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$base/Hammer-x86_64.AppImage"
+mv -f "$base/Hammer-x86_64.AppImage" "$PWD/Hammer-x86_64.AppImage"

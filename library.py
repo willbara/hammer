@@ -156,14 +156,16 @@ def declared_version(folder, manifest):
 
 def release_order(version):
     """Compare common numbered releases, including beta and release candidates."""
-    match = re.fullmatch(r"[vV]?(\d+(?:\.\d+)*)(?:[-._ ]?(alpha|beta|rc)[-._ ]?(\d*))?", version,re.I)
+    match = re.fullmatch(
+        r"[vV]?(\d+(?:\.\d+)*)(?:[-._ ]?(alpha|beta|rc)[-._ ]?(\d*))?", version, re.IGNORECASE
+    )
     if not match:
-        return tuple(map(int,re.findall(r"\d+",version))), 3, 0
-    parts=list(map(int,match[1].split(".")))
-    while len(parts)>1 and parts[-1]==0:
+        return tuple(map(int, re.findall(r"\d+", version))), 3, 0
+    parts = list(map(int, match[1].split(".")))
+    while len(parts) > 1 and parts[-1] == 0:
         parts.pop()
-    stage = {"alpha":0,"beta":1,"rc":2,"":3}[(match[2] or "").lower()]
-    return tuple(parts),stage,int(match[3] or "0")
+    stage = {"alpha": 0, "beta": 1, "rc": 2, "": 3}[(match[2] or "").lower()]
+    return tuple(parts), stage, int(match[3] or "0")
 
 
 def detect():
@@ -351,11 +353,26 @@ class Library:
         return n in self.folders and (n != "base" or (self.game / "binaries/mod_loader").is_file())
 
     def version(self, n):
-        return (
-            version_text(self.meta.get(n, {}).get("version"))
-            or self.declared.get(n, "")
-            or version_text(self.versions.get(n, {}).get("version"))
-        )
+        record = self.meta.get(n, {})
+        local_version = version_text(record.get("version")) or self.declared.get(n, "")
+        if local_version or record.get("version_source") == "Unversioned install":
+            return local_version
+        return version_text(self.versions.get(n, {}).get("version"))
+
+    def archive_version(self, name, archive):
+        """Match a manually selected archive to a previously checked Nexus file."""
+        item = self.latest.get(name, {})
+        if not item.get("file_id") or item.get("file_name") != archive.name:
+            return None
+        if not item.get("size_in_bytes") or archive.stat().st_size != item["size_in_bytes"]:
+            return None
+        if not (version := version_text(item.get("version"))):
+            return None
+        return {
+            "version": version,
+            "version_source": "Nexus filename and size",
+            "timestamp": item.get("uploaded_timestamp", 0),
+        }
 
     def version_source(self, n):
         item = self.meta.get(n, {})
@@ -485,7 +502,7 @@ class Library:
             self.order.append(n)
             entry = s if on else s[2:].lstrip()
             if "--" in entry:
-                self.order_comments[n]=entry[len(n):]
+                self.order_comments[n] = entry[len(n) :]
             self.lines.append(None)
             if on:
                 self.enabled.add(n)

@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
@@ -231,7 +232,7 @@ class Online(Account):
 
     def search_online(self):
         q = self.queries.get("Browse", "").strip()
-        if not self.need_key():
+        if not self.need_key(self.search_online, "search Nexus Mods"):
             return
         filters = {"gameDomainName": [{"value": DOMAIN, "op": "EQUALS"}]}
         if q:
@@ -278,7 +279,7 @@ class Online(Account):
         mid = mid or nxid(info.get("url")) or {"autopatch": 709}.get(n)
         if not mid:
             return self.fail("No Nexus page assigned.")
-        if not self.need_key():
+        if not self.need_key(lambda: self.get_files(n, mid), "view downloads for " + (info.get("name") or n)):
             return
 
         def done(result):
@@ -318,7 +319,9 @@ class Online(Account):
         self.batch([(self.by_id(mid), mid, fid, params, {})])
 
     def batch(self, items, archives=None):
-        if not items or not self.need_key():
+        if not items or not self.need_key(
+            lambda: self.batch(items, archives), "continue with the selected files"
+        ):
             return
         if self.job:
             return self.notify("Wait for the current Nexus request to finish.")
@@ -380,9 +383,12 @@ class Online(Account):
 
         self.work(run, done)
 
-    def collection(self):
-        value, ok = self.ask_text("Nexus collection", "Darktide collection URL or slug")
-        if not ok or not self.need_key():
+    def collection(self, value=None):
+        if value is None:
+            value, ok = self.ask_text("Nexus collection", "Darktide collection URL or slug")
+            if not ok:
+                return
+        if not self.need_key(lambda: self.collection(value), "open the Nexus collection"):
             return
         match = re.fullmatch(
             r"(?:https://(?:www\.)?nexusmods\.com/(?:games/)?warhammer40kdarktide/collections/)?([\w-]+)(?:/revisions/(\d+))?/?",
@@ -434,6 +440,7 @@ class Online(Account):
 
     def check_updates(self, names=None, automatic=False):
         if not self.api_key:
+            self.pending_action = None
             self.pending_updates = list(names or [])
             self.account()
             return
@@ -471,7 +478,11 @@ class Online(Account):
                         f = {"ambiguous": True, "version": page.get("version", "")}
                     results[n] = dict(f) if f else {"ambiguous": True}
                     if n not in CORE and n != "Sorting Rules" and not info.get("nexus_picture_url"):
-                        results[n]["picture"] = api(self.api_key, GAME + f"{mid}.json").get("picture_url")
+                        try:
+                            results[n]["picture"] = api(self.api_key, GAME + f"{mid}.json").get("picture_url")
+                        except (ValueError, OSError) as exc:
+                            if "Invalid or expired Nexus" in str(exc) or "rate limit" in str(exc):
+                                raise
                 except Exception as e:
                     if (
                         isinstance(e, (URLError, TimeoutError))
@@ -480,19 +491,21 @@ class Online(Account):
                     ):
                         raise
                     errors.append(f"{info.get('name') or n} • {e}")
-                    if n in CORE:
-                        results[n] = {"failed": True}
+                    results[n] = {"failed": True}
             return results, errors
 
         def done(pair):
             results, errors = pair
-            for n, f in results.items():
+            for n, f in list(results.items()):
+                if n != "Sorting Rules" and nxid(self.lib.info(n).get("url")) != nxid(mods[n]["url"]):
+                    del results[n]
+                    continue
                 if url := f.pop("picture", None):
                     self.lib.meta.setdefault(n, {})["nexus_picture_url"] = url
             dump(self.lib.root / "metadata.json", self.lib.meta)
             self.lib.latest.update(results)
             dump(self.lib.root / "updates.json", self.lib.latest)
-            if not names:
+            if not names and not errors:
                 self.config("last_check", time.time())
             if automatic:
                 self.redraw()
@@ -513,6 +526,8 @@ class Online(Account):
             data = self.lib.meta.setdefault(n, {})
             data["version"] = version
             data.pop("timestamp", None)
+            data.pop("version_source", None)
+            data.pop("version_digest", None)
             self.write_meta()
 
     def core_panel(self, n, choices=None):
@@ -531,7 +546,9 @@ class Online(Account):
             status += "     ·     Check failed"
             glyph = "issues"
         elif f.get("ambiguous"):
-            status += ("     ·     Nexus   " + version if version else "") + "     ·     Review files"
+            status += ("     ·     Nexus   " + version if version else "") + (
+                "     ·     Up to date" if current and current == version else "     ·     Review files"
+            )
         elif version:
             status += "     ·     Nexus   " + version
             if lib.update(n):
@@ -576,13 +593,26 @@ class Online(Account):
                 )
             )
         linked = [n for n in lib.folders if n not in CORE and nxid(lib.info(n).get("url"))]
-        self.stack.addWidget(
-            label(
-                f"Checks the loader, framework and {len(linked)} linked mods. Set unknown versions manually or review the files on Nexus.",
-                "muted",
-                True,
+        summary = [f"{len(linked)} linked mods", "Loader and framework"]
+        if last := lib.config.get("last_check"):
+            stamp = (
+                datetime.fromtimestamp(last)
+                .astimezone()
+                .strftime(lib.config.get("date", "%Y-%m-%d") + " at %H:%M")
             )
-        )
+            summary.append("Last full check   " + stamp)
+        else:
+            summary.append("No full check yet")
+        self.stack.addWidget(label("     ·     ".join(summary), "muted", True))
+        missing = [n for n in linked if not lib.version(n)]
+        if missing:
+            self.stack.addWidget(
+                label(
+                    f"Missing installed versions for {len(missing)} linked mods. Use Set version beside each one.",
+                    "muted",
+                    True,
+                )
+            )
         choices = {}
         self.section("Core components")
         for n in CORE:
@@ -595,7 +625,7 @@ class Online(Account):
                 [btn("Review files", lambda: self.get_files("Sorting Rules", 139), "download")],
                 "order",
             )
-        updates = [n for n in linked if lib.update(n)]
+        updates = [n for n in linked if lib.update(n) and lib.latest[n].get("file_id")]
 
         def install():
             if not any(w.isChecked() for w in choices.values()):
@@ -609,10 +639,16 @@ class Online(Account):
             )
 
         if updates or choices:
-            self.title.addWidget(
-                btn("Select all", lambda: [w.setChecked(True) for w in choices.values()], "select")
-            )
-            self.title.addWidget(btn("Update selected", install, "download"))
+
+            def toggle_all():
+                state = not all(w.isChecked() for w in choices.values())
+                for w in choices.values():
+                    w.setChecked(state)
+
+            select = btn("Select all", toggle_all, "select")
+            update = btn("Update selected", install, "download")
+            self.title.addWidget(select)
+            self.title.addWidget(update)
         if updates:
             self.section("Updates available")
             for n in updates:
@@ -627,6 +663,18 @@ class Online(Account):
                         btn("Files", lambda n=n: self.get_files(n), "download"),
                     ],
                 )
+        if choices:
+
+            def refresh_selection():
+                select.setText(
+                    "  Clear all" if all(w.isChecked() for w in choices.values()) else "  Select all"
+                )
+                update.setEnabled(any(w.isChecked() for w in choices.values()))
+
+            for name, choice in choices.items():
+                choice.setAccessibleName("Update " + lib.title(name))
+                choice.toggled.connect(refresh_selection)
+            refresh_selection()
         self.section("Linked mods")
         for n in linked:
             if n in updates:
@@ -637,7 +685,11 @@ class Online(Account):
                 "Installed   "
                 + (lib.version(n) or "Unknown")
                 + "     ·     Nexus   "
-                + (f.get("version") or ("Choose file" if f else "Unchecked")),
+                + (
+                    "Check failed"
+                    if f.get("failed")
+                    else f.get("version") or ("Choose file" if f else "Unchecked")
+                ),
                 [
                     btn("Set version", lambda n=n: self.metadata(n)),
                     btn("Files", lambda n=n: self.get_files(n), "download"),
@@ -645,7 +697,7 @@ class Online(Account):
             )
 
     def changelog(self, n):
-        if self.need_key():
+        if self.need_key(lambda: self.changelog(n), "view changes for " + self.lib.title(n)):
             mid = nxid(self.lib.info(n)["url"])
             self.work(
                 lambda progress: api(self.api_key, GAME + f"{mid}/changelogs.json"),

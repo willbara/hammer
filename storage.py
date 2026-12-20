@@ -258,9 +258,9 @@ class Plan:
                     if restore is not None:
                         alternate = lib.game / (disabled if rel == base else base)
                         if alternate.is_file():
-                            mapping[alternate]=None
-                    elif (lib.game/disabled).is_file():
-                        rel=disabled
+                            mapping[alternate] = None
+                    elif (lib.game / disabled).is_file():
+                        rel = disabled
                 mapping[lib.game / rel] = p
             if restore is not None:
                 raw = restore
@@ -281,6 +281,8 @@ class Plan:
                 if versions and versions.get(n):
                     item["version"] = versions[n]
                     item["version_source"] = "Snapshot"
+                elif n in self.mods:
+                    item["version_source"] = "Unversioned install"
             dump(lib.root / "metadata.json", lib.meta)
         for n, path in self.rules.items():
             target = lib.root / "rules" / n

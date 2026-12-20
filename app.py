@@ -68,6 +68,9 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.collapsed = set()
         self.selecting = False
         self.selection = set()
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setSingleShot(True)
+        self.notice_timer.timeout.connect(lambda: self.status.hide() if not self.job else None)
         self.small = self.lib.config.get("collapsed", False)
         self.pref_tab = "General"
         self.username = ""
@@ -117,7 +120,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.log(s)
         self.status.setText(s)
         self.status.setVisible(True)
-        QTimer.singleShot(4200, self.status.hide)
+        self.notice_timer.start(4200)
 
     def fail(self, e):
         self.message("Hammer", str(e))
@@ -173,6 +176,9 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
     def go(self, page):
         self.close_inspector()
         if self.page != page:
+            if self.page == "Settings":
+                self.pending_action = None
+                self.pending_updates = None
             if page != "Browse":
                 self.remote = {}
             self.category = ""
@@ -259,6 +265,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             self.compact_rail,
             "railToggle",
         )
+        self.profile_btn = None
         if self.small:
             self.rail.addWidget(cap)
         else:
@@ -316,7 +323,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         h = self.height()
         for w in self.rail_headers:
             w.setVisible(h >= 742)
-        if not self.small:
+        if self.profile_btn is not None:
             self.profile_btn.setVisible(h >= 695)
         self.rail.setSpacing(3 if h < 695 else 5)
         for b in self.rail_buttons:
@@ -471,16 +478,20 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
                     b.setAccessibleName(b.text().strip())
         self.head.addLayout(toolbar)
         if self.selecting:
+            self.selection_buttons = [
+                btn("Clear", lambda: self.pick(None)),
+                btn("Enable", lambda: self.toggle(self.selection, True)),
+                btn("Disable", lambda: self.toggle(self.selection, False)),
+                btn("Remove", lambda: self.remove(self.selection), "trash", "danger"),
+            ]
             self.picklabel = label(f"{len(self.selection)} selected", "head")
             self.head.addLayout(
                 row(
                     self.picklabel,
                     btn("All shown", self.select_all),
-                    btn("Clear", lambda: self.pick(None)),
+                    self.selection_buttons[0],
                     None,
-                    btn("Enable", lambda: self.toggle(self.selection, True)),
-                    btn("Disable", lambda: self.toggle(self.selection, False)),
-                    btn("Remove", lambda: self.remove(self.selection), "trash", "danger"),
+                    *self.selection_buttons[1:],
                     btn("", self.select_mode, "close", "", "Done"),
                 )
             )
@@ -569,10 +580,16 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             fields = [i.get("name") or l.title(n), n]
             if not l.config.get("name_only"):
                 fields += [i.get(k, "") for k in ("author", "notes", "url")] + [cat]
-            return not q or q in " ".join(fields).casefold()
+            return not q or q in " ".join(str(v) for v in fields if v).casefold()
 
         names = [n for n in names if match(n)]
         self.visible = names
+        if installed:
+            self.visible = [
+                n for n in names if ("Enabled" if n in l.enabled else "Disabled") not in self.collapsed
+            ]
+            if self.selecting:
+                self.selection.intersection_update(self.visible)
         self.cards = []
         if self.filter or self.category:
             self.stack.addLayout(
@@ -628,6 +645,9 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
                     self.cards.extend(cards)
                     self.stack.addWidget(d.Tiles(cards, compact))
                     self.stack.addSpacing(3)
+
+        if installed and self.selecting:
+            self.update_selection()
 
     def collapse(self, title):
         self.collapsed.symmetric_difference_update({title})
@@ -701,7 +721,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.redraw()
 
     def select_all(self):
-        self.selection.update(self.visible)
+        self.selection = set(self.visible)
         self.update_selection()
 
     def pick(self, n):
@@ -712,6 +732,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.update_selection()
 
     def update_selection(self):
+        for button in self.selection_buttons:
+            button.setEnabled(bool(self.selection))
         self.picklabel.setText(f"{len(self.selection)} selected")
         for c in self.cards:
             c.update()
@@ -1030,12 +1052,17 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             mapped = {}
             for i, path in enumerate(paths):
                 previous = set(plan.mods)
-                if path.is_file():
+                archive = path if path.is_file() else None
+                if archive:
                     dest = Path(tmp) / str(i)
                     storage.extract(path, dest)
                     path = dest
                 plan.add(path)
                 added = set(plan.mods) - previous
+                if not versions and archive and len(added) == 1:
+                    name = next(iter(added))
+                    if record := self.lib.archive_version(name, archive):
+                        mapped[name] = record
                 if versions and len(paths) == len(versions):
                     expected = list(versions)[i]
                     if added and expected in self.lib.folders and expected not in added:
@@ -1050,13 +1077,16 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             if not self.clean():
                 return
             plan.install(self.lib, activate=activate)
-            if versions:
+            if versions or mapped:
+                versions = versions or {}
                 for n in plan.mods:
                     record = versions.get(n) or mapped.get(n)
                     if not record and len(versions) == 1 and len(plan.mods) == 1:
                         record = next(iter(versions.values()))
                     if record:
-                        self.lib.meta.setdefault(n, {}).update(record)
+                        entry = self.lib.meta.setdefault(n, {})
+                        entry.pop("version_source", None)
+                        entry.update(record)
                 dump(self.lib.root / "metadata.json", self.lib.meta)
         self.reload()
         self.go("Installed")

@@ -570,7 +570,7 @@ class Fixture(unittest.TestCase):
         from online import GAME
 
         (self.game / "binaries/mod_loader").touch()
-        (self.mods/"base/base.mod").write_text("return {}")
+        (self.mods / "base/base.mod").write_text("return {}")
         w = self.window()
         w.api_key = "demo"
         w.lib.meta["base"] = {"version": "unknown"}
@@ -874,3 +874,156 @@ class Fixture(unittest.TestCase):
         self.l.meta["First"] = {"version": "Local 2026-11-07"}
         self.l.latest["First"] = {"version": "2027.01.01"}
         self.assertFalse(self.l.update("First"))
+
+    def test_snapshot_recovers_loader_framework_and_disabled_plugin(self):
+        plugin = self.game / "binaries/_dt_mod_autopatch.dll"
+        disabled = plugin.with_suffix(".dll.disabled")
+        disabled.write_bytes(b"old")
+        self.l.meta["base"] = {"version": "23.01"}
+        self.l.meta["dmf"] = {"version": "26.11"}
+        saved = storage.pack(self.l, self.root / "snapshot.zip")
+        disabled.rename(plugin)
+        plugin.write_bytes(b"new")
+        self.l.meta["base"]["version"] = "24.01"
+        self.l.meta["dmf"]["version"] = "26.12"
+        storage.restore(self.l, saved)
+        self.assertEqual(self.l.version("base"), "23.01")
+        self.assertEqual(self.l.version("dmf"), "26.11")
+        self.assertEqual(disabled.read_bytes(), b"old")
+        self.assertFalse(plugin.exists())
+        plan = storage.Plan()
+        plan.add(self.archive({"binaries/_dt_mod_autopatch.dll": "update"}))
+        plan.install(self.l)
+        self.assertEqual(disabled.read_bytes(), b"update")
+        self.assertFalse(plugin.exists())
+
+    def test_order_keeps_comments_and_encoding(self):
+        self.order.write_bytes(b"\xef\xbb\xbfFirst  -- early\r\n-- Second -- disabled\r\nThird\r\n")
+        self.l.scan()
+        self.l.order.reverse()
+        self.l.enabled.add("Second")
+        self.l.apply()
+        self.assertEqual(
+            self.order.read_bytes(), b"\xef\xbb\xbfThird\r\nSecond -- disabled\r\nFirst  -- early\r\n"
+        )
+        self.assertFalse(self.l.dirty)
+
+    def test_prerelease_ordering(self):
+        for current, new, expected in [
+            ("1.5.0-beta4", "1.5.0", True),
+            ("1.5.0", "1.5.0-rc1", False),
+            ("v1.3", "1.3.0", False),
+            ("1.2.9", "1.2.10", True),
+            ("26.06.01", "26.5.9", False),
+        ]:
+            self.l.meta["First"] = {"version": current}
+            self.l.latest["First"] = {"version": new}
+            self.assertEqual(self.l.update("First"), expected, (current, new))
+
+    def test_selection_excludes_hidden_mods(self):
+        w = self.window()
+        w.select_mode()
+        self.assertTrue(all(not b.isEnabled() for b in w.selection_buttons))
+        w.collapse("Disabled")
+        w.select_all()
+        self.assertEqual(w.selection, {"First", "Third"})
+        w.search.setText("first")
+        QTest.qWait(155)
+        self.assertEqual(w.selection, {"First"})
+        w.collapse("Enabled")
+        self.assertFalse(w.selection)
+        self.assertTrue(all(not b.isEnabled() for b in w.selection_buttons))
+
+    def test_failed_recheck_clears_stale_update(self):
+        w = self.window()
+        w.lib.latest["First"] = {"version": "2", "file_id": 10}
+        w.api_key = "demo"
+        with patch("online.api", side_effect=ValueError("Not available")), patch.object(w, "fail"):
+            w.check_updates(["First"])
+            self.wait_request(w)
+        self.assertFalse(w.lib.update("First"))
+        self.assertEqual(w.lib.latest["First"], {"failed": True})
+
+    def test_update_survives_thumbnail_error(self):
+        w = self.window()
+        w.api_key = "demo"
+        with (
+            patch(
+                "online.api",
+                side_effect=[
+                    {"files": [{"category_id": 1, "file_id": 3, "version": "2.0"}]},
+                    OSError("No image"),
+                ],
+            ),
+            patch.object(w, "fail") as fail,
+        ):
+            w.check_updates(["First"])
+            self.wait_request(w)
+            fail.assert_not_called()
+        self.assertTrue(w.lib.update("First"))
+
+    def test_files_request_continues_after_sign_in(self):
+        w = self.window()
+        w.get_files("First")
+        self.assertEqual(w.pref_tab, "Nexus Mods")
+        with patch.object(w, "get_files") as resumed, patch("online.api", return_value={"name": "Tester"}):
+            w.authenticate("dummy")
+            self.wait_request(w)
+            resumed.assert_called_once_with("First", 123)
+
+    def test_servo_profile_versions_import(self):
+        profile = self.root / "servo"
+        store = profile / "mods"
+        store.mkdir(parents=True)
+        shutil.copyfile(self.order, store / ORDER)
+        shutil.copytree(self.mods / "First", store / "First")
+        dump(profile / "nexus_versions.json", {"123:First": {"folder": "First", "version": "3.2.1"}})
+        w = self.window()
+        target = w.profile_path("imported")
+        with patch.object(w, "name_dialog", return_value=target):
+            w.import_servo(profile)
+        with zipfile.ZipFile(target) as archive:
+            import json
+
+            self.assertEqual(json.loads(archive.read("hammer-versions.json")), {"First": "3.2.1"})
+
+    def test_manual_archive_match_and_unversioned_replacement(self):
+        w = self.window()
+        path = self.root / "First-123-2.0.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("First/First.mod", "return {}")
+        record = {
+            "file_id": 14,
+            "version": "2.0",
+            "size_in_bytes": path.stat().st_size,
+            "file_name": path.name,
+        }
+        dump(self.cfg / "updates.json", {"First": record})
+        dump(self.cfg / "imported-versions.json", {"First": {"version": "1.0"}})
+        w.reload()
+        with patch.object(w, "review_install", return_value=False):
+            w.install([path])
+            self.assertEqual(w.lib.version("First"), "2.0")
+            self.assertEqual(w.lib.version_source("First"), "Nexus filename and size")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("First/First.mod", "return {name='custom build'}")
+            w.install([path])
+            self.assertEqual(w.lib.version("First"), "")
+
+    def test_update_buttons_follow_checkboxes(self):
+        from PySide6.QtWidgets import QCheckBox, QPushButton
+
+        w = self.window()
+        w.lib.latest["First"] = {"version": "2.0", "file_id": 10}
+        w.go("Updates")
+        QTest.qWait(40)
+        buttons = {b.text().strip(): b for b in w.main.findChildren(QPushButton) if b.isVisible()}
+        update = buttons["Update selected"]
+        toggle = buttons["Select all"]
+        self.assertFalse(update.isEnabled())
+        toggle.click()
+        self.assertTrue(update.isEnabled())
+        self.assertEqual(toggle.text().strip(), "Clear all")
+        toggle.click()
+        self.assertFalse(w.content.findChild(QCheckBox).isChecked())
+        self.assertFalse(update.isEnabled())

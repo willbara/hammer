@@ -40,6 +40,7 @@ class Account:
     premium = None
     socket = None
     pending_updates = None
+    pending_action = None
     login_error = ""
     verifying = False
 
@@ -47,9 +48,11 @@ class Account:
         self.pref_tab = "Nexus Mods"
         self.go("Settings")
 
-    def need_key(self):
+    def need_key(self, action=None, description=""):
         if self.api_key:
             return True
+        self.pending_updates = None
+        self.pending_action = (action, description) if action else None
         self.account()
         return False
 
@@ -103,13 +106,16 @@ class Account:
             if remember and not stored:
                 self.notify("Logged in for this session. The keyring was unavailable.")
             pending = self.pending_updates
-            self.pending_updates = None
+            action = self.pending_action
+            self.pending_updates = self.pending_action = None
             if getattr(self, "pending_link", None):
                 link = self.pending_link
                 self.pending_link = None
                 self.handle_link(link)
             elif pending is not None:
                 self.check_updates(pending or None)
+            elif action:
+                action[0]()
             elif restore:
                 c = self.lib.config
                 period = {"Every launch": 0, "Daily": 86400, "Weekly": 604800}.get(c.get("check"))
@@ -127,7 +133,7 @@ class Account:
         self.auth_state = "Logged out"
         self.login_error = ""
         self.pending_link = None
-        self.pending_updates = None
+        self.pending_updates = self.pending_action = None
         if self.lib.config.get("remember_key"):
             self.config("remember_key", False)
             self.work(
@@ -202,6 +208,8 @@ class Account:
 
     def nexus_controls(self):
         self.section("Account")
+        if self.pending_action:
+            self.stack.addWidget(label("Log in to " + self.pending_action[1] + ".", "muted", True))
         if self.pending_updates is not None:
             target = self.lib.title(self.pending_updates[0]) if self.pending_updates else "your library"
             self.stack.addWidget(
