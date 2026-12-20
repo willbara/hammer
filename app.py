@@ -104,7 +104,7 @@ class Hammer(
             self.setWindowState(Qt.WindowMaximized)
         self.thumbs = Thumbnails(self.lib)
         if "--self-test" not in sys.argv:
-            self.lib.remember_catalogue()
+            self.lib.remember()
         if "--self-test" in sys.argv:
             self.lib.config.update(thumbnails=False, check="Manual")
         self.page = ("Installed" if self.lib.folders else "Game tools") if self.lib.ready else "Settings"
@@ -278,7 +278,7 @@ class Hammer(
         self.lib = Library(self.lib.root)
         self.lib.listener = self.logged
         self.cases.clear()
-        self.lib.remember_catalogue()
+        self.lib.remember()
         self.selection.clear()
         self.redraw()
 
@@ -300,6 +300,8 @@ class Hammer(
             self.selecting = False
         self.page = page
         self.show_page()
+        if page == "Browse" and "--self-test" not in sys.argv:
+            QTimer.singleShot(0, self.open_browse)
 
     def compact_rail(self):
         self.small = not self.small
@@ -633,7 +635,7 @@ class Hammer(
         installed = self.page == "Installed"
         self.title.insertWidget(
             1,
-            label(len(lib.order) if installed else len(self.remote or lib.catalog), "badge"),
+            label(len(lib.order) if installed else len(self.remote), "badge"),
             0,
             Qt.AlignVCenter,
         )
@@ -808,9 +810,7 @@ class Hammer(
     def fill_library(self):
         l = self.lib
         installed = self.page == "Installed"
-        names = l.order.copy() if installed else list(self.remote or l.catalog)
-        if not installed and not self.remote:
-            names.sort(key=lambda n: l.title(n).casefold())
+        names = l.order.copy() if installed else list(self.remote)
         if installed and self.sort == "Name":
             names.sort(key=lambda n: l.title(n).casefold())
         if installed and self.sort == "Recently modified":
@@ -861,7 +861,11 @@ class Hammer(
                     None,
                 )
             )
-        if not names:
+        if not names and not installed and not self.remote:
+            self.stack.addSpacing(36)
+            self.stack.addWidget(label("Browse Nexus Mods", "head"))
+            self.stack.addWidget(label("Choose a list above or search Nexus.", "muted", True))
+        elif not names:
             self.stack.addSpacing(36)
             self.stack.addWidget(
                 label("No matching mods" if q or self.filter or self.category else "No mods yet", "head")
@@ -943,7 +947,9 @@ class Hammer(
 
     def categories(self):
         cats = sorted(
-            {self.lib.category(n) for n in (self.lib.order if self.page == "Installed" else self.lib.catalog)}
+            {self.lib.category(n) for n in self.lib.order}
+            if self.page == "Installed"
+            else {i.get("category") for i in self.remote.values()} - {None, ""}
         )
         self.menu(
             [("All categories", lambda: self.set_filter("category", ""), "" if self.category else "check")]
@@ -1149,7 +1155,7 @@ class Hammer(
     def autosort(self):
         self.lib.order = self.lib.sorted_order()
         self.go("Load order")
-        self.hint("Sorted using mandatory, custom and dependency rules. Review before applying.")
+        self.hint("Moved only the mods your rules and .mod files place elsewhere. Review before applying.")
 
     def fix_dependencies(self):
         enabled = self.lib.enabled.copy()
@@ -1280,10 +1286,9 @@ class Hammer(
         items.setMinimumHeight(185)
         layout.addWidget(items)
         d.Columns(items)
-        for group, key, kind in [(plan.files, "tools", "Game file"), (plan.rules, "order", "Sorting file")]:
-            for n in group:
-                item = QListWidgetItem(icon(key, d.ACCENT), n, items)
-                item.setData(d.Columns.ROLE, kind)
+        for n in plan.files:
+            item = QListWidgetItem(icon("tools", d.ACCENT), n, items)
+            item.setData(d.Columns.ROLE, "Game file")
         rows = {}
         for n in plan.mods:
             item = QListWidgetItem(self.lib.title(n), items)
@@ -1330,7 +1335,7 @@ class Hammer(
         for n, item in rows.items():
             if item.checkState() != Qt.Checked:
                 del plan.mods[n]
-        if not (plan.mods or plan.files or plan.rules):
+        if not (plan.mods or plan.files):
             return None
         return active.isChecked()
 
@@ -1411,7 +1416,7 @@ class Hammer(
             self.log("Mods", f"Moved {cleared} installed archive{'s' * (cleared > 1)} to the trash")
         self.hint(
             "Installed "
-            + ", ".join(list(plan.mods) + list(plan.rules) + list(plan.files))[:130]
+            + ", ".join(list(plan.mods) + list(plan.files))[:130]
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
         )
         self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))
@@ -1556,7 +1561,7 @@ def main():
                     if "Demo" not in plan.mods:
                         raise RuntimeError("Archive self-test failed")
                 print(
-                    f"Passed {len(PAGES)} views and archive import. Found {len(win.lib.order)} mods and {len(win.lib.catalog)} catalogue entries.",
+                    f"Passed {len(PAGES)} views and archive import. Found {len(win.lib.order)} mods and {len(win.lib.rules)} rule lists.",
                     flush=True,
                 )
                 app.quit()

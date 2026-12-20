@@ -9,13 +9,13 @@
 - **Install** by dropping folders, archives or a Vortex staging directory onto Hammer. Vortex imports copy the mods and leave the original deployment, rules and profiles alone. Review replacements carefully. Installing a replacement overwrites the whole mod folder.
 - **Enable or disable** several mods, then select **Apply changes** to save them together. Press **Ctrl+Z** to discard pending switches and order changes. This shortcut cannot undo an installation.
 - **Find a mod** by name, folder or author. Switch to [list view](previews/list.png) for a denser layout. Sorting this view leaves the game's load order alone.
-- **Moving from Servo?** Keep its catalogue and sorting files available for Hammer's first launch. Hammer caches a copy. Choose another source in [Settings → Locations](previews/locations.png) or use **Profiles → Import copy** for a saved Servo profile.
+- **Moving from Servo?** Hammer doesn't need it. Hammer 1.15 copies the Nexus links of your installed mods and Servo's conflict rules about them into its own files once, then moves the old copies to `servo-legacy` in Hammer's data folder.
 
 ### Load order
 
 In [Load order](previews/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. You can also drag cards on **Installed** when it is sorted by load order. Each card stays in its Enabled or Disabled group. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
 
-Auto-sort uses mandatory rules, custom rankings, dependencies and before/after constraints. Auto Mod Loading (AML) can override this order. Check [AML rules](previews/aml.png) if the game loads mods in a different sequence.
+Auto-sort keeps your order and moves only the mods that your rules or their .mod files place elsewhere. Select **Sorting rules** on this page, or **Rules for this mod** in a mod's Actions, to add or remove rules: one mod loads before another, requires another, conflicts with another or is obsolete. Issues warns about broken rules. Auto Mod Loading (AML) can override this order. Check [AML rules](previews/aml.png) if the game loads mods in a different sequence.
 
 ## Launch options
 
@@ -27,7 +27,7 @@ Auto-sort uses mandatory rules, custom rankings, dependencies and before/after c
 
 ## Nexus Mods
 
-The [local catalogue](previews/browse.png) works offline. You can search Nexus, view details and browse [Trending](previews/trending.png) without signing in. File listings, update checks, downloads and collections require a verified account.
+[Browse](previews/trending.png) lists Nexus Mods and opens on Trending. You can search Nexus, view details and switch lists without signing in. File listings, update checks, downloads and collections require a verified account.
 
 ### Connect your account
 

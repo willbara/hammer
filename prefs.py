@@ -9,7 +9,7 @@ import design as d
 import presence
 from design import box, btn, label, line, row
 from library import VERSION, dump, load
-from options import CHECKS, DATES, LANGUAGES, PAGES, PREFS, SCALES, SIZES, accepts, colour, portable
+from options import CHECKS, DATES, PAGES, PREFS, SCALES, SIZES, accepts, colour, portable
 
 TABS = {
     "General": "settings",
@@ -260,14 +260,6 @@ class Preferences:
         )
         self.section("Region")
         self.pref_choice(
-            "language",
-            "Catalogue language",
-            "Mod names, descriptions and compatibility notes.",
-            LANGUAGES,
-            "globe",
-            self.reload,
-        )
-        self.pref_choice(
             "date", "Date format", "Used in the library, profiles and backup history.", DATES, "calendar"
         )
         self.section("Hammer")
@@ -429,8 +421,8 @@ class Preferences:
         )
         self.section("Sorting")
         self.panel(
-            "Sorting files",
-            "Edit your custom order, constraints or catalogue.",
+            "Mod rules",
+            "Conflicts, requirements and load order rules that Hammer checks.",
             [btn("Edit rules", self.rules_editor, "edit")],
             "order",
         )
@@ -444,12 +436,6 @@ class Preferences:
                 "Darktide",
                 l.game if l.ready else "Select the game directory to get started",
                 "gamepad",
-            ),
-            (
-                "data",
-                "Catalogue and sorting files",
-                l.data if l.data.exists() else l.root / "imported",
-                "library",
             ),
             ("settings_path", "Game settings", l.settings, "settings"),
         ]:

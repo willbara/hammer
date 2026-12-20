@@ -1,6 +1,5 @@
-"""Darktide library model. Scanning never writes to the game or Servo."""
+"""Darktide library model. Scanning never writes to the game."""
 
-import itertools
 import json
 import os
 import re
@@ -14,19 +13,24 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.14"
+VERSION = "1.15"
 HOME = Path.home()
-SERVO = HOME / ".config/Servo-Modquisitor"
-DATA = HOME / "Downloads/Servo-Modquisitor-2"
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
 ORDER = "mod_load_order.txt"
 CORE = {"base": ("Darktide Mod Loader", 19), "dmf": ("Darktide Mod Framework", 8)}
 SYSTEM = set(CORE)
 VERSION_FIELDS = ("version", "timestamp", "version_digest", "version_source")
-RULES = "mandatory_obsolete_incompatible_dependencies.json"
-DB = "mod_database.json"
-CUSTOM = "english_sort_order.txt"
+RULES = "rules.json"
+# Files Hammer 1.14 and earlier copied from Servo-Modquisitor. Read once by Library.adopt_legacy.
+LEGACY_RULES = "mandatory_obsolete_incompatible_dependencies.json"
+LEGACY_DB = "mod_database.json"
+RULE_KINDS = {
+    "before": "loads before",
+    "requires": "requires",
+    "conflict": "conflicts with",
+    "obsolete": "is obsolete",
+}
 NEXUS = "https://www.nexusmods.com/warhammer40kdarktide/mods/"
 PATCH = "9ba626afa44a3aa3.patch_999"
 GLOBAL = [
@@ -175,7 +179,7 @@ def release_order(version):
 
 
 def detect():
-    candidates = [load(SERVO / "config.json").get("game_root", "")]
+    candidates = []
     for steam in [
         HOME / ".local/share/Steam",
         HOME / ".steam/steam",
@@ -205,50 +209,56 @@ def nxid(url):
     return int(m[1]) if m else 0
 
 
-def validate_rules(filename, obj):
-    def strings(val):
-        return isinstance(val, list) and all(isinstance(s, str) for s in val)
+def validate_rules(obj):
+    """Hammer's rules file. Every list may be missing."""
 
-    fields = {
-        DB: {"mod_database": ("folder",)},
-        RULES: {
-            "incompatible_pairs": ("mod1", "mod2"),
-            "dependencies": ("required", "dependents"),
-            "load_order": ("before", "after"),
-        },
-    }
+    def strings(val):
+        return isinstance(val, list) and all(isinstance(v, str) for v in val)
+
     if not isinstance(obj, dict):
         raise TypeError("Expected a JSON object")
-    for k, keys in fields[filename].items():
-        if not isinstance(obj.get(k), list):
-            raise TypeError("Missing list " + k)
-        for entry in obj[k]:
-            if not isinstance(entry, dict) or not all(
-                (strings if key in ("dependents", "after") else lambda x: isinstance(x, str))(entry.get(key))
-                for key in keys
+    for key, (one, many) in {
+        "load_order": ("before", "after"),
+        "dependencies": ("required", "dependents"),
+        "incompatible_pairs": ("mod1", "mod2"),
+    }.items():
+        entries = obj.get(key, [])
+        if not isinstance(entries, list):
+            raise TypeError("Expected a list in " + key)
+        for e in entries:
+            other = e.get(many) if isinstance(e, dict) else None
+            if not (
+                isinstance(e, dict)
+                and isinstance(e.get(one), str)
+                and (isinstance(other, str) if key == "incompatible_pairs" else strings(other))
             ):
-                raise ValueError(f"Invalid entry in {k}")
-            if filename == DB:
-                for key in (
-                    "name",
-                    "description",
-                    "note",
-                    "category",
-                    "author",
-                    "url",
-                    "source_code_url",
-                    "nexus_picture_url",
-                    "nexus_file_pattern",
-                ):
-                    v = entry.get(key, "")
-                    if not (
-                        isinstance(v, str)
-                        or isinstance(v, dict)
-                        and all(isinstance(s, str) for s in v.values())
-                    ):
-                        raise ValueError(f"Invalid {key}")
-    if filename == RULES and not all(strings(obj.get(k)) for k in ("mandatory_order", "obsolete_mods")):
-        raise ValueError("Invalid order or obsolete list")
+                raise ValueError("Invalid entry in " + key)
+    if not strings(obj.get("obsolete_mods", [])):
+        raise ValueError("Invalid obsolete list")
+
+
+def rule_items(rules):
+    """Each rule as (kind, mod, other): mod loads before, requires or conflicts with other, or is obsolete."""
+    items = [("before", e["before"], n) for e in rules.get("load_order", []) for n in e["after"]]
+    items += [("requires", n, e["required"]) for e in rules.get("dependencies", []) for n in e["dependents"]]
+    items += [("conflict", e["mod1"], e["mod2"]) for e in rules.get("incompatible_pairs", [])]
+    items += [("obsolete", n, "") for n in rules.get("obsolete_mods", [])]
+    return list(dict.fromkeys(items))
+
+
+def rules_from(items):
+    before, needs = {}, {}
+    for kind, a, b in items:
+        if kind == "before":
+            before.setdefault(a, []).append(b)
+        elif kind == "requires":
+            needs.setdefault(b, []).append(a)
+    return {
+        "load_order": [{"before": a, "after": bs} for a, bs in before.items()],
+        "dependencies": [{"required": r, "dependents": ds} for r, ds in needs.items()],
+        "incompatible_pairs": [{"mod1": a, "mod2": b} for kind, a, b in items if kind == "conflict"],
+        "obsolete_mods": [a for kind, a, _ in items if kind == "obsolete"],
+    }
 
 
 def displaced(before, after):
@@ -289,12 +299,11 @@ def contains_patch(path, modified, size, inode):
 
 
 class Library:
-    def __init__(self, root=ROOT, game=None, data=None):
+    def __init__(self, root=ROOT, game=None):
         self.root = Path(root)
         self.config = load(self.root / "settings.json")
         self.meta = load(self.root / "metadata.json")
         self.latest = load(self.root / "updates.json")
-        self.data = Path(data or self.config.get("data") or DATA)
         self.game = Path(game or self.config.get("game") or detect() or self.root / "unconfigured")
         self.mods = self.game / "mods"
         self.orderfile = self.mods / ORDER
@@ -303,55 +312,79 @@ class Library:
             or self.game.parent.parent
             / "compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/user_settings.config"
         )
-        self.catalog = {}
-        self.lang = self.pref("language")
         self.errors = []
-        for filename in (DB, RULES):
-            obj = load(self.source(filename))
-            if obj:
-                try:
-                    validate_rules(filename, obj)
-                except (TypeError, ValueError) as e:
-                    self.errors.append(f"{filename} • {e}")
-                    obj = {}
-            if filename == DB:
-                self.dbversion = obj.get("version", "—")
-                for entry in obj.get("mod_database", []):
-                    self.catalog[entry["folder"]] = {k: local(v, self.lang) for k, v in entry.items()}
-            else:
-                self.rules = obj
-        self.custom = [s.strip() for s in read(self.source(CUSTOM)).splitlines() if valid(s.strip())]
+        self.rules = load(self.root / RULES)
+        try:
+            validate_rules(self.rules)
+        except (TypeError, ValueError) as e:
+            self.errors.append(f"{RULES} • {e}")
+            self.rules = {}
         self.versions = load(self.root / "imported-versions.json")
-        servo_profile = load(SERVO / "config.json").get("active_profile", "Default")
-        if valid(servo_profile):
-            for path in [SERVO, SERVO / "profiles" / servo_profile]:
-                for item in load(path / "nexus_versions.json").values():
-                    if isinstance(item, dict):
-                        self.versions[item.get("folder")] = item
         self.scan()
 
-    def source(self, file):
-        own = self.root / "rules" / file
-        if own.is_file():
-            return own
-        if (self.data / file).is_file():
-            return self.data / file
-        return self.root / "imported" / file
-
-    def remember_catalogue(self):
-        # A private fallback survives moving the original download directory.
-        if self.errors:
-            return
-        for filename in (DB, RULES, CUSTOM):
-            src = self.data / filename
-            dest = self.root / "imported" / filename
-            if src.is_file() and (not dest.is_file() or src.stat().st_mtime > dest.stat().st_mtime):
-                atomic(dest, src.read_bytes())
-        if self.versions:
-            dump(self.root / "imported-versions.json", self.versions)
+    def remember(self):
+        self.adopt_legacy()
         if self.ready and not self.config.get("game"):
             self.config["game"] = str(self.game)
             self.save()
+
+    def adopt_legacy(self):
+        """Hammer 1.14 and earlier read Servo-Modquisitor's catalogue and rules. Keep what concerns the
+        installed mods as Hammer's own metadata and rules, once, then set the old copies aside."""
+        old = [p for p in (self.root / "rules", self.root / "imported") if p.is_dir()]
+        if not old:
+            return
+
+        def first(name):
+            return next((load(p / name) for p in old if (p / name).is_file()), {})
+
+        mine = set(self.folders)
+        for entry in first(LEGACY_DB).get("mod_database", []):
+            n = entry.get("folder") if isinstance(entry, dict) else None
+            if n not in mine or self.meta.get(n, {}).get("url"):
+                continue
+            record = self.meta.setdefault(n, {})
+            for key in (
+                "name",
+                "author",
+                "category",
+                "description",
+                "url",
+                "source_code_url",
+                "nexus_picture_url",
+            ):
+                value = local(entry.get(key), "en")
+                if value and isinstance(value, str) and key not in record:
+                    record[key] = value
+        dump(self.root / "metadata.json", self.meta)
+        legacy = first(LEGACY_RULES)
+        try:
+            validate_rules(legacy)
+        except (TypeError, ValueError):
+            legacy = {}
+        if not (self.root / RULES).is_file():
+            # Conflicts still warn if the other mod is installed later. Other rules only matter between mods
+            # that are already here.
+            self.save_rules(
+                [
+                    (kind, a, b)
+                    for kind, a, b in rule_items(legacy)
+                    if (a in mine or b in mine if kind == "conflict" else a in mine and (not b or b in mine))
+                ]
+            )
+        aside = self.root / "servo-legacy"
+        aside.mkdir(exist_ok=True)
+        for p in old:
+            target = aside / p.name
+            p.rename(target if not target.exists() else aside / f"{p.name} {stamp()}")
+        if self.config.pop("data", None) is not None:
+            self.save()
+
+    def save_rules(self, items):
+        rules = rules_from(items)
+        validate_rules(rules)
+        dump(self.root / RULES, rules)
+        self.rules = rules
 
     def save(self):
         dump(self.root / "settings.json", self.config)
@@ -369,18 +402,12 @@ class Library:
         return value if accepts(key, value) else PREFS[key][0]
 
     def info(self, n):
-        info = dict(self.catalog.get(n, {}), **self.meta.get(n, {}))
+        info = dict(self.meta.get(n, {}))
         if n in CORE:
             name, mid = CORE[n]
             info.update(name=name, url=NEXUS + str(mid))
         if not info.get("url") and n in self.links and "url" not in self.meta.get(n, {}):
             info["url"] = self.links[n]
-        if (
-            info.get("url")
-            and info.get("url") != self.catalog.get(n, {}).get("url")
-            and "nexus_picture_url" not in self.meta.get(n, {})
-        ):
-            info.pop("nexus_picture_url", None)
         return info
 
     def title(self, n):
@@ -669,18 +696,14 @@ class Library:
                 yield n, b, None
         for dep in self.rules.get("dependencies", []):
             for n in dep["dependents"]:
-                yield dep["required"], n, dep.get("url", "")
+                yield dep["required"], n, dep.get("url") or self.info(dep["required"]).get("url", "")
         for pair in self.rules.get("load_order", []):
             for n in pair["after"]:
                 yield pair["before"], n, None
-        mandatory = [n for n in self.rules.get("mandatory_order", []) if n in self.order]
-        for a, b in itertools.pairwise(mandatory):
-            yield a, b, None
 
     def sorted_order(self):
-        priority = self.rules.get("mandatory_order", []) + self.custom
-        rank = {n: i for i, n in reversed(list(enumerate(priority)))}
-        todo = sorted(self.order, key=lambda n: rank.get(n, len(priority)))
+        """The current order, with each mod moved only as far as the rules require."""
+        todo = list(self.order)
         pred = {n: set() for n in todo}
         for a, b, _ in self.edges():
             if a in pred and b in pred:
@@ -716,7 +739,7 @@ class Library:
         for n in self.rules.get("obsolete_mods", []):
             if n in self.folders:
                 issues.append(
-                    Issue("Obsolete", n, "Flagged by the local rules. Check for a maintained version.")
+                    Issue("Obsolete", n, "Marked obsolete in your rules. Check for a maintained version.")
                 )
         for i in self.rules.get("incompatible_pairs", []):
             a, b = i["mod1"], i["mod2"]
@@ -725,7 +748,7 @@ class Library:
                     Issue(
                         "Conflict",
                         a,
-                        local(i.get("desc"), self.lang) or f"Overlaps with {self.title(b)}. Choose one.",
+                        f"Conflicts with {self.title(b)}. Choose one.",
                         b,
                     )
                 )
@@ -736,10 +759,6 @@ class Library:
                 issues.append(Issue("Dependency", b, "Requires " + self.title(a), a, url))
             elif a in self.enabled and self.order.index(a) > self.order.index(b):
                 issues.append(Issue("Priority", b, "Load after " + self.title(a), a))
-        if not self.rules:
-            issues.append(
-                Issue("Rules", "", "Select the Servo data folder in Settings to enable compatibility checks.")
-            )
         return list({(i.kind, i.name, i.target): i for i in issues}.values())
 
 

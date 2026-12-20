@@ -71,11 +71,7 @@ class Approvals:
             card = QWidget()
             card.setObjectName("panel")
             group = box(QVBoxLayout, card, 15, 9)
-            title = (
-                ui.lib.title(name)
-                if name in ui.lib.catalog or name in ui.lib.folders
-                else info.get("name") or name
-            )
+            title = ui.lib.title(name) if name in ui.lib.folders else info.get("name") or name
             group.addWidget(label(f"{title} {info.get('version') or ''}".strip(), "head", True))
             if info.get("file_name"):
                 group.addWidget(label(info["file_name"], "muted", True))

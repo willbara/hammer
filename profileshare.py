@@ -119,7 +119,7 @@ class ProfileShare:
                 )
             else:
                 state = "Download" if mid else "Not on Nexus"
-            item = QListWidgetItem(l.title(n) if n in l.catalog or n in l.folders else n, listing)
+            item = QListWidgetItem(l.title(n) if n in l.folders else n, listing)
             item.setData(d.Columns.ROLE, state + ("" if on else ", off"))
             item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
         layout.addWidget(listing, 1)

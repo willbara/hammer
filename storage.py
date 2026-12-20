@@ -15,12 +15,9 @@ from pathlib import Path
 
 from desktop import host_env
 from library import (
-    CUSTOM,
-    DB,
     GLOBAL,
     ORDER,
     PLUGIN_PATHS,
-    RULES,
     SNAPSHOT_PATHS,
     SYSTEM,
     VERSION_FIELDS,
@@ -29,7 +26,6 @@ from library import (
     read,
     stamp,
     valid,
-    validate_rules,
 )
 
 MAX_BYTES = 2 * 1024**3
@@ -337,11 +333,10 @@ class Plan:
     def __init__(self):
         self.mods = {}
         self.files = {}
-        self.rules = {}
 
     def add(self, root):
         regular(root)
-        before = len(self.mods) + len(self.files) + len(self.rules)
+        before = len(self.mods) + len(self.files)
         files = list(walk(root))
         for p in files:
             if p.suffix == ".mod":
@@ -356,12 +351,8 @@ class Plan:
             for rel in GLOBAL:
                 if p.as_posix().endswith("/" + rel):
                     self.files[rel] = p
-            if p.name in (DB, RULES, CUSTOM):
-                if p.name != CUSTOM:
-                    validate_rules(p.name, json.loads(read(p)))
-                self.rules[p.name] = p
-        if len(self.mods) + len(self.files) + len(self.rules) == before:
-            raise ValueError("No Darktide .mod manifests, loader files or sorting rules found.")
+        if len(self.mods) + len(self.files) == before:
+            raise ValueError("No Darktide .mod manifests or loader files found.")
 
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
         remove = set(remove)
@@ -418,12 +409,6 @@ class Plan:
                 elif n in self.mods:
                     item["version_source"] = "Unversioned install"
             dump(lib.root / "metadata.json", lib.meta)
-        for n, path in self.rules.items():
-            target = lib.root / "rules" / n
-            if target.is_file():
-                atomic(lib.root / "rules-history" / (stamp() + " " + n), target.read_bytes())
-            atomic(target, path.read_bytes())
-            lib.log("Mods", "Installed sorting file " + n)
 
 
 def restore(lib, src, only=None):

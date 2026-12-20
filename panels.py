@@ -596,7 +596,7 @@ class Panels:
                 v = label(value, "", True)
                 v.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 body.addLayout(row(k, v))
-            for key, caption in [("note", "Catalogue note"), ("notes", "My notes")]:
+            for key, caption in [("notes", "My notes")]:
                 if info.get(key):
                     body.addWidget(label(caption, "label"))
                     body.addWidget(label(info[key], "description", True))
@@ -659,6 +659,7 @@ class Panels:
                 add(main, "Dependencies & AML", "branch", lambda: self.aml_settings(n), True)
                 add(main, "Edit .mod file", "code", lambda: self.edit_manifest(n), True)
                 add(main, "Open folder", "folder", lambda: self.open_path(lib.folders[n]))
+            add(main, "Rules for this mod", "order", lambda: self.rules_editor(n), True)
             add(
                 main,
                 "Remove favourite" if lib.info(n).get("favorite") else "Add favourite",

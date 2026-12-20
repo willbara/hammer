@@ -7,20 +7,6 @@ importing and resetting leaves them alone.
 import re
 
 PAGES = ("Installed", "Browse", "Load order", "Updates", "Issues", "Profiles", "Game tools", "Last used")
-LANGUAGES = {
-    "en": "English",
-    "de": "Deutsch",
-    "es": "Español",
-    "fr": "Français",
-    "it": "Italiano",
-    "ja": "日本語",
-    "ko": "한국어",
-    "pl": "Polski",
-    "pt-br": "Português (BR)",
-    "ru": "Русский",
-    "zh-hans": "简体中文",
-    "zh-hant": "繁體中文",
-}
 DATES = {"%Y-%m-%d": "YYYY-MM-DD", "%d-%m-%Y": "DD-MM-YYYY", "%m-%d-%Y": "MM-DD-YYYY"}
 SORTS = ("Load order", "Name", "Category", "Recently modified")
 CHECKS = ("Manual", "Every launch", "Daily", "Weekly")
@@ -56,7 +42,6 @@ PREFS = {
     "notify_updates": (True, SWITCH),
     "notify_downloads": (True, SWITCH),
     "notify_game": (True, SWITCH),
-    "language": ("en", tuple(LANGUAGES)),
     "date": ("%Y-%m-%d", tuple(DATES)),
     # Library
     "activate": (True, SWITCH),

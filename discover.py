@@ -157,10 +157,9 @@ class Discover:
 
     def feed_bar(self):
         bar = row(space=7)
-        for name, (key, tip) in {"Catalogue": ("library", "Mods listed on this computer"), **FEEDS}.items():
-            on = (self.feed or "Catalogue") == name
-            chosen = self.clear_online if name == "Catalogue" else lambda n=name: self.load_feed(n)
-            chip = btn(name, chosen, key, "chipOn" if on else "chip", tip)
+        for name, (key, tip) in FEEDS.items():
+            on = self.feed == name
+            chip = btn(name, lambda n=name: self.load_feed(n), key, "chipOn" if on else "chip", tip)
             chip.setMinimumHeight(34)
             chip.setIconSize(d.QSize(16, 16))
             chip.setAccessibleName(name)
@@ -189,8 +188,14 @@ class Discover:
     def search_online(self):
         self.load_feed(self.feed or "Popular")
 
-    def load_feed(self, feed, more=False):
-        """Fetch one sorted page. The text in the search field narrows it on Nexus."""
+    def open_browse(self):
+        """Browse lists Nexus Mods, so an empty page starts with the first list."""
+        if not self.remote and not self.job:
+            self.load_feed(next(iter(FEEDS)), follow=False)
+
+    def load_feed(self, feed, more=False, follow=True):
+        """Fetch one sorted page. The text in the search field narrows it on Nexus. Without follow, results
+        that arrive after leaving Browse are dropped instead of bringing it back."""
         if self.job:
             return self.hint("Wait for the current request to finish.")
         text = self.searched if more else self.queries.get("Browse", "").strip()
@@ -198,6 +203,8 @@ class Discover:
 
         def done(result):
             total, nodes = result
+            if not follow and self.page != "Browse":
+                return
             remote = dict(self.remote) if more else {}
             for i in nodes:
                 remote[self.by_id(i["modId"])] = {

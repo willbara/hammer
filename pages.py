@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
@@ -32,21 +33,15 @@ from journal import KINDS, names, read_log
 from journal import entries as log_entries
 from library import (
     CORE,
-    CUSTOM,
-    DB,
     GLOBAL,
     NEXUS,
     ORDER,
-    RULES,
-    SERVO,
-    SNAPSHOT_PATHS,
+    RULE_KINDS,
     atomic,
-    load,
     read,
+    rule_items,
     stamp,
     valid,
-    validate_rules,
-    version_text,
 )
 from nexus_downloads import downloads_dir
 
@@ -169,17 +164,6 @@ class Pages:
                 ],
                 "layers",
             )
-        servo = SERVO / "profiles"
-        if servo.is_dir():
-            self.section("Import from Servo-Modquisitor")
-            for p in servo.iterdir():
-                if (p / "mods" / ORDER).is_file():
-                    self.panel(
-                        p.name,
-                        "Copy this profile into Hammer. The original stays in place.",
-                        [btn("Import copy", lambda p=p: self.import_servo(p), "download")],
-                        "layers",
-                    )
 
     def date_size(self, path):
         stat = path.stat()
@@ -282,29 +266,6 @@ class Pages:
             else:
                 shutil.copyfile(p, name)
             self.notify(f"Exported profile {p.stem} to {name}", "Backups")
-
-    def import_servo(self, p):
-        if dest := self.name_dialog("Import Servo profile", "Servo " + p.name):
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=dest.parent) as td:
-                tmp = Path(td) / "import.zip"
-                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-                    for f in storage.walk(p / "mods"):
-                        z.write(f, f.relative_to(p))
-                    versions = {}
-                    for key, item in load(p / "nexus_versions.json").items():
-                        if not isinstance(item, dict):
-                            continue
-                        n = "base" if key == "19:base" else item.get("folder")
-                        if isinstance(n, str) and valid(n) and (v := version_text(item.get("version"))):
-                            versions[n] = v
-                    z.writestr("hammer-versions.json", json.dumps(versions))
-                    for rel in SNAPSHOT_PATHS:
-                        if (p / rel).is_file():
-                            z.write(p / rel, rel)
-                tmp.rename(dest)
-            self.redraw()
-            self.notify(f"Imported Servo profile {p.name} as {dest.stem}", "Backups")
 
     def import_profile(self):
         src = self.pick_path("Import mod profile", str(Path.home()), "ZIP (*.zip)")
@@ -689,32 +650,120 @@ class Pages:
             + (" A snapshot is saved first." if storage.wanted(self.lib, "Manifest") else ""),
         )
 
-    def rules_editor(self):
-        if not self.clean():
-            return
-
-        def edit(file):
-            def validate(s):
-                if file != CUSTOM:
-                    validate_rules(file, json.loads(s))
-
-            self.editor(
-                file,
-                self.lib.source(file),
-                self.lib.root / "rules" / file,
-                "Saves a private copy in Hammer. The original sorting files stay untouched.",
-                validate,
+    def rules_editor(self, focus=""):
+        """Hammer's own rules, one sentence each. With focus, only the rules about that mod."""
+        lib = self.lib
+        names = sorted(lib.folders, key=lambda n: lib.title(n).casefold())
+        dlg, l = self.dialog("Mod rules" if not focus else "Rules for " + lib.title(focus), 640)
+        l.addWidget(
+            label(
+                "Hammer checks these rules in Issues and follows them in Auto-sort. "
+                "Rules inside each mod's .mod file apply as well.",
+                "muted",
+                True,
             )
-
-        self.menu(
-            [
-                ("Custom order", lambda: edit(CUSTOM)),
-                ("Dependencies & conflicts", lambda: edit(RULES)),
-                ("Catalogue JSON", lambda: edit(DB)),
-                ("Install rules archive…", self.files),
-                ("Nexus sorting files", lambda: self.web(NEXUS + "139?tab=files")),
-            ]
         )
+        holder = QWidget()
+        listing = box(QVBoxLayout, holder, space=6)
+        area = d.QScrollArea()
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        area.setWidget(holder)
+        area.setMinimumHeight(220)
+        l.addWidget(area, 1)
+
+        def sentence(kind, a, b):
+            return f"{lib.title(a)} {RULE_KINDS[kind]}" + (f" {lib.title(b)}" if b else "")
+
+        def store(items, text):
+            previous = lib.rules
+            lib.save_rules(items)
+            try:
+                lib.sorted_order()
+            except ValueError:
+                lib.save_rules(rule_items(previous))
+                raise ValueError("That rule would make the load order go in a circle.") from None
+            self.log("Mods", text)
+            fill()
+
+        def remove(item):
+            store([i for i in rule_items(lib.rules) if i != item], "Removed rule: " + sentence(*item))
+
+        def fill():
+            while listing.count():
+                if w := listing.takeAt(0).widget():
+                    w.hide()
+                    w.deleteLater()
+            order = list(RULE_KINDS)
+            shown = sorted(
+                (i for i in rule_items(lib.rules) if not focus or focus in i[1:]),
+                key=lambda i: (order.index(i[0]), lib.title(i[1]).casefold()),
+            )
+            for item in shown:
+                line_ = QWidget()
+                line_.setObjectName("panel")
+                box(QHBoxLayout, line_, (14, 6, 8, 6)).addLayout(
+                    row(
+                        label(sentence(*item), "", True),
+                        None,
+                        btn("", lambda i=item: remove(i), "trash", "flat", "Remove rule"),
+                    )
+                )
+                listing.addWidget(line_)
+            if not shown:
+                listing.addWidget(label("No rules yet. Add one below.", "muted"))
+            listing.addStretch()
+
+        def chooser(initial):
+            c = QComboBox()
+            c.setEditable(True)
+            c.setInsertPolicy(QComboBox.NoInsert)
+            for n in names:
+                c.addItem(lib.title(n), n)
+            c.setCurrentIndex(names.index(initial) if initial in names else -1)
+            c.setMinimumWidth(150)
+            return c
+
+        def chosen(c):
+            """An installed mod by its name, or any valid folder name typed in."""
+            text = c.currentText().strip()
+            i = c.findText(text, Qt.MatchFixedString)
+            return c.itemData(i) if i >= 0 else text
+
+        first, other = chooser(focus), chooser("")
+        kind = QComboBox()
+        for key, text in RULE_KINDS.items():
+            kind.addItem(text, key)
+        kind.currentIndexChanged.connect(lambda: other.setVisible(kind.currentData() != "obsolete"))
+
+        def add():
+            item = (
+                kind.currentData(),
+                chosen(first),
+                "" if kind.currentData() == "obsolete" else chosen(other),
+            )
+            if not valid(item[1]) or item[2] and not valid(item[2]) or item[0] != "obsolete" and not item[2]:
+                raise ValueError("Choose two mods, or type their folder names.")
+            if item[1] == item[2]:
+                raise ValueError("A rule needs two different mods.")
+            items = rule_items(lib.rules)
+            if item in items:
+                return self.hint("That rule already exists.")
+            store([*items, item], "Added rule: " + sentence(*item))
+            other.setCurrentIndex(-1)
+
+        def clear():
+            if self.confirm("Remove all rules", "Remove every rule in this list?", "Remove all", "danger"):
+                store([], "Removed all rules")
+
+        fill()
+        l.addWidget(label("Add a rule", "head"))
+        l.addLayout(row(first, kind, other, btn("Add", add, "plus", "primary"), space=6))
+        l.addLayout(
+            row(btn("Remove all", clear, "trash") if not focus else None, None, btn("Done", dlg.accept))
+        )
+        dlg.exec()
+        self.redraw()
 
     def artwork(self, n):
         f = self.pick_path("Choose cover", str(Path.home()), "Images (*.png *.jpg *.webp *.jpeg)")
@@ -938,15 +987,6 @@ class Pages:
             "settings",
         )
         self.panel(
-            "Sorting rules",
-            f"Rules {l.rules.get('version', 'unknown')}, catalogue {l.dbversion}",
-            [
-                btn("Edit rules", self.rules_editor, "edit"),
-                btn("Get rules", lambda: self.get_files("Sorting Rules", 139), "download"),
-            ],
-            "order",
-        )
-        self.panel(
             "Clear shader caches",
             "Move generated .pso_lib files to a dated backup with the game closed.",
             [btn("Clear cache", self.clear_cache, "trash")],
@@ -1071,10 +1111,8 @@ class Pages:
             if not (Path(s) / "binaries/Darktide.exe").exists():
                 raise ValueError("Select the game root containing binaries/Darktide.exe.")
             self.lib.config.pop("settings_path", None)
-        if key == "data" and not (Path(s) / DB).exists():
-            raise ValueError("Choose the directory containing mod_database.json.")
         self.config(key, s)
-        title = {"game": "Darktide folder", "data": "Catalogue folder", "settings_path": "Game settings file"}
+        title = {"game": "Darktide folder", "settings_path": "Game settings file"}
         self.log("Settings", f"{title[key]}: {s}")
         self.reload()
         if key == "game":

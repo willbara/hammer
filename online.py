@@ -1,4 +1,4 @@
-"""Nexus API integration and the catalogue. Credentials never go to download mirrors."""
+"""Nexus API integration and Nexus listings. Credentials never go to download mirrors."""
 
 import json
 import re
@@ -292,11 +292,7 @@ class Online(Account):
             if int(mid) == core_id:
                 return n
         return next(
-            (
-                n
-                for n in [*self.lib.folders, *self.lib.catalog]
-                if nxid(self.lib.info(n).get("url")) == int(mid)
-            ),
+            (n for n in self.lib.folders if nxid(self.lib.info(n).get("url")) == int(mid)),
             f"Nexus {mid}",
         )
 
@@ -549,8 +545,6 @@ class Online(Account):
             info = lib.info(n)
             if nxid(info.get("url")):
                 mods[n] = info
-        if not only and lib.rules:
-            mods["Sorting Rules"] = {"url": NEXUS + "139"}
 
         def run(progress):
             results = {}
@@ -560,22 +554,14 @@ class Online(Account):
                 mid = nxid(info["url"])
                 try:
                     files = api(self.api_key, GAME + f"{mid}/files.json")["files"]
-                    if n == "Sorting Rules":
-                        candidates = [
-                            i
-                            for i in files
-                            if "sort" in i.get("name", "").lower() and i.get("category_id") not in (4, 6, 7)
-                        ]
-                        f = max(candidates, key=lambda x: x.get("uploaded_timestamp", 0), default=None)
-                    else:
-                        f = choose_file(files, info.get("nexus_file_pattern", ""))
+                    f = choose_file(files, info.get("nexus_file_pattern", ""))
                     if n in CORE and (not f or not f.get("version") or not f.get("file_id")):
                         # Multiple main files may refer to different installers. Show
                         # the advertised version but require an explicit file choice.
                         page = api(self.api_key, GAME + f"{mid}.json")
                         f = {"ambiguous": True, "version": page.get("version", "")}
                     results[n] = dict(f) if f else {"ambiguous": True}
-                    if n not in CORE and n != "Sorting Rules" and not info.get("nexus_picture_url"):
+                    if n not in CORE and not info.get("nexus_picture_url"):
                         try:
                             results[n]["picture"] = api(self.api_key, GAME + f"{mid}.json").get("picture_url")
                         except (ValueError, OSError) as exc:
@@ -595,7 +581,7 @@ class Online(Account):
         def done(pair):
             results, errors = pair
             for n, f in list(results.items()):
-                if n != "Sorting Rules" and nxid(self.lib.info(n).get("url")) != nxid(mods[n]["url"]):
+                if nxid(self.lib.info(n).get("url")) != nxid(mods[n]["url"]):
                     del results[n]
                     continue
                 if url := f.pop("picture", None):
@@ -810,14 +796,6 @@ class Online(Account):
         self.section("Core components")
         for n in CORE:
             self.core_panel(n, choices)
-        rules = lib.latest.get("Sorting Rules", {})
-        if rules.get("version") and rules.get("version") != lib.rules.get("version"):
-            self.panel(
-                "Sorting rules",
-                f"{lib.rules.get('version', 'Unknown')}   →   {rules['version']}",
-                [btn("Review files", lambda: self.get_files("Sorting Rules", 139), "download")],
-                "order",
-            )
         updates = [n for n in linked if lib.update(n) and lib.latest[n].get("file_id")]
 
         def install():

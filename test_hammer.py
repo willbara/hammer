@@ -28,7 +28,7 @@ import prefs
 import storage
 from app import PAGES, Hammer
 from journal import entries as log_entries
-from library import DB, NEXUS, ORDER, RULES, Library, displaced, dump
+from library import NEXUS, ORDER, RULES, Library, displaced, dump
 from nexus_downloads import downloads_dir
 from online import choose_file, parse_link
 from pages import edited, entries
@@ -49,7 +49,6 @@ class Fixture(unittest.TestCase):
         self.root = Path(tmp.name)
         self.game = self.root / "Darktide"
         self.mods = self.game / "mods"
-        self.data = self.root / "data"
         self.cfg = self.root / "config"
         (self.game / "binaries").mkdir(parents=True)
         (self.game / "binaries/Darktide.exe").touch()
@@ -58,19 +57,13 @@ class Fixture(unittest.TestCase):
             (self.mods / n / (n + ".mod")).write_text('return {\n version = "1.0",\n}\n')
         self.order = self.mods / ORDER
         self.order.write_bytes(b"-- my order\r\nFirst\r\n-- Second\r\nThird\r\n")
+        dump(self.cfg / "settings.json", {"game": str(self.game), "thumbnails": False})
+        dump(self.cfg / "metadata.json", {"First": {"name": "First Mod", "url": NEXUS + "123"}})
         dump(
-            self.cfg / "settings.json", {"game": str(self.game), "data": str(self.data), "thumbnails": False}
-        )
-        dump(
-            self.data / DB,
-            {"mod_database": [{"folder": "First", "name": {"en": "First Mod"}, "url": NEXUS + "123"}]},
-        )
-        dump(
-            self.data / RULES,
+            self.cfg / RULES,
             {
-                "mandatory_order": [],
                 "obsolete_mods": ["Second"],
-                "dependencies": [{"required": "Second", "dependents": ["First"], "url": ""}],
+                "dependencies": [{"required": "Second", "dependents": ["First"]}],
                 "load_order": [{"before": "Third", "after": ["Second"]}],
                 "incompatible_pairs": [{"mod1": "First", "mod2": "Third"}],
             },
@@ -366,12 +359,98 @@ class Fixture(unittest.TestCase):
             w.import_code(shared)
         self.assertEqual(w.lib.config["profile"], "Friends 2")
 
-    def test_catalogue_fallback(self):
-        self.l.remember_catalogue()
-        self.data.rename(self.root / "moved")
-        reopened = Library(self.cfg)
-        self.assertEqual(self.l.catalog, reopened.catalog)
-        self.assertEqual(self.l.rules, reopened.rules)
+    def test_adopt_legacy_servo_files(self):
+        (self.cfg / RULES).unlink()
+        dump(self.cfg / "metadata.json", {})
+        old = self.cfg / "imported"
+        dump(
+            old / "mod_database.json",
+            {
+                "mod_database": [
+                    {"folder": "Second", "name": {"en": "Second Mod", "de": "Zweite"}, "url": NEXUS + "5"},
+                    {"folder": "Elsewhere", "name": "Not installed", "url": NEXUS + "6"},
+                ]
+            },
+        )
+        dump(
+            old / "mandatory_obsolete_incompatible_dependencies.json",
+            {
+                "mandatory_order": ["Third"],
+                "obsolete_mods": ["Gone"],
+                "dependencies": [],
+                "load_order": [{"before": "Third", "after": ["Second", "Faraway"]}],
+                "incompatible_pairs": [{"mod1": "First", "mod2": "Other"}, {"mod1": "Nope", "mod2": "Never"}],
+            },
+        )
+        (self.cfg / "rules").mkdir()
+        (self.cfg / "rules/english_sort_order.txt").write_text("Third\n")
+        dump(self.cfg / "settings.json", {"game": str(self.game), "data": "/old/servo"})
+        lib = Library(self.cfg)
+        lib.remember()
+        self.assertEqual(lib.meta["Second"], {"name": "Second Mod", "url": NEXUS + "5"})
+        self.assertNotIn("Elsewhere", lib.meta)
+        self.assertEqual(
+            Library(self.cfg).rules,
+            {
+                "load_order": [{"before": "Third", "after": ["Second"]}],
+                "dependencies": [],
+                "incompatible_pairs": [{"mod1": "First", "mod2": "Other"}],
+                "obsolete_mods": [],
+            },
+        )
+        self.assertFalse(old.exists() or (self.cfg / "rules").exists())
+        self.assertTrue((self.cfg / "servo-legacy/imported/mod_database.json").is_file())
+        self.assertNotIn("data", Library(self.cfg).config)
+        lib.save_rules([])
+        lib.remember()
+        self.assertEqual(Library(self.cfg).rules["load_order"], [])
+
+    def test_rules_round_trip(self):
+        from library import rule_items, rules_from
+
+        items = rule_items(self.l.rules)
+        self.assertEqual(
+            set(items),
+            {
+                ("before", "Third", "Second"),
+                ("requires", "First", "Second"),
+                ("conflict", "First", "Third"),
+                ("obsolete", "Second", ""),
+            },
+        )
+        self.assertEqual(rule_items(rules_from(items)), items)
+
+    def test_rules_editor(self):
+        from PySide6.QtWidgets import QComboBox, QPushButton
+
+        w = self.window()
+        seen = []
+
+        def use(dlg):
+            boxes = dlg.findChildren(QComboBox)
+            first, kind, other = boxes
+            first.setCurrentIndex(first.findData("Third"))
+            kind.setCurrentIndex(kind.findData("conflict"))
+            other.setEditText("FutureMod")
+            add = next(b for b in dlg.findChildren(QPushButton) if b.text().strip() == "Add")
+            add.click()
+            seen.append(("conflict", "Third", "FutureMod") in rule_items(w.lib.rules))
+            kind.setCurrentIndex(kind.findData("before"))
+            first.setCurrentIndex(first.findData("Second"))
+            other.setCurrentIndex(other.findData("Third"))
+            with patch("sys.excepthook") as hook:
+                add.click()  # Third already loads before Second.
+            seen.append(hook.call_args.args[0] is ValueError)
+            seen.append(("before", "Second", "Third") in rule_items(w.lib.rules))
+            dlg.accept()
+
+        from library import rule_items
+
+        with patch("panels.Sheet.exec", lambda dlg: use(dlg)), patch("sys.excepthook") as unexpected:
+            w.rules_editor()
+        unexpected.assert_not_called()
+        self.assertEqual(seen, [True, True, False])
+        self.assertIn(("conflict", "Third", "FutureMod"), rule_items(Library(self.cfg).rules))
 
     def test_enable_requirements(self):
         w = self.window()
@@ -783,7 +862,7 @@ class Fixture(unittest.TestCase):
         w.api_key = "demo"
         w.lib.meta["base"] = {"version": "unknown"}
         w.lib.meta["dmf"] = {"version": "1.0"}
-        w.lib.catalog.clear()
+        del w.lib.meta["First"]["url"]
         self.assertEqual(w.by_id(19), "base")
         self.assertEqual(w.by_id(8), "dmf")
         w.lib.rules = {}
@@ -1183,22 +1262,6 @@ class Fixture(unittest.TestCase):
             self.wait_request(w)
             resumed.assert_called_once_with("First", 123)
 
-    def test_servo_profile_versions_import(self):
-        profile = self.root / "servo"
-        store = profile / "mods"
-        store.mkdir(parents=True)
-        shutil.copyfile(self.order, store / ORDER)
-        shutil.copytree(self.mods / "First", store / "First")
-        dump(profile / "nexus_versions.json", {"123:First": {"folder": "First", "version": "3.2.1"}})
-        w = self.window()
-        target = w.profile_path("imported")
-        with patch.object(w, "name_dialog", return_value=target):
-            w.import_servo(profile)
-        with zipfile.ZipFile(target) as archive:
-            import json
-
-            self.assertEqual(json.loads(archive.read("hammer-versions.json")), {"First": "3.2.1"})
-
     def test_manual_archive_match_and_unversioned_replacement(self):
         w = self.window()
         path = self.root / "First-123-2.0.zip"
@@ -1399,7 +1462,7 @@ class Fixture(unittest.TestCase):
     def test_changelog(self):
         w = self.window()
         w.api_key = "demo"
-        w.lib.meta["First"] = {"version": "1.9"}
+        w.lib.meta["First"]["version"] = "1.9"
         for data, expected in [
             ([], "not written"),
             ({"1.8": ["Old"], "2.0": ["B &amp; C"], "1.10": ["A"]}, "2.0\n•  B & C\n\n1.10\n•  A"),
@@ -1915,7 +1978,7 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "confirm", return_value=True):
             w.reset_prefs()
         self.assertEqual(w.lib.pref("limit"), 15)
-        for key in ("game", "data", "remember_key", "download_dir"):
+        for key in ("game", "remember_key", "download_dir"):
             self.assertIn(key, w.lib.config)
         saved[prefs.FORMAT].update(game="/elsewhere", after_launch="explode")
         out.write_text(json.dumps(saved))
