@@ -80,13 +80,13 @@ class Preferences:
             "Nexus Mods": self.nexus_controls,
             "Locations": self.location_prefs,
         }
-        self.section_prefix = ""
+        self.section_note = ""
         if not words:
             return build[self.pref_tab]()
         for name, fill in build.items():
-            self.section_prefix = name + "   ·   "
+            self.section_note = name
             fill()
-        self.section_prefix = ""
+        self.section_note = ""
         self.narrow_settings(words)
 
     def narrow_settings(self, words):
@@ -96,7 +96,7 @@ class Preferences:
             if w is None:
                 continue
             if w.objectName() == "label":
-                heading, caption = w, w.text()
+                heading, caption = w, w.property("plain")
                 w.hide()
                 continue
             texts = [caption]

@@ -261,16 +261,7 @@ class Online(Account):
             text.addWidget(label(info.get("name") or self.lib.title(n), "head", True))
             text.addWidget(
                 label(
-                    "   ·   ".join(
-                        filter(
-                            None,
-                            [
-                                info.get("category"),
-                                info.get("author"),
-                                "Installed" if n in self.lib.folders else "",
-                            ],
-                        )
-                    ),
+                    ", by ".join(filter(None, [info.get("category") or "Mod", info.get("author")])),
                     "muted",
                     True,
                 )
@@ -280,6 +271,8 @@ class Online(Account):
             if stats := self.online_stats(info):
                 text.addWidget(stats)
             l.addLayout(text, 1)
+            if n in self.lib.folders:
+                l.addWidget(d.badge("Installed"))
             open_details = btn("Details", lambda n=n: self.details(n))
             open_details.setProperty("rowDetails", True)
             l.addWidget(open_details)
@@ -321,9 +314,11 @@ class Online(Account):
                 return self.fail("No current downloads.")
             dlg, l = self.dialog(info.get("name") or n, 630)
             w = QListWidget()
+            d.Columns(w, below=True)
             l.addWidget(w)
             for i in files:
-                parts = [i["name"], i.get("version"), FILE_KINDS.get(i.get("category_name"), "Old version")]
+                version = "Version " + str(i["version"]) if i.get("version") else ""
+                parts = [version, FILE_KINDS.get(i.get("category_name"), "Old version").lower()]
                 if i.get("uploaded_timestamp"):
                     parts.append(
                         datetime.fromtimestamp(i["uploaded_timestamp"])
@@ -332,7 +327,9 @@ class Online(Account):
                     )
                 if i.get("size_in_bytes"):
                     parts.append(f"{i['size_in_bytes'] / 1048576:.1f} MB")
-                w.addItem("   ·   ".join(filter(None, parts)))
+                text = ", ".join(filter(None, parts))
+                item = QListWidgetItem(i["name"], w)
+                item.setData(d.Columns.ROLE, text[0].upper() + text[1:])
             w.setCurrentRow(0)
             l.addLayout(
                 row(
@@ -505,11 +502,13 @@ class Online(Account):
             dlg, l = self.dialog(data["collection"]["name"], 640)
             w = QListWidget()
             l.addWidget(w)
+            d.Columns(w)
             for i in data["modFiles"]:
                 f = i.get("file")
                 if not f:
                     continue
-                item = QListWidgetItem(f["name"] + ("    ·   Optional" if i["optional"] else ""), w)
+                item = QListWidgetItem(f["name"], w)
+                item.setData(d.Columns.ROLE, "Optional" if i["optional"] else "")
                 item.setCheckState(Qt.Unchecked if i["optional"] else Qt.Checked)
                 item.setData(Qt.UserRole, (self.by_id(f["modId"]), f["modId"], i["fileId"], {}, f))
             l.addWidget(
@@ -623,16 +622,14 @@ class Online(Account):
                     filter(
                         None,
                         [
-                            ("Automatic check   ·   " if automatic else "")
-                            + f"Checked {len(mods)} item"
-                            + "s" * (len(mods) != 1),
-                            f"{updates} update{'s' * (updates != 1)} available"
+                            f"Checked {len(mods)} item{'s' * (len(mods) != 1)}"
+                            + (" automatically" if automatic else ""),
+                            f"{updates} update{'s' * (updates != 1)} available: {names(waiting, 6)}"
                             if updates
                             else ""
                             if errors
                             else "Up to date",
                             f"{len(errors)} failed" if errors else "",
-                            names(waiting, 6) if updates else "",
                         ],
                     )
                 ),
@@ -725,6 +722,22 @@ class Online(Account):
             self.log("Mods", f"Set the installed version of {self.lib.title(n)} to {version or 'unknown'}")
             self.write_meta()
 
+    def version_status(self, current, found):
+        """One sentence about an installed version and what Nexus lists for it."""
+        have = "Version " + current if current else "Installed version unknown"
+        listed = found.get("version")
+        if found.get("failed"):
+            return have + ". The last check failed."
+        if not found:
+            return have + ", not checked yet"
+        if listed and listed == current:
+            return have + ", up to date"
+        if found.get("ambiguous") or not listed:
+            return have + ". Nexus has several files to choose from."
+        if current and release_order(current) > release_order(listed):
+            return f"{have}, newer than {listed} on Nexus"
+        return f"{have}. Nexus has {listed}."
+
     def core_panel(self, n, choices=None):
         lib = self.lib
         name, mid = CORE[n]
@@ -732,35 +745,25 @@ class Online(Account):
         current = lib.version(n) if installed else ""
         f = lib.latest.get(n, {})
         version = f.get("version")
-        status = (
-            "Installed   " + (current or "·   Version unknown") if installed else "Required   ·   Missing"
-        )
+        status = self.version_status(current, f) if installed else "Required, not installed"
         actions = []
         glyph = "check" if installed else "box"
         if f.get("failed"):
-            status += "     ·     Check failed"
             glyph = "issues"
-        elif f.get("ambiguous"):
-            status += ("     ·     Nexus   " + version if version else "") + (
-                "     ·     Up to date" if current and current == version else "     ·     Review files"
-            )
-        elif version:
-            status += "     ·     Nexus   " + version
-            if lib.newer(n) and lib.ignored(n):
-                status = f"{current}   →   {version}     ·     {lib.ignored(n)}"
-                glyph = "pin" if lib.ignored(n) == "Pinned" else "skip"
-            elif lib.newer(n):
-                status = f"{current}   →   {version}     ·     Update available"
+        elif version and not f.get("ambiguous") and lib.newer(n):
+            status = f"{current}   →   {version}"
+            if ignored := lib.ignored(n):
+                glyph = "pin" if ignored == "Pinned" else "skip"
+                actions.append(d.badge(ignored))
+            else:
                 glyph = "updates"
-                if choices is not None and f.get("file_id"):
+                if choices is None:
+                    actions.append(d.badge("Update available"))
+                elif f.get("file_id"):
                     choices[n] = QCheckBox()
                     choices[n].setAccessibleName("Update " + name)
                     actions.append(choices[n])
                     actions.append(btn("", lambda: self.changelog(n), "book", "", "View changes"))
-            elif current == version:
-                status += "     ·     Up to date"
-        elif choices is not None:
-            status += "     ·     Unchecked"
         if choices is not None and installed:
             actions.append(
                 btn(
@@ -787,19 +790,13 @@ class Online(Account):
         lib = self.lib
         self.title.addWidget(btn("Check updates", self.check_updates, "refresh", "primary"))
         if self.premium is False:
-            self.stack.addWidget(
-                label(
-                    "Free account   ·   Select updates, then approve each download on Nexus.", "muted", True
-                )
-            )
+            self.stack.addWidget(label("Select updates, then approve each download on Nexus.", "muted", True))
         linked = [n for n in lib.folders if n not in CORE and nxid(lib.info(n).get("url"))]
-        summary = [f"{len(linked)} linked mods", "Loader and framework"]
+        checked = "No full check yet"
         if last := lib.config.get("last_check"):
-            stamp = datetime.fromtimestamp(last).astimezone().strftime(lib.pref("date") + " at %H:%M")
-            summary.append("Last full check   " + stamp)
-        else:
-            summary.append("No full check yet")
-        self.stack.addWidget(label("     ·     ".join(summary), "muted", True))
+            stamp = datetime.fromtimestamp(last).astimezone()
+            checked = "Last checked " + stamp.strftime(lib.pref("date") + " at %H:%M")
+        self.stack.addWidget(label(checked, "muted", True))
         missing = [n for n in linked if not lib.version(n)]
         if missing:
             self.stack.addWidget(
@@ -817,7 +814,7 @@ class Online(Account):
         if rules.get("version") and rules.get("version") != lib.rules.get("version"):
             self.panel(
                 "Sorting rules",
-                f"Local   {lib.rules.get('version', 'Unknown')}     ·     Nexus   {rules['version']}",
+                f"{lib.rules.get('version', 'Unknown')}   →   {rules['version']}",
                 [btn("Review files", lambda: self.get_files("Sorting Rules", 139), "download")],
                 "order",
             )
@@ -875,33 +872,28 @@ class Online(Account):
                 if lib.newer(n):
                     status = f"{current}   →   {lib.latest[n]['version']}"
                 else:
-                    status = "Installed   " + current
+                    status = "Version " + current
                 self.panel(
                     lib.title(n),
-                    status + "     ·     " + lib.ignored(n),
+                    status,
                     [
-                        btn(text, fn, key)
-                        for text, fn, key in self.ignore_actions(n)
-                        if key in ("unpin", "undo")
-                    ]
-                    + [btn("Files", lambda n=n: self.get_files(n), "download")],
+                        d.badge(lib.ignored(n)),
+                        *(
+                            btn(text, fn, key)
+                            for text, fn, key in self.ignore_actions(n)
+                            if key in ("unpin", "undo")
+                        ),
+                        btn("Files", lambda n=n: self.get_files(n), "download"),
+                    ],
                     "pin" if lib.ignored(n) == "Pinned" else "skip",
                 )
-        self.section("Linked mods")
-        for n in linked:
-            if n in updates or n in ignored:
-                continue
+        rest = [n for n in linked if n not in updates and n not in ignored]
+        self.section("Linked mods", str(len(rest)))
+        for n in rest:
             f = lib.latest.get(n, {})
             current = lib.version(n)
             listed = "" if f.get("failed") else f.get("version") or ""
-            if listed and current == listed:
-                status = f"Installed   {current}     ·     Up to date"
-            else:
-                status = f"Installed   {current or 'Unknown'}     ·     Nexus   " + (
-                    "Check failed" if f.get("failed") else listed or ("Choose file" if f else "Unchecked")
-                )
-                if listed and current and release_order(current) > release_order(listed):
-                    status += "     ·     Yours is newer"
+            status = self.version_status(current, f)
             self.panel(
                 lib.title(n),
                 status,

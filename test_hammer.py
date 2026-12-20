@@ -2233,7 +2233,7 @@ class Fixture(unittest.TestCase):
             self.app.processEvents()
             return [x.text() for x in w.content.findChildren(QLabel) if not x.isHidden()]
 
-        self.assertIn("TODAY", texts())
+        self.assertIn("Today", texts())
         # Activity opens from Game tools, so that stays marked in the sidebar.
         on = [b.accessibleName() for b in w.rail_buttons if b.objectName() == "railOn"]
         self.assertEqual(on, ["Game tools"])
@@ -2445,7 +2445,7 @@ class Fixture(unittest.TestCase):
         w = self.window()
         w.go("Issues")
         texts = [x.text() for x in w.content.findChildren(QLabel)]
-        self.assertTrue(any("1 IN YOUR LAST 2 SESSIONS" in t for t in texts))
+        self.assertTrue(any("1 in your last 2 sessions" in t for t in texts))
         self.assertTrue(any("expected x to hold something" in t for t in texts))
 
         def look():
@@ -2471,3 +2471,39 @@ class Fixture(unittest.TestCase):
         self.app.processEvents()
         first, second = (w.play_row.itemAt(i).widget() for i in range(2))
         self.assertLess(second.y() - first.geometry().bottom(), 12)
+
+    def test_no_chains_of_facts(self):
+        """Facts get a label, a badge or a sentence of their own instead of a row of dots."""
+        w = self.window()
+        w.api_key, w.username, w.premium = "demo", "Someone", False
+        for n in w.lib.order:
+            w.lib.latest[n] = {"version": "9.9"}
+
+        def check(where):
+            self.app.processEvents()
+            for x in w.main.findChildren(QLabel):
+                self.assertFalse("·" in x.text() and x.isVisible(), f"{where}: {x.text()}")
+
+        for page, _ in PAGES:
+            w.go(page)
+            check(page)
+        for tab in prefs.TABS:
+            w.switch_preferences(tab)
+            check(tab)
+        w.go("Installed")
+        for panel in (w.details, w.mod_menu):
+            panel("First")
+            check("panel")
+        w.close_inspector()
+        w.notify("Saved load order   ·   2 enabled")
+        check("status")
+        self.assertEqual(w.status.text(), "Saved load order   ·   2 enabled")
+
+    def test_version_sentences(self):
+        say = self.window().version_status
+        self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")
+        self.assertEqual(say("1.0", {}), "Version 1.0, not checked yet")
+        self.assertEqual(say("2.0", {"version": "1.0"}), "Version 2.0, newer than 1.0 on Nexus")
+        self.assertEqual(say("", {"version": "1.0"}), "Installed version unknown. Nexus has 1.0.")
+        self.assertIn("last check failed", say("1.0", {"version": "1.0", "failed": True}))
+        self.assertIn("several files", say("1.0", {"version": "2.0", "ambiguous": True}))

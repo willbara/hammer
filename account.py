@@ -234,19 +234,11 @@ class Account:
         if self.api_key:
             self.panel(
                 self.username or "Nexus Mods",
-                self.auth_state
+                {True: "Premium account. ", False: "Free account. "}.get(self.premium, "")
                 + (
-                    "   ·   Premium"
-                    if self.premium is True
-                    else "   ·   Free"
-                    if self.premium is False
-                    else ""
-                )
-                + "   ·   "
-                + (
-                    "Saved in the system keyring"
+                    "Your login is saved in the system keyring."
                     if self.lib.config.get("remember_key")
-                    else "This session only"
+                    else "You are logged in until Hammer closes."
                 ),
                 [btn("Log out", self.logout, "logout")],
                 "profile",

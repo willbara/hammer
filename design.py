@@ -1,4 +1,6 @@
+import re
 from functools import lru_cache
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
@@ -16,6 +18,9 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpacerItem,  # noqa: F401 - used through this module
     QSpinBox,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -93,7 +98,7 @@ def theme(accent, black=False):
     QLabel#title {font-size:23px;font-weight:700;letter-spacing:-0.3px;}
     QLabel#head {font-size:15px;font-weight:600;}
     QLabel#muted {color:#aaa9ad;font-size:12px;}
-    QLabel#label {color:#96959c;font-weight:600;font-size:10px;letter-spacing:1.2px;}
+    QLabel#label {color:#c9c8ce;font-weight:600;font-size:13px;}
     QLabel#badge {color:@;background:%;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
     QLabel#brand {font-size:19px;font-weight:800;letter-spacing:-0.3px;}
     QPushButton,QToolButton,QComboBox,QSpinBox {background:#1b1b1f;border:1px solid #2b2b30;padding:7px 12px;border-radius:9px;font-weight:500;}
@@ -228,6 +233,100 @@ def label(s, style="", wrap=False):
     return w
 
 
+def rich(head, detail):
+    """One label with a main part and a quieter one after it."""
+    w = label("", "", True)
+    w.setTextFormat(Qt.RichText)
+    w.setText(
+        f"{escape(head)}<span style='color:{MUTED};font-size:12px;font-weight:400'>&nbsp;&nbsp; {escape(detail)}</span>"
+        if detail
+        else escape(head)
+    )
+    w.setProperty("plain", f"{head} {detail}".strip())
+    return w
+
+
+def split(text):
+    """A notice as its main part and the rest. Notices and the activity log keep them apart with dots."""
+    head, *rest = re.split(r" +· +", text)
+    return head, ". ".join(rest)
+
+
+def badge(text):
+    w = label(text, "badge")
+    w.setFixedHeight(24)
+    w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+    return w
+
+
+def facts(pairs):
+    """Short facts side by side, each below its name."""
+    w = QWidget()
+    w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+    grid = box(QGridLayout, w)
+    grid.setHorizontalSpacing(18)
+    grid.setVerticalSpacing(3)
+    for i, (name, value) in enumerate(p for p in pairs if p[1]):
+        grid.addWidget(label(name, "muted"), 0, i)
+        grid.addWidget(label(value, "", True), 1, i, Qt.AlignTop)
+        grid.setColumnStretch(i, 1)
+    return w
+
+
+class Columns(QStyledItemDelegate):
+    """List rows with a quieter second text, at the right or below."""
+
+    ROLE = Qt.UserRole + 7
+
+    def __init__(self, parent, below=False):
+        super().__init__(parent)
+        self.below = below
+        parent.setItemDelegate(self)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        if self.below and index.data(self.ROLE):
+            size.setHeight(54)
+        return size
+
+    def paint(self, p, option, index):
+        detail = index.data(self.ROLE)
+        if not detail:
+            return super().paint(p, option, index)
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style()
+        area = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget).adjusted(4, 0, -12, 0)
+        title, opt.text = opt.text, ""
+        style.drawControl(QStyle.CE_ItemViewItem, opt, p, opt.widget)
+        small = QFont(opt.font)
+        small.setPixelSize(12)
+        p.save()
+        if self.below:
+            middle = option.rect.center().y()
+            top = QRect(area.left(), middle - 20, area.width(), 20)
+            bottom = top.translated(0, 21)
+            side = Qt.AlignLeft
+        else:
+            width = min(QFontMetrics(small).horizontalAdvance(detail) + 4, area.width() // 2)
+            top, bottom = area.adjusted(0, 0, -width - 12, 0), area.adjusted(area.width() - width, 0, 0, 0)
+            side = Qt.AlignRight
+        p.setFont(opt.font)
+        colour = index.data(Qt.ForegroundRole)
+        p.setPen(colour.color() if colour else QColor("#f3f2f1"))
+        p.drawText(
+            top, Qt.AlignLeft | Qt.AlignVCenter, opt.fontMetrics.elidedText(title, Qt.ElideRight, top.width())
+        )
+        p.setFont(small)
+        p.setPen(QColor(MUTED))
+        p.drawText(
+            bottom,
+            side | Qt.AlignVCenter,
+            QFontMetrics(small).elidedText(detail, Qt.ElideRight, bottom.width()),
+        )
+        p.restore()
+
+
 def btn(s, fn=None, key="", style="", tip=""):
     b = QPushButton(("  " if key and s else "") + s.replace("&", "&&"))
     b.setObjectName(style)
@@ -344,7 +443,8 @@ class StatusBar(QWidget):
         super().__init__()
         self.setAttribute(Qt.WA_StyledBackground)
         self.setStyleSheet("background:#212124;")
-        self.message = label("", "muted", True)
+        self.message = rich("", "")
+        self.notice = ""
         self.cancel = btn("Cancel", cancel, "close", "flat")
         layout = box(QHBoxLayout, self, (22, 6, 16, 6))
         layout.addWidget(self.message, 1)
@@ -352,10 +452,11 @@ class StatusBar(QWidget):
         self.cancel.hide()
 
     def text(self):
-        return self.message.text()
+        return self.notice
 
     def setText(self, text):
-        self.message.setText(text)
+        self.notice = text
+        self.message.setText(rich(*split(text)).text())
 
 
 def line():
@@ -550,21 +651,16 @@ class Card(QPushButton):
         icon("tag", MUTED).paint(p, x, h - 30, 14, 14)
         v = self.ui.lib.version(self.n)
         room = w - x - right - 20 if self.compact else w - 91
-        facts = self.tag + ("   ·   " + v if v else "")
         small = QFont("Noto Sans")
         small.setPixelSize(12)
-        if v and QFontMetrics(small).horizontalAdvance(facts) > room:
-            facts = v  # The version matters more than the category on a narrow card.
-        text(
-            x + 20,
-            h - 35,
-            room,
-            24,
-            facts,
-            12,
-            MUTED,
-            400,
-        )
+        left = x + 20
+        tag = QFontMetrics(small).horizontalAdvance(self.tag) + 14 if self.tag else 0
+        # The version matters more than the category on a narrow card.
+        if tag and (not v or tag + QFontMetrics(small).horizontalAdvance(v) <= room):
+            text(left, h - 35, room, 24, self.tag, 12, MUTED, 400)
+            left, room = left + tag, room - tag
+        if v:
+            text(left, h - 35, room, 24, v, 12, "#dedee2", 400)
         sx, sy = (w - 92, (h - 21) // 2) if self.compact else (w - 51, h - 34)
         pill(sx, sy, 38, 21, ACCENT if self.on else "#46464b", 11)
         pill(sx + (20 if self.on else 3), sy + 3, 15, 15, "#fff", 8)

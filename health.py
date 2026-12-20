@@ -86,7 +86,7 @@ class Health:
             return
         self.show_play()
         if self.tray:
-            self.tray.setToolTip("Hammer" + ("   ·   Darktide is " + state if state else ""))
+            self.tray.setToolTip("Hammer" + (": Darktide is " + state if state else ""))
         if state == "running":
             # The game was already there when Hammer opened, so its start is not news.
             self.log(
@@ -108,7 +108,8 @@ class Health:
     def game_detail(self):
         if self.game_state == "starting":
             return "Waiting for Steam" if self.asked else "Launcher is open"
-        return ("Modded" if self.lib.patched else "Vanilla") + "   ·   " + span(time.time() - self.game_since)
+        mode, passed = "Modded" if self.lib.patched else "Vanilla", time.time() - self.game_since
+        return f"{mode} for {span(passed)}" if passed >= 60 else mode + ", just started"
 
     def patch_lost(self):
         """True when the mod patch disappeared without Hammer or the person removing it here."""
@@ -361,7 +362,7 @@ class Health:
         stop = btn("Stop and restore", self.stop_finder, "undo")
         if finder.phase == "found":
             off = set().union(*(finder.dependents(n) for n in finder.suspects))
-            content.addWidget(label("Found   ·   " + ", ".join(names), "sheetTitle", True))
+            content.addWidget(label("Found: " + ", ".join(names), "sheetTitle", True))
             text = "The problem went away without it."
             if len(off) > len(names):
                 text += " Mods that need it will stay off too."
@@ -450,7 +451,7 @@ class Health:
             text = box(QVBoxLayout, space=3)
             text.addWidget(label(name, "head", True))
             text.addWidget(
-                label("Needed by " + ", ".join(wanted) + (f"   ·   {note}" if note else ""), "muted", True)
+                label("Needed by " + ", ".join(wanted) + (f"\n{note}" if note else ""), "muted", True)
             )
             content.addLayout(text, 1)
             if mid:
@@ -506,7 +507,9 @@ class Health:
                 actions.append(btn("Remove", lambda n=n: self.remove([n]), "trash", "danger"))
             if n in self.lib.order:
                 actions.append(btn("Details", lambda n=n: self.details(n)))
-            self.panel(k + ("   ·   " + self.lib.title(n) if n else ""), issue.message, actions, key="issues")
+            if n:
+                actions.insert(0, d.badge(k))
+            self.panel(self.lib.title(n) if n else k, issue.message, actions, key="issues")
         self.crash_section()
         if not self.finder:
             self.finder_section()

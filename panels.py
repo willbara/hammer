@@ -461,7 +461,7 @@ class Panels:
         )
         navigate(initial.parent if save else initial if initial.is_dir() else Path.home())
         if not initial.exists() and not save:
-            error.setText(f"Folder unavailable  ·  {initial}")
+            error.setText(f"Folder unavailable: {initial}")
         dlg.exec()
         return result if multiple else next(iter(result), "")
 
@@ -561,22 +561,25 @@ class Panels:
             cover = Cover(self, n, info)
             body.addWidget(cover)
         body.addWidget(label(title, "sheetTitle", True))
-        summary = [
-            info.get("category") or lib.category(n),
-            lib.version(n) if installed else info.get("version"),
-        ]
-        if installed:
-            summary.append(
-                "Core component" if n not in lib.order else "Enabled" if n in lib.enabled else "Disabled"
-            )
-        body.addWidget(label("   ·   ".join(filter(None, summary)), "muted", True))
         if tab == "Details":
             if info.get("description"):
                 body.addWidget(label(info["description"], "description", True))
             body.addSpacing(3)
             body.addWidget(line())
             for key, value in [
+                ("Version", lib.version(n) if installed else info.get("version")),
+                ("Category", info.get("category") or lib.category(n)),
                 ("Author", info.get("author")),
+                (
+                    "Status",
+                    ""
+                    if not installed
+                    else "Core component"
+                    if n not in lib.order
+                    else "Enabled"
+                    if n in lib.enabled
+                    else "Disabled",
+                ),
                 ("Folder", n if installed else ""),
                 ("Version from", lib.version_source(n) if installed else ""),
                 (
@@ -595,7 +598,7 @@ class Panels:
                 body.addLayout(row(k, v))
             for key, caption in [("note", "Catalogue note"), ("notes", "My notes")]:
                 if info.get(key):
-                    body.addWidget(label(caption.upper(), "label"))
+                    body.addWidget(label(caption, "label"))
                     body.addWidget(label(info[key], "description", True))
             if facts := self.facts_box(n, info):
                 body.addWidget(facts)
@@ -639,7 +642,7 @@ class Panels:
 
             def group(name):
                 body.addSpacing(4)
-                body.addWidget(label(name.upper(), "label"))
+                body.addWidget(label(name, "label"))
                 frame = QWidget()
                 frame.setObjectName("group")
                 body.addWidget(frame)

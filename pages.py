@@ -99,6 +99,8 @@ def edited(text, changes, mod=None):
 
 
 class Pages:
+    section_note = ""
+
     def panel(self, title, desc, actions, key=""):
         frame = QWidget()
         frame.setObjectName("panel")
@@ -115,9 +117,11 @@ class Pages:
         self.stack.addWidget(frame)
         return frame
 
-    def section(self, s):
-        w = label((getattr(self, "section_prefix", "") + s).upper(), "label")
-        w.setContentsMargins(2, 10, 0, 0)
+    def section(self, s, note=""):
+        """A heading above a group, with an optional quiet remark after it."""
+        w = d.rich(s, note or self.section_note)
+        w.setObjectName("label")
+        w.setContentsMargins(2, 12, 0, 1)
         self.stack.addWidget(w)
 
     def profile_path(self, name):
@@ -134,7 +138,7 @@ class Pages:
         self.section("Active profile")
         self.panel(
             active,
-            f"{len(l.order)} installed   ·   {len(l.enabled)} enabled   ·   Live game folder",
+            f"{len(l.enabled)} of {len(l.order)} mods enabled",
             [
                 btn("Sync", self.sync_profile, "refresh"),
                 btn("Export", lambda: self.export_profile(path, True), "save"),
@@ -180,8 +184,8 @@ class Pages:
     def date_size(self, path):
         stat = path.stat()
         return (
-            datetime.fromtimestamp(stat.st_mtime).astimezone().strftime(self.lib.pref("date") + "   %H:%M")
-            + f"     ·     {stat.st_size / 1048576:.2f} MB"
+            datetime.fromtimestamp(stat.st_mtime).astimezone().strftime(self.lib.pref("date") + " at %H:%M")
+            + f", {stat.st_size / 1048576:.2f} MB"
         )
 
     def profile_menu(self, path, active):
@@ -932,7 +936,7 @@ class Pages:
         )
         self.panel(
             "Sorting rules",
-            "Local rules " + str(l.rules.get("version", "—")) + "    ·    Catalogue " + str(l.dbversion),
+            f"Rules {l.rules.get('version', 'unknown')}, catalogue {l.dbversion}",
             [
                 btn("Edit rules", self.rules_editor, "edit"),
                 btn("Get rules", lambda: self.get_files("Sorting Rules", 139), "download"),
@@ -1035,7 +1039,7 @@ class Pages:
                 block.addWidget(d.line())
             mark = d.glyph(KINDS[kind], "#ff9485" if kind == "Problems" else d.ACCENT, 17)
             mark.setToolTip(kind)
-            message = label(text.replace("/", "/\u200b"), "", True)
+            message = d.rich(*d.split(text.replace("/", "/\u200b")))
             message.setTextInteractionFlags(Qt.TextSelectableByMouse)
             line = box(QHBoxLayout, margin=(0, 9, 0, 9), space=13)
             line.addWidget(mark, 0, Qt.AlignTop)

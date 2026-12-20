@@ -76,9 +76,7 @@ class Approvals:
                 if name in ui.lib.catalog or name in ui.lib.folders
                 else info.get("name") or name
             )
-            group.addWidget(
-                label(title + ("   ·   " + str(info["version"]) if info.get("version") else ""), "head", True)
-            )
+            group.addWidget(label(f"{title} {info.get('version') or ''}".strip(), "head", True))
             if info.get("file_name"):
                 group.addWidget(label(info["file_name"], "muted", True))
             status = label("Waiting", "muted", True)

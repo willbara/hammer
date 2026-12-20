@@ -396,7 +396,7 @@ class Hammer(
                 profile = self.lib.config.get("profile", "Default")
                 extra = label(profile if len(profile) < 12 else profile[:10] + "…", "muted")
                 extra.setStyleSheet("color:#85848c;")
-            tip = "Profiles   ·   " + self.lib.config.get("profile", "Default") if name == "Profiles" else ""
+            tip = "Profiles: " + self.lib.config.get("profile", "Default") if name == "Profiles" else ""
             self.rail.addWidget(
                 self.rail_item(
                     name, key, lambda n=name: self.go(n), "railOn" if on else "railItem", tip, extra
@@ -420,7 +420,7 @@ class Hammer(
             "Nexus Mods",
             "profile" if self.api_key else "login",
             self.account,
-            tip="Nexus Mods · " + self.auth_state,
+            tip="Nexus Mods: " + self.auth_state,
             color=green if self.api_key else "",
             lines=[person, state],
         )
@@ -835,7 +835,7 @@ class Hammer(
         if self.filter or self.category:
             self.stack.addLayout(
                 row(
-                    label("   ·   ".join(filter(None, [self.filter, self.category])), "head"),
+                    label(", ".join(filter(None, [self.filter, self.category])), "head"),
                     btn("Clear filters", self.reset_filters, "close", "flat"),
                     None,
                 )
@@ -1026,6 +1026,7 @@ class Hammer(
         w.setSelectionMode(QAbstractItemView.ExtendedSelection)
         w.setDragDropMode(QAbstractItemView.InternalMove)
         w.setDefaultDropAction(Qt.MoveAction)
+        d.Columns(w)
         for n in l.order:
             i = QListWidgetItem(w)
             i.setData(Qt.UserRole, n)
@@ -1066,7 +1067,8 @@ class Hammer(
         for j in range(w.count()):
             i = w.item(j)
             n = i.data(Qt.UserRole)
-            i.setText(f"    {j + 1:02}       {self.lib.title(n)}     ·     {n}")
+            i.setText(f"{j + 1:02}       {self.lib.title(n)}")
+            i.setData(d.Columns.ROLE, n)
             i.setForeground(d.QColor("#f2f2f3" if n in self.lib.enabled else "#87878c"))
         w.blockSignals(False)
 
@@ -1245,15 +1247,15 @@ class Hammer(
         items = QListWidget()
         items.setMinimumHeight(185)
         layout.addWidget(items)
-        for n in plan.files:
-            items.addItem(QListWidgetItem(icon("tools", d.ACCENT), "Game file    ·    " + n))
-        for n in plan.rules:
-            items.addItem(QListWidgetItem(icon("order"), "Sorting file    ·    " + n))
+        d.Columns(items)
+        for group, key, kind in [(plan.files, "tools", "Game file"), (plan.rules, "order", "Sorting file")]:
+            for n in group:
+                item = QListWidgetItem(icon(key, d.ACCENT), n, items)
+                item.setData(d.Columns.ROLE, kind)
         rows = {}
         for n in plan.mods:
-            item = QListWidgetItem(
-                f"{self.lib.title(n)}    ·    {self.version_change(n, plan.mods[n], versions)}", items
-            )
+            item = QListWidgetItem(self.lib.title(n), items)
+            item.setData(d.Columns.ROLE, self.version_change(n, plan.mods[n], versions))
             item.setData(Qt.UserRole, n)
             item.setToolTip(n)
             if n not in SYSTEM:

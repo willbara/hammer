@@ -202,7 +202,7 @@ class Commands:
             on = n in lib.enabled
             words = f"{n} {info.get('author') or ''}"
             state = ("On" if on else "Off") if n in lib.order else "Core"
-            items.append((title, "Mod   ·   " + state, "box", lambda n=n: self.show_mod(n), words, False))
+            items.append((title, "Mod, " + state.lower(), "box", lambda n=n: self.show_mod(n), words, False))
             if n in lib.order:
                 verb = "Disable " if on else "Enable "
                 items.append(

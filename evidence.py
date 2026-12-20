@@ -473,7 +473,9 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
         )
         if fine:
             count = f"{fine} session{'s' * (fine != 1)}"
-            clues.append(Clue("check", "It has worked since", f"{count} with it enabled ended normally."))
+            clues.append(
+                Clue("check", "The mod has worked since", f"{count} with it enabled ended normally.")
+            )
 
     if crash.kind == "frozen" and not likely:
         text = (

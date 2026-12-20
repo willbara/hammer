@@ -8,7 +8,7 @@ import design as d
 import evidence
 import storage
 from design import box, btn, label, line, row
-from journal import entries, read_log
+from journal import entries, read_log, span
 from library import VERSION, nxid
 
 SHOWN = 3
@@ -77,14 +77,18 @@ class CrashPage:
             return False
 
     def crash_status(self, crash):
+        """What happened to the suspected mod since, as (short, longer), when it is worth knowing."""
         n = self.suspect(crash)
         if not n:
-            return ""
+            return None
         if n not in self.lib.folders:
-            return "No longer installed"
+            return "The mod is no longer installed", self.lib.title(n) + " is not in your library now."
         if self.changed_after(n, crash):
-            return "Changed since the crash, so it may be fixed"
-        return "Still enabled" if n in self.lib.enabled else "Disabled"
+            return (
+                "The mod has changed since",
+                "Its files are newer than this crash, so it may be fixed already.",
+            )
+        return None if n in self.lib.enabled else ("The mod is turned off now", "Enable it again to test it.")
 
     def crash_when(self, crash):
         return crash.when.strftime(self.lib.pref("date") + " at %H:%M")
@@ -100,7 +104,7 @@ class CrashPage:
                 groups.setdefault((crash.kind, crash.suspect, place), []).append(crash)
         total = sum(map(len, groups.values()))
         played = f"{len(sessions)} session{'s' * (len(sessions) != 1)}"
-        self.section("Crashes" + (f"   ·   {total} in your last {played}" if total else ""))
+        self.section("Crashes", f"{total} in your last {played}" if total else "")
         if not groups:
             text = f"Checked your last {played}." if sessions else "Darktide has not written any logs yet."
             self.panel("No crashes found", text, [], "check")
@@ -118,50 +122,42 @@ class CrashPage:
 
     def crash_panel(self, group):
         crash = group[0]
-        session, verdict = self.case(crash)
+        verdict = self.case(crash)[1]
         n = verdict.mod
-        times = f"{len(group)} crashes, last on " if len(group) > 1 else ""
-        facts = [
-            verdict.level,
-            times + self.crash_when(crash),
-            evidence.place(session),
-            self.crash_status(crash),
-        ]
-        actions = []
+        times = f"{len(group)} crashes, last on " if len(group) > 1 else "On "
+        line = times + self.crash_when(crash) + "."
+        if status := self.crash_status(crash):
+            line += f" {status[0]}."
+        actions = [d.badge(verdict.level)]
         if n in self.lib.enabled and verdict.level == "Likely cause" and not self.changed_after(n, crash):
             actions.append(btn("Disable", lambda: self.disable_now(n), "power"))
         actions.append(btn("Details", lambda: self.crash_report(crash)))
-        self.panel(verdict.title, verdict.text + "\n" + "   ·   ".join(filter(None, facts)), actions, "bug")
+        self.panel(verdict.title, verdict.text + "\n" + line, actions, "bug")
 
     def reported_section(self, sessions):
         """Errors that mods wrote to the log without stopping the game."""
         if not sessions or not sessions[0].errors:
             return
-        self.section("Reported by mods   ·   Last session")
+        self.section("Reported by mods", "Last session")
         for name, count, message in sessions[0].errors[:6]:
             n = crashes.resolve(name, self.lib.folders)
             text = message if len(message) <= 220 else message[:220].rstrip() + "…"
             plain = evidence.explain(message)
             copy = btn("", None, "copy", "", "Copy error")
             copy.clicked.connect(lambda _=False, m=message: QApplication.clipboard().setText(m))
-            actions = [copy]
+            times = f"{count} errors" if count > 1 else "1 error"
+            actions = [d.badge(times), copy]
             if n:
                 actions.append(btn("Details", lambda n=n: self.details(n)))
-            times = f"{count} errors" if count > 1 else "1 error"
-            self.panel(
-                f"{self.lib.title(n or name)}   ·   {times}",
-                "\n".join(filter(None, [plain, text])),
-                actions,
-                "info",
-            )
+            self.panel(self.lib.title(n or name), "\n".join(filter(None, [plain, text])), actions, "info")
 
     # The report
 
-    def clue_rows(self, verdict, choose):
+    def clue_rows(self, clues, main, choose):
         frame = QWidget()
         frame.setObjectName("panel")
         block = box(QVBoxLayout, frame, (16, 5, 12, 5), 0)
-        for i, clue in enumerate(verdict.clues):
+        for i, clue in enumerate(clues):
             if i:
                 block.addWidget(line())
             text = box(QVBoxLayout, space=3)
@@ -173,7 +169,7 @@ class CrashPage:
             item = box(QHBoxLayout, margin=(0, 10, 0, 10), space=13)
             item.addWidget(d.glyph(clue.icon, d.ACCENT, 17), 0, Qt.AlignTop)
             item.addLayout(text, 1)
-            if clue.mod in self.lib.enabled and clue.mod != verdict.mod:
+            if clue.mod in self.lib.enabled and clue.mod != main:
                 off = btn("Disable", lambda n=clue.mod: choose(n), tip="Disable " + self.lib.title(clue.mod))
                 item.addWidget(off, 0, Qt.AlignVCenter)
             block.addLayout(item)
@@ -190,26 +186,28 @@ class CrashPage:
             chosen.append(name)
             dlg.finish(1)
 
-        badge = label(verdict.level, "badge")
-        badge.setFixedHeight(24)
         heading = box(QHBoxLayout, space=12)
         heading.addWidget(label(verdict.title, "sheetTitle", True), 1)
-        heading.addWidget(badge, 0, Qt.AlignTop)
+        heading.addWidget(d.badge(verdict.level), 0, Qt.AlignTop)
         l.addLayout(heading)
-        facts = [
-            self.crash_when(crash),
-            evidence.place(session),
-            evidence.played(session),
-            "Darktide " + session.version.partition("-")[0] if session.version else "",
-            f"{len(session.loaded)} mods loaded" if session.loaded else "",
-        ]
-        l.addWidget(label("   ·   ".join(filter(None, facts)), "muted", True))
         l.addWidget(label(verdict.text, "", True))
+        l.addWidget(
+            d.facts(
+                [
+                    ("When", self.crash_when(crash)),
+                    ("Where", evidence.place(session)),
+                    ("Played", span(session.played).capitalize()),
+                    ("Game version", session.version.partition("-")[0]),
+                ]
+            )
+        )
+        l.addSpacing(4)
+        clues = list(verdict.clues)
         if status := self.crash_status(crash):
-            l.addWidget(label(f"{title}   ·   {status}", "muted", True))
-        if verdict.clues:
+            clues.append(evidence.Clue("info", *status))
+        if clues:
             l.addWidget(label("What Hammer found", "head"))
-            l.addWidget(self.clue_rows(verdict, choose))
+            l.addWidget(self.clue_rows(clues, verdict.mod, choose))
         if verdict.steps:
             l.addWidget(label("What to try", "head"))
             for step in dict.fromkeys(verdict.steps):
