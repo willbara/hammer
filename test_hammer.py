@@ -60,6 +60,9 @@ class Fixture(unittest.TestCase):
             },
         )
         self.l = Library(self.cfg)
+        closed = patch("desktop.game_running", return_value=False)
+        self.running = closed.start()
+        self.addCleanup(closed.stop)
 
     def archive(self, files):
         f = self.root / "test.zip"
@@ -1027,3 +1030,147 @@ class Fixture(unittest.TestCase):
         toggle.click()
         self.assertFalse(w.content.findChild(QCheckBox).isChecked())
         self.assertFalse(update.isEnabled())
+
+    def test_letter_revisions(self):
+        for current, new, expected in [
+            ("6.5.0b", "6.5.0c", True),
+            ("6.5.0", "6.5.0b", True),
+            ("6.5.0b", "6.5.0", False),
+            ("6.5.0b", "6.5.1", True),
+        ]:
+            self.l.meta["First"] = {"version": current}
+            self.l.latest["First"] = {"version": new}
+            self.assertEqual(self.l.update("First"), expected, (current, new))
+
+    def test_backup_accepts_old_dates_and_legacy_names(self):
+        raw = self.root / "legacy.zip"
+        with zipfile.ZipFile(raw, "w") as z:
+            z.writestr("New/New.mod", "return {}")
+            z.writestr("New/XXXX.lua", "y")
+        raw.write_bytes(raw.read_bytes().replace(b"XXXX", b"\xd6\xd0\xce\xc4"))
+        storage.extract(raw, self.root / "legacy")
+        plan = storage.Plan()
+        plan.add(self.root / "legacy")
+        plan.install(self.l)
+        old = self.mods / "First/old.lua"
+        old.write_text("x")
+        os.utime(old, (0, 0))
+        (self.mods / "First" / os.fsdecode(b"\xd6\xd0.txt")).write_text("by hand")
+        storage.restore(self.l, storage.backup(self.l))
+        self.assertEqual(old.read_text(), "x")
+        self.assertEqual(len(list((self.mods / "New").iterdir())), 2)
+
+    def test_restore_order_listing_core(self):
+        self.order.write_text("dmf\n# note\nFirst\n-- Second\nThird\n")
+        self.l.scan()
+        saved = storage.pack(self.l, self.root / "core.zip")
+        storage.Plan().install(self.l, remove={"First"})
+        storage.restore(self.l, saved)
+        self.assertEqual(self.l.order, ["First", "Second", "Third"])
+        self.assertEqual(self.l.enabled, {"First", "Third"})
+
+    def test_rule_edit_keeps_verified_version(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QLineEdit, QPushButton
+
+        from library import folder_digest
+
+        (self.mods / "Third/Third.mod").write_text("return {\n}\n")
+        dump(
+            self.cfg / "metadata.json",
+            {"Third": {"version": "7", "version_digest": folder_digest(self.mods / "Third")}},
+        )
+        w = self.window()
+
+        def change():
+            dlg = w.steps[-1]
+            dlg.findChildren(QLineEdit)[1].setText("First")
+            next(b for b in dlg.findChildren(QPushButton) if "Save" in b.text()).click()
+
+        QTimer.singleShot(20, change)
+        w.aml_settings("Third")
+        self.assertEqual(w.lib.constraints["Third"], {"load_after": ["First"]})
+        self.assertEqual(w.lib.version("Third"), "7")
+        (self.mods / "Third/extra.lua").write_text("different build")
+        self.assertEqual(Library(self.cfg).version("Third"), "")
+
+    def test_number_settings_accept_decimals(self):
+        self.assertEqual(edited("a = 1\n", {0: "1.5"}), "a = 1.5\n")
+        for value in ("true", '"1"'):
+            with self.assertRaises(ValueError):
+                edited("a = 1\n", {0: value})
+
+    def test_mirror_spaces_and_connection_errors(self):
+        import io
+        from urllib.error import URLError
+
+        from online import Job, download
+
+        with patch(
+            "online.urlopen",
+            side_effect=[io.BytesIO(b'[{"URI":"https://e.org/a b%20c.zip?md5=x-_&e=1"}]'), io.BytesIO(b"z")],
+        ) as http:
+            download("k", 1, 2, {}, self.root / "m.archive", lambda _: None)
+        self.assertEqual(http.call_args.args[0].full_url, "https://e.org/a%20b%20c.zip?md5=x-_&e=1")
+
+        def raising(error):
+            def fn(_):
+                raise error
+
+            job = Job(fn)
+            job.run()
+            return job.error
+
+        self.assertIn("connection", raising(URLError("no route")))
+        self.assertTrue(raising(RuntimeError()))
+
+    def test_collection_link(self):
+        w = self.window()
+        with patch.object(w, "collection") as opened:
+            w.handle_link("nxm://warhammer40kdarktide/collections/abc123/revisions/4")
+            w.handle_link("nxm://warhammer40kdarktide/collections/abc123/revisions/latest")
+        self.assertEqual([c.args[0] for c in opened.call_args_list], ["abc123/revisions/4", "abc123"])
+        with self.assertRaises(ValueError):
+            w.handle_link("nxm://skyrim/collections/abc123/revisions/4")
+
+    def test_refresh_after_outside_change(self):
+        w = self.window()
+        with patch.object(w, "reload") as reload:
+            w.refresh_outside()
+            reload.assert_not_called()
+        (self.mods / "Added").mkdir()
+        (self.mods / "Added/Added.mod").write_text("return {}")
+        w.toggle(["First"], False)
+        w.refresh_outside()
+        self.assertNotIn("Added", w.lib.folders)
+        w.undo()
+        w.refresh_outside()
+        self.assertIn("Added", w.lib.folders)
+        self.assertFalse(w.lib.changed_outside())
+
+    def test_running_game_blocks_changes(self):
+        w = self.window()
+        self.running.return_value = True
+        with patch.object(w, "confirm", side_effect=lambda title, _: title != "Darktide is running"):
+            w.remove({"First"})
+            self.assertTrue((self.mods / "First").is_dir())
+            with patch("storage.patch") as change:
+                w.change_patch(True)
+                change.assert_not_called()
+            self.running.return_value = False
+            w.remove({"First"})
+        self.assertFalse((self.mods / "First").exists())
+
+    def test_delete_snapshot_and_remember_view(self):
+        w = self.window()
+        saved = storage.backup(w.lib)
+        with patch.object(w, "confirm", return_value=True):
+            w.delete_backup(saved)
+        self.assertFalse(saved.exists())
+        w.set_filter("sort", "Name")
+        w.resize(930, 700)
+        self.app.processEvents()
+        w.close()
+        self.assertEqual(Library(self.cfg).config["window"], [930, 700])
+        again = self.window()
+        self.assertEqual((again.sort, again.width(), again.height()), ("Name", 930, 700))

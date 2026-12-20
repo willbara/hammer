@@ -155,17 +155,17 @@ def declared_version(folder, manifest):
 
 
 def release_order(version):
-    """Compare common numbered releases, including beta and release candidates."""
+    """Compare common numbered releases, including prereleases and letter revisions such as 6.5.0b."""
     match = re.fullmatch(
-        r"[vV]?(\d+(?:\.\d+)*)(?:[-._ ]?(alpha|beta|rc)[-._ ]?(\d*))?", version, re.IGNORECASE
+        r"[vV]?(\d+(?:\.\d+)*)(?:([a-z])|[-._ ]?(alpha|beta|rc)[-._ ]?(\d*))?", version, re.IGNORECASE
     )
     if not match:
-        return tuple(map(int, re.findall(r"\d+", version))), 3, 0
+        return tuple(map(int, re.findall(r"\d+", version))), 3, 0, ""
     parts = list(map(int, match[1].split(".")))
     while len(parts) > 1 and parts[-1] == 0:
         parts.pop()
-    stage = {"alpha": 0, "beta": 1, "rc": 2, "": 3}[(match[2] or "").lower()]
-    return tuple(parts), stage, int(match[3] or "0")
+    stage = {"alpha": 0, "beta": 1, "rc": 2, "": 3}[(match[3] or "").lower()]
+    return tuple(parts), stage, int(match[4] or "0"), (match[2] or "").lower()
 
 
 def detect():
@@ -374,6 +374,13 @@ class Library:
             "timestamp": item.get("uploaded_timestamp", 0),
         }
 
+    def keep_version(self, n):
+        """Hammer's own manifest edits leave the installed release the same."""
+        item = self.meta.get(n, {})
+        if item.get("version_digest") and (digest := folder_digest(self.mods / n)):
+            item["version_digest"] = digest
+            dump(self.root / "metadata.json", self.meta)
+
     def version_source(self, n):
         item = self.meta.get(n, {})
         if version_text(item.get("version")):
@@ -508,6 +515,28 @@ class Library:
                 self.enabled.add(n)
         self.order.extend(n for n in self.folders if n.lower() not in SYSTEM and n not in seen)
         self.initial = (self.order.copy(), self.enabled.copy())
+        self.seen_state = self.disk_state()
+
+    def disk_state(self):
+        """Cheap fingerprint of the installed setup, used to notice changes made outside Hammer."""
+
+        def modified(path):
+            try:
+                return path.stat().st_mtime_ns
+            except OSError:
+                return 0
+
+        try:
+            names = sorted(p.name for p in self.mods.iterdir() if p.is_dir() and not p.name.startswith("."))
+            order = self.orderfile.read_bytes() if self.orderfile.exists() else None
+        except OSError:
+            return None
+        return order, [
+            (n, modified(self.mods / n / (n + ".mod")), modified(self.mods / n / "info.json")) for n in names
+        ]
+
+    def changed_outside(self):
+        return self.ready and self.disk_state() != self.seen_state
 
     def check(self):
         if not self.ready:

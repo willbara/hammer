@@ -2,7 +2,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -46,6 +46,9 @@ PAGES = [
 ]
 
 
+SORTS = ("Load order", "Name", "Category", "Recently modified")
+
+
 class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
     def __init__(self, root=ROOT):
         super().__init__()
@@ -53,8 +56,14 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.setWindowIcon(QIcon(str(d.ASSETS / "hammer.svg")))
         self.setAcceptDrops(True)
         self.setMinimumSize(930, 610)
-        self.resize(1280, 800)
         self.lib = Library(root)
+        self.resize(1280, 800)
+        size = self.lib.config.get("window")
+        if isinstance(size, list) and len(size) == 2 and all(type(v) is int for v in size):
+            screen = self.screen().availableSize()
+            self.resize(min(size[0], screen.width()), min(size[1], screen.height()))
+        if self.lib.config.get("maximized"):
+            self.setWindowState(Qt.WindowMaximized)
         self.thumbs = Thumbnails(self.lib)
         if "--self-test" not in sys.argv:
             self.lib.remember_catalogue()
@@ -64,7 +73,8 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.queries = {}
         self.category = ""
         self.filter = ""
-        self.sort = "Load order"
+        saved = self.lib.config.get("sort")
+        self.sort = saved if saved in SORTS else SORTS[0]
         self.collapsed = set()
         self.selecting = False
         self.selection = set()
@@ -164,6 +174,24 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         else:
             self.cancel_sso()
             self.thumbs.pool.clear()
+            if "--self-test" not in sys.argv:
+                self.lib.config["maximized"] = self.isMaximized()
+                if not self.isMaximized():
+                    self.lib.config["window"] = [self.width(), self.height()]
+                self.lib.save()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow():
+            QTimer.singleShot(0, self.refresh_outside)
+
+    def refresh_outside(self):
+        """Pick up mods copied or edited by hand when the window regains focus."""
+        if self.steps or self.actions or self.job or self.selecting or self.lib.dirty:
+            return
+        if self.lib.changed_outside():
+            self.reload()
+            self.notify("Refreshed after changes outside Hammer")
 
     def reload(self):
         if not self.clean():
@@ -171,7 +199,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         self.lib = Library(self.lib.root)
         self.lib.remember_catalogue()
         self.selection.clear()
-        self.show_page()
+        self.redraw()
 
     def go(self, page):
         self.close_inspector()
@@ -668,15 +696,14 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
 
     def set_filter(self, k, v):
         setattr(self, k, v)
+        if k == "sort":
+            self.config("sort", v)
         self.browse_offset = 0
         self.show_page()
 
     def sorts(self):
         self.menu(
-            [
-                (k, lambda v=k: self.set_filter("sort", v), "check" if k == self.sort else "")
-                for k in ("Load order", "Name", "Category", "Recently modified")
-            ]
+            [(k, lambda v=k: self.set_filter("sort", v), "check" if k == self.sort else "") for k in SORTS]
         )
 
     def categories(self):
@@ -1074,7 +1101,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
             activate = self.review_install(plan)
             if activate is None:
                 return
-            if not self.clean():
+            if not self.clean() or not self.game_closed():
                 return
             plan.install(self.lib, activate=activate)
             if versions or mapped:
@@ -1096,8 +1123,11 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Online):
         names = set(names)
         if not names or not self.clean():
             return
-        if self.confirm(
-            "Remove mods", "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25])
+        if (
+            self.confirm(
+                "Remove mods", "Back up and remove these folders?\n\n" + "\n".join(sorted(names)[:25])
+            )
+            and self.game_closed()
         ):
             storage.Plan().install(self.lib, remove=names, reason="Removal")
             self.selection.clear()
@@ -1144,7 +1174,7 @@ def main():
         traceback.print_exception(typ, value, tb)
         if "--self-test" in sys.argv:
             app.exit(1)
-        else:
+        elif QThread.currentThread() is app.thread():
             win.fail(value)
 
     sys.excepthook = handler

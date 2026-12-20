@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from PySide6.QtCore import Qt, QThread, Signal
@@ -83,6 +83,8 @@ def download(key, mid, fid, params, path, progress):
     url = links[0]["URI"]
     if urlparse(url).scheme != "https":
         raise ValueError("Expected an HTTPS Nexus mirror.")
+    # Mirrors can return raw spaces from the uploaded filename.
+    url = quote(url, safe="%/:=&?~#+!$,;'@()*[]")
     with (
         urlopen(Request(url, headers={"User-Agent": "Hammer/1.4"}), timeout=30) as stream,
         path.open("xb") as out,
@@ -120,7 +122,12 @@ class Job(QThread):
         try:
             self.result = self.fn(self.progress.emit)
         except Exception as exc:  # noqa: BLE001 - forward worker errors to the main window
-            self.error = str(exc)
+            if isinstance(exc, HTTPError):
+                self.error = f"The download server returned error {exc.code}. Try again later."
+            elif isinstance(exc, (URLError, TimeoutError)):
+                self.error = "Could not reach Nexus Mods. Check your connection and try again."
+            else:
+                self.error = str(exc) or type(exc).__name__
 
 
 class Thumb(QLabel):
@@ -312,6 +319,13 @@ class Online(Account):
             self.handle_link(link)
 
     def handle_link(self, link):
+        if found := re.fullmatch(
+            rf"nxm://{DOMAIN}/collections/([\w-]+)(?:/revisions/(\d+|latest))?/?(?:\?.*)?",
+            link.strip(),
+            re.IGNORECASE,
+        ):
+            revision = found[2] if found[2] and found[2].isdigit() else ""
+            return self.collection(found[1] + (f"/revisions/{revision}" if revision else ""))
         mid, fid, params = parse_link(link)
         if not self.need_key():
             self.pending_link = link
@@ -466,7 +480,7 @@ class Online(Account):
                         candidates = [
                             i
                             for i in files
-                            if "sort" in i.get("name", "").lower() and i.get("category_id") in (1, 2, 3)
+                            if "sort" in i.get("name", "").lower() and i.get("category_id") not in (4, 6, 7)
                         ]
                         f = max(candidates, key=lambda x: x.get("uploaded_timestamp", 0), default=None)
                     else:

@@ -43,6 +43,15 @@ def destination(root, name):
     return root.joinpath(*parts)
 
 
+def portable(name):
+    """Older archives store names in a local code page. Keep them valid for later snapshots."""
+    raw = os.fsencode(name)
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        return raw.decode("cp437")
+
+
 def extract(src, root):
     """Read ZIP, RAR, 7z via libarchive. Never invoke archive-supplied paths."""
     lib = ct.CDLL("libarchive.so.13")
@@ -78,7 +87,7 @@ def extract(src, root):
         for i in range(MAX_FILES):
             if checked(head(obj, ct.byref(entry))) == 1:
                 return
-            name = os.fsdecode(api("entry_pathname", string)(entry))
+            name = portable(api("entry_pathname", string)(entry) or b"")
             kind = api("entry_filetype")(entry)
             if kind == stat.S_IFDIR:
                 continue
@@ -116,7 +125,7 @@ def pack(lib, dest, extras=()):
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:
         temp = Path(td) / "snapshot.zip"
         total = count = 0
-        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=2) as z:
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=2, strict_timestamps=False) as z:
 
             def add(path, key):
                 nonlocal total, count
@@ -124,7 +133,7 @@ def pack(lib, dest, extras=()):
                 count += 1
                 if count >= MAX_FILES or total > MAX_BYTES:
                     raise ValueError("Snapshot exceeds the restore limit.")
-                z.write(path, key)
+                z.write(path, portable(key))
 
             for n in [*lib.folders, *extras]:
                 for path in walk(lib.mods / n):
@@ -322,10 +331,6 @@ def restore(lib, src, only=None):
                     plan.files[rel] = root / rel
             if any(n.lower() in SYSTEM and n not in SYSTEM for n in plan.mods):
                 raise ValueError("Invalid core folder")
-            for line in read(order).splitlines():
-                name = line.split("--")[0].strip()
-                if name and (not valid(name) or name.lower() in SYSTEM):
-                    raise ValueError("Invalid profile entry: " + name)
             plan.install(lib, set(lib.order) - set(plan.mods), order.read_bytes(), "Restore", versions)
 
 

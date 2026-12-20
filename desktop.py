@@ -35,6 +35,17 @@ def host_env():
     return env
 
 
+def game_running():
+    """Wine names each process after its executable."""
+    for path in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if path.read_text(errors="replace").strip().casefold() == "darktide.exe":
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def open_target(window, target, success=None):
     """Wait for the desktop opener's exit status without blocking the UI."""
     commands = iter((["xdg-open", target], ["gio", "open", target]))

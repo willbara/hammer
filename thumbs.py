@@ -89,7 +89,7 @@ class Download(QRunnable):
         try:
             atomic(self.path, fetch(self.url))
             ok = True
-        except (OSError, ValueError, RuntimeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - a worker error must never reach the interface thread
             logging.getLogger(__name__).debug("Cover unavailable: %s", exc)
         self.owner.result.emit(self.url, ok)
 

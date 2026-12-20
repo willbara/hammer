@@ -75,6 +75,10 @@ def entries(text, mod=None):
             yield i, " / ".join(stack[2 if mod else 0 :] + [m[2]]), m[1], m[3], m[4]
 
 
+def value_kind(text):
+    return "text" if text.startswith('"') else "switch" if text in ("true", "false") else "number"
+
+
 def edited(text, changes, mod=None):
     lines = text.splitlines(keepends=True)
     for i, name, prefix, old, suffix in entries(text, mod):
@@ -82,9 +86,10 @@ def edited(text, changes, mod=None):
             continue
         new = changes[i].strip()
         if old != new:
+            # The game reads whole and decimal values as the same number type.
             if not re.fullmatch(
                 r'true|false|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|"(?:[^"\\]|\\.)*"', new
-            ) or type(json.loads(old)) != type(json.loads(new)):
+            ) or value_kind(old) != value_kind(new):
                 raise ValueError(f"Keep the original value type for {name}. Strings need double quotes.")
             lines[i] = prefix + new + suffix
     return "".join(lines)
@@ -228,6 +233,8 @@ class Pages:
             f"Save the active setup and replace managed mods with {path.stem}? Only switch to trusted profiles.",
         ):
             return
+        if not self.game_closed():
+            return
         storage.pack(self.lib, self.profile_path(self.lib.config.get("profile", "Default")))
         storage.restore(self.lib, path)
         self.lib.config["profile"] = path.stem
@@ -330,6 +337,7 @@ class Pages:
                 [
                     btn("Restore mod", lambda p=p: self.restore_one(p)),
                     btn("Restore all", lambda p=p: self.restore(p), "backup"),
+                    btn("", lambda p=p: self.delete_backup(p), "trash", "", "Delete snapshot"),
                 ],
             )
 
@@ -339,14 +347,31 @@ class Pages:
             self.show_page()
             self.notify("Mod snapshot saved")
 
+    def delete_backup(self, path):
+        if self.confirm("Delete snapshot", f"Permanently delete {path.stem}?"):
+            path.unlink(missing_ok=True)
+            self.redraw()
+            self.notify("Deleted snapshot " + path.stem)
+
+    def game_closed(self):
+        """Changes made while the game runs are ignored until restart, or overwritten when it exits."""
+        return not desktop.game_running() or self.confirm(
+            "Darktide is running",
+            "Close the game first. It can overwrite its settings when it exits, and mod changes only load after a restart. Continue anyway?",
+        )
+
     def restore(self, path, only=None):
-        if self.clean() and self.confirm(
-            "Restore snapshot",
-            "Replace "
-            + (only or "managed mods and saved loader files")
-            + " from "
-            + path.name
-            + "? A recovery snapshot will be created first.",
+        if (
+            self.clean()
+            and self.confirm(
+                "Restore snapshot",
+                "Replace "
+                + (only or "managed mods and saved loader files")
+                + " from "
+                + path.name
+                + "? A recovery snapshot will be created first.",
+            )
+            and self.game_closed()
         ):
             storage.restore(self.lib, path, only)
             self.redraw()
@@ -401,8 +426,10 @@ class Pages:
         f = self.pick_path(
             "Restore game settings", str(self.lib.root / "settings-backups"), "Settings (*.config)"
         )
-        if f and self.confirm(
-            "Restore settings", "Close Darktide before restoring. Back up and replace the current settings?"
+        if (
+            f
+            and self.confirm("Restore settings", "Back up and replace the current settings?")
+            and self.game_closed()
         ):
             if self.lib.settings.exists():
                 self.back_settings()
@@ -484,6 +511,8 @@ class Pages:
                 changes[entry[0]] = val
             result = edited(text, changes, n)
             if result != text:
+                if not self.game_closed():
+                    return
                 if path.read_bytes() != original:
                     raise ValueError("Settings changed outside Hammer. Reopen the editor.")
                 self.back_settings()
@@ -524,6 +553,8 @@ class Pages:
             text = w.toPlainText()
             if validator:
                 validator(text)
+            if target == self.lib.settings and not self.game_closed():
+                return
             if (source.read_bytes() if source.exists() else None) != before or (
                 target.read_bytes() if target.exists() else None
             ) != output_before:
@@ -539,6 +570,8 @@ class Pages:
             if before and before.startswith(b"\xef\xbb\xbf"):
                 text = "\ufeff" + text
             atomic(target, text)
+            if target.suffix == ".mod":
+                self.lib.keep_version(target.stem)
             dlg.accept()
 
         l.addWidget(w)
@@ -597,6 +630,7 @@ class Pages:
                     raise ValueError("Manifest changed. Reopen the editor.")
                 storage.backup(self.lib, "Manifest")
                 atomic(path, result)
+                self.lib.keep_version(n)
             dlg.accept()
 
         l.addLayout(row(None, btn("Cancel", dlg.reject), btn("Save rules", save, "save", "primary")))
@@ -667,7 +701,8 @@ class Pages:
             and not self.confirm("Issues detected", "Review Issues for potential conflicts. Launch anyway?")
         ):
             return
-        self.change_patch(enable)
+        if not self.change_patch(enable):
+            return
         desktop.open_target(
             self, "steam://rungameid/1361210", lambda: self.notify("Launch request sent to Steam")
         )
@@ -676,8 +711,11 @@ class Pages:
         l = self.lib
         if not enabled and any((l.game / f).exists() for f in GLOBAL if f.endswith(".dll")):
             raise ValueError("Disable the autopatcher in Game tools before launching vanilla.")
+        if l.patched != enabled and not self.game_closed():
+            return False
         storage.patch(l, enabled)
         self.redraw()
+        return True
 
     def toggle_plugin(self, p):
         dest = p.with_name(
