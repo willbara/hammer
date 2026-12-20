@@ -1,0 +1,265 @@
+from pathlib import Path
+from functools import lru_cache
+from PySide6.QtCore import Qt,QSize,QRectF,QRect
+from PySide6.QtGui import QColor,QIcon,QPixmap,QPainter,QPainterPath,QFont,QLinearGradient
+from PySide6.QtWidgets import (QPushButton,QLabel,QWidget,QHBoxLayout,QVBoxLayout,QFrame,
+                              QGridLayout,QSizePolicy,QApplication)
+from thumbs import source
+ASSETS=Path(__file__).parent/'assets'
+ACCENT='#ff8138'
+INK='#100e0c'
+MUTED='#aba9a8'
+ICONS={
+'grid':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+'box':'M12 2 22 7.5v10L12 23 2 17.5v-10z M2 7.5 12 13l10-5.5M12 13v10M7 5l10 5.5',
+'list':'M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2',
+'settings':'M3 6h5m4 0h9M3 18h9m4 0h5M8 4v4h4V4zM12 16v4h4v-4zM3 12h11m4 0h3m-7-2v4h4v-4z',
+'gear':'M9.5 2 9 4.5 7 5.6 4.5 5 2 9l2 2v2l-2 2 2.5 4 2.5-.6 2 1.1.5 2.5h5l.5-2.5 2-1.1 2.5.6 2.5-4-2-2v-2l2-2-2.5-4-2.5.6-2-1.1-.5-2.5z M15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0',
+'order':'M3 5h10M3 10h8M3 15h6M3 20h4M17 4v16m-4-4 4 4 4-4',
+'compass':'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16.5 7.5 14 14l-6.5 2.5L10 10Z',
+'search':'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+'filter':'M2 4h20l-8 9v6l-4 2v-8Z',
+'play':'M6 4q0-2 2-1l13 8q1 1 0 2l-13 8q-2 1-2-1z',
+'down':'M6 9l6 6 6-6','up':'M6 15l6-6 6 6','right':'M9 6l6 6-6 6',
+'more':'M4 12h1M12 12h1M20 12h1',
+'refresh':'M21 4v6h-6M3 20v-6h6M21 10a9 9 0 0 0-17-2M3 14a9 9 0 0 0 17 2',
+'save':'M3 3h14l4 4v14H3zM7 3v6h9V3M7 21v-8h10v8',
+'backup':'M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v6l4 2',
+'plus':'M12 4v16M4 12h16','close':'M5 5l14 14M19 5 5 19',
+'folder':'M2 5q0-1 1-1h6l2 3h9q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 11h20',
+'tools':'M21 5a6 6 0 0 1-7 8L6 21a2.5 2.5 0 0 1-3-3l8-8a6 6 0 0 1 8-7l-4 4 2 2Z',
+'issues':'M10.4 4a2 2 0 0 1 3.2 0l8.5 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3z M12 9v4M12 17h.1',
+'check':'M4 12l5 5L20 6','select':'M21 12v8H3V4h12M8 11l4 4L22 5',
+'download':'M12 3v12M7 10l5 5 5-5M3 16v5h18v-5',
+'profile':'M20 21v-2a6 6 0 0 0-6-6h-4a6 6 0 0 0-6 6v2z M16 6a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+'layers':'M12 2 2 7l10 5 10-5z M2 12l10 5 10-5M2 17l10 5 10-5',
+'tag':'M3 3h9l10 10-9 9L3 12zM8 8h.5',
+'bolt':'M14 2 4 14h7l-1 8 10-12h-7z',
+'trash':'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
+'link':'M13 3h8v8M21 3 10 14M10 5H3v16h16v-7',
+'edit':'M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4',
+'star':'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z',
+'menu':'M3 5h18M3 12h18M3 19h18',
+'terminal':'M3 4h18v16H3zM7 9l3 3-3 3M13 15h4',
+}
+@lru_cache(256)
+def icon(key,color='#d6d4d3'):
+    from PySide6.QtSvg import QSvgRenderer
+    if not key: return QIcon()
+    width=3 if key=='more' else 1.75
+    svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="{color}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round" d="{ICONS[key]}"/></svg>'
+    pm=QPixmap(48,48);pm.fill(Qt.transparent)
+    p=QPainter(pm);QSvgRenderer(svg.encode()).render(p);p.end()
+    return QIcon(pm)
+
+def theme(accent):
+    global ACCENT,INK
+    c=QColor(accent)
+    if not c.isValid(): c=QColor("#ff8138")
+    ACCENT=c.name()
+    INK="#101010" if c.lightnessF()>.5 or c.green()>140 else "#ffffff"
+    QApplication.instance().setStyleSheet("""
+    QWidget {color:#f3f2f1; font-family:'Noto Sans';font-size:13px; background:transparent;outline:none;}
+    QMainWindow,QDialog,QMessageBox,QMenu,QAbstractItemView,QInputDialog {background:#101012;}
+    QWidget#base,QScrollArea,QScrollArea>QWidget>QWidget {background:#0b0b0d;border:0;}
+    QWidget#rail {background:#131315;border-right:1px solid #29292c;}
+    QFrame#panel,QWidget#panel {background:#171719;border:1px solid #2d2d30;border-radius:10px;}
+    QFrame#line {background:#303034;max-height:1px;}
+    QWidget#bar {background:#201d1c;border-top:1px solid @;}
+    QLabel#title {font-size:25px;font-weight:700;}
+    QLabel#head {font-size:15px;font-weight:600;}
+    QLabel#muted {color:#aaa9ad;font-size:12px;}
+    QLabel#label {color:#96959c;font-weight:600;font-size:10px;letter-spacing:1.2px;}
+    QLabel#badge {color:@;background:%;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
+    QLabel#brand {font-family:'Noto Serif';font-size:23px;font-weight:700;}
+    QPushButton,QToolButton,QComboBox,QSpinBox {background:#1a1a1d;border:1px solid #323236;padding:7px 12px;border-radius:7px;min-height:19px;font-weight:500;}
+    QPushButton:hover,QComboBox:hover {background:#28282b;border-color:#545459;}
+    QPushButton:pressed {background:#353538;}
+    QPushButton:focus,QComboBox:focus {border-color:@;}
+    QPushButton:disabled {color:#727278;background:#17171a;}
+    QPushButton#primary {background:@;color:&;border-color:@;font-weight:650;}
+    QPushButton#primary:hover {background:^;}
+    QPushButton#danger {color:#ff9485;}
+    QPushButton#tab,QPushButton#active {font-size:14px;text-align:left;padding:10px 12px;color:#c8c7ca;border:1px solid transparent;background:transparent;}
+    QPushButton#active,QPushButton#selected {background:%;color:@;border:1px solid ~;font-weight:600;}
+    QPushButton#flat,QPushButton#section {background:transparent;border:none;padding:4px;color:#bfbfc5;}
+    QPushButton#section {font-size:15px;font-weight:600;color:white;padding:0px;}
+    QPushButton#tab:hover,QPushButton#flat:hover {background:#242427;color:white;}
+    QLineEdit,QPlainTextEdit,QTextEdit,QListWidget,QTableWidget,QTreeWidget {background:#151518;border:1px solid #303035;border-radius:7px;padding:7px;selection-background-color:%;selection-color:white;}
+    QLineEdit {min-height:21px;padding:7px 10px;}
+    QLineEdit:focus,QPlainTextEdit:focus {border-color:@;}
+    QPlainTextEdit {font-family:monospace;}
+    QCheckBox {spacing:8px;padding:4px;}
+    QCheckBox::indicator {width:15px;height:15px;background:#141416;border:1px solid #626265;border-radius:4px;}
+    QCheckBox::indicator:checked {background:@;border:1px solid @;image:url(!);}
+    QComboBox::drop-down {border:none;width:24px;}
+    QComboBox {padding-right:25px;}
+    QComboBox QAbstractItemView {selection-background-color:%;padding:4px;}
+    QMenu {border:1px solid #363638;border-radius:7px;padding:5px;background:#202023;}
+    QMenu::item {padding:7px 25px 7px 10px;border-radius:4px;}
+    QMenu::item:selected {background:#36363a;}
+    QMenu::separator {height:1px;background:#39393b;margin:4px;}
+    QScrollBar:vertical {background:transparent;width:9px;}
+    QScrollBar::handle:vertical {background:#434348;min-height:35px;border-radius:4px;}
+    QScrollBar::sub-line:vertical,QScrollBar::add-line:vertical {height:0;}
+    QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
+    QToolTip {color:#fff;background:#262629;border:1px solid #444;padding:5px;}
+    QHeaderView::section {background:#1a1a1e;color:#b7b7bb;border:none;padding:8px;text-align:left;}
+    QListWidget::indicator {width:15px;height:15px;border:1px solid #59595c;border-radius:4px;}
+    QListWidget::indicator:checked {background:@;border-color:@;image:url(!);}
+    QListWidget::item,QTreeWidget::item {padding:7px 5px;border-bottom:1px solid #28282b;}
+    QListWidget::item:selected,QTreeWidget::item:selected,QTableWidget::item:selected {background:%;color:white;}
+    QListWidget::item:hover,QTreeWidget::item:hover {background:#262629;}
+    QProgressBar {border:0;background:#222;}
+    QProgressBar::chunk {background:@;}
+    """.replace('@',ACCENT).replace('&',INK).replace('%','#22'+ACCENT[1:]).replace('~','#52'+ACCENT[1:]).replace('^',c.lighter(115).name()).replace('!',str(ASSETS/'check.svg')))
+
+def box(layout,parent=None,margin=0,space=8):
+    l=layout(parent)
+    l.setContentsMargins(*((margin,)*4 if type(margin)==int else margin)); l.setSpacing(space)
+    return l
+def row(*items,space=8):
+    l=box(QHBoxLayout,space=space)
+    for w in items:
+        if w is None: l.addStretch()
+        elif isinstance(w,(QHBoxLayout,QVBoxLayout)): l.addLayout(w)
+        else: l.addWidget(w)
+    return l
+def label(s,style='',wrap=False):
+    w=QLabel(str(s));w.setObjectName(style);w.setTextFormat(Qt.PlainText);w.setWordWrap(wrap)
+    if wrap: w.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
+    return w
+def btn(s,fn=None,key='',style='',tip=''):
+    b=QPushButton(('  ' if key and s else '')+s)
+    b.setObjectName(style)
+    if key: b.setIcon(icon(key,INK if style=='primary' else ACCENT if style in ('selected','active') else '#d3d2d6'))
+    b.setIconSize(QSize(17,17))
+    if not s: b.setFixedWidth(35);b.setStyleSheet('padding:6px;')
+    if fn: b.clicked.connect(lambda checked=False:fn())
+    if tip: b.setToolTip(tip);b.setAccessibleName(tip)
+    b.setCursor(Qt.PointingHandCursor)
+    return b
+def line():
+    w=QFrame();w.setObjectName("line");w.setFixedHeight(1);return w
+
+@lru_cache(1)
+def pattern():
+    pm=QPixmap(640,300);pm.fill(QColor('#161619'))
+    p=QPainter(pm);p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QColor('#333338'))
+    for x in range(-336,680,32):
+        for j in (0,5):
+            p.drawLine(x+j,300,x+j+300,0)
+            p.drawLine(x+j,0,x+j+300,300)
+    p.end()
+    return pm
+
+def artwork(ui,n,info):
+    path=ui.lib.root/'covers'/(n+'.jpg')
+    if not path.is_file():path=ui.thumbs.get(info,ui.lib.config.get('thumbnails',True))
+    if path:
+        pm=QPixmap(str(path))
+        if not pm.isNull():return pm
+    return pattern()
+
+class Card(QPushButton):
+    def __init__(self,ui,n,compact=False):
+        super().__init__()
+        self.ui,self.n,self.compact=ui,n,compact
+        lib=ui.lib
+        self.art=artwork(ui,n,lib.info(n))
+        ui.thumbs.ready.connect(self.thumbnail)
+        self.name=lib.title(n)
+        self.setAccessibleName(self.name)
+        self.tag=lib.category(n)
+        self.pos=lib.order.index(n)+1
+        self.mark='Update' if lib.update(n) else 'Issue' if n in ui.problem_names else ''
+        self.on=n in lib.enabled
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+        self.setMinimumWidth(0)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda pt:ui.mod_menu(n,self.mapToGlobal(pt)))
+        self.clicked.connect(lambda:ui.details(n))
+        self.setToolTip(self.name+'  •  '+n+'\n'+(lib.info(n).get('author') or 'Local mod')+'  '+lib.version(n))
+        self.setMouseTracking(True)
+    def thumbnail(self,url):
+        if source(self.ui.lib.info(self.n))==url:
+            self.art=artwork(self.ui,self.n,self.ui.lib.info(self.n));self.update()
+    def release_area(self,pt):
+        x,y=pt.x(),pt.y()
+        if self.ui.selecting: return 'select'
+        if x>=self.width()-44 and (self.compact or y<42): return 'menu'
+        if x>=self.width()-(99 if self.compact else 61) and (self.compact or y>=self.height()-46): return 'toggle'
+        return 'detail'
+    def mouseMoveEvent(self,event):
+        area=self.release_area(event.position())
+        self.setToolTip({'menu':'Mod settings and actions','select':'Select mod','toggle':'Disable' if self.on else 'Enable'}.get(area,self.name+'  •  '+(self.ui.lib.info(self.n).get('author') or 'Local mod')))
+        super().mouseMoveEvent(event)
+    def mouseReleaseEvent(self,event):
+        if event.button()!=Qt.LeftButton or not self.rect().contains(event.position().toPoint()): return super().mouseReleaseEvent(event)
+        area=self.release_area(event.position())
+        if area=='detail': return super().mouseReleaseEvent(event)
+        self.setDown(False)
+        if area=='menu': self.ui.mod_menu(self.n,event.globalPosition().toPoint())
+        if area=='toggle': self.ui.toggle([self.n],not self.on)
+        if area=='select': self.ui.pick(self.n)
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHints(QPainter.Antialiasing|QPainter.SmoothPixmapTransform)
+        w,h=self.width(),self.height()
+        picked=self.n in self.ui.selection
+        path=QPainterPath();path.addRoundedRect(QRectF(.5,.5,w-1,h-1),10,10)
+        p.setClipPath(path)
+        p.fillPath(path,QColor('#252529' if self.underMouse() else '#18181b'))
+        thumb=QRect(0,0,112 if self.compact else w,h if self.compact else h-71)
+        pic=self.art
+        sw,sh=pic.width(),pic.height()
+        ratio=min(sw/thumb.width(),sh/thumb.height())
+        a,b=int(thumb.width()*ratio),int(thumb.height()*ratio)
+        p.setOpacity(1 if self.on else .53)
+        p.drawPixmap(thumb,pic,QRect((sw-a)//2,(sh-b)//2,a,b));p.setOpacity(1)
+        grad=QLinearGradient(0,0,0,thumb.height());grad.setColorAt(0,QColor('#50000000'));grad.setColorAt(.55,QColor('transparent'));grad.setColorAt(1,QColor('#44000000'))
+        p.fillRect(thumb,grad)
+        def text(x,y,width,height,s,sz,color,weight=500,align=Qt.AlignLeft):
+            f=QFont("Noto Sans");f.setPixelSize(sz);f.setWeight(QFont.Weight(weight))
+            p.setFont(f);p.setPen(QColor(color))
+            p.drawText(QRect(x,y,width,height),Qt.AlignVCenter|align,p.fontMetrics().elidedText(s,Qt.ElideRight,width))
+        def pill(x,y,a,b,color,r=5):
+            p.setBrush(QColor(color));p.setPen(Qt.NoPen);p.drawRoundedRect(QRectF(x,y,a,b),r,r)
+        pill(10,10,30,22,ACCENT if picked else '#da0c0c0f')
+        text(10,10,30,22,'✓' if picked else '□' if self.ui.selecting else f'{self.pos:02}',11,INK if picked else '#eee',600,Qt.AlignCenter)
+        if self.mark:
+            pill(44,10,52,22,'#ea141416')
+            text(44,10,52,22,self.mark,10,ACCENT,600,Qt.AlignCenter)
+        my=(h-26)//2 if self.compact else 9
+        pill(w-37,my,27,26,'#ce0c0c0e',7)
+        icon('more','#fff').paint(p,w-33,my+3,19,19)
+        x=128 if self.compact else 13
+        text(x,h-64,w-x-(110 if self.compact else 12),27,self.name,14,'#fafafa',600)
+        icon('tag',MUTED).paint(p,x,h-30,14,14)
+        v=self.ui.lib.version(self.n)
+        text(x+20,h-35,w-x-128 if self.compact else w-91,24,self.tag+('   ·   '+v if v else ''),12,MUTED,400)
+        sx,sy=(w-92,(h-21)//2) if self.compact else (w-51,h-34)
+        pill(sx,sy,38,21,ACCENT if self.on else '#46464b',11)
+        pill(sx+(20 if self.on else 3),sy+3,15,15,'#fff',8)
+        p.setClipping(False);p.setBrush(Qt.NoBrush)
+        p.setPen(QColor(ACCENT if picked or self.hasFocus() else '#68686e' if self.underMouse() else '#303034'));p.drawPath(path);p.end()
+
+class Tiles(QWidget):
+    def __init__(self,cards,compact):
+        super().__init__()
+        self.cards=cards;self.compact=compact
+        self.grid=box(QGridLayout,self,space=14)
+        self.cols=0
+        self.arrange(950)
+    def resizeEvent(self,event):
+        self.arrange(self.width())
+    def arrange(self,width):
+        cols=1 if self.compact else max(1,(width+14)//228)
+        if cols!=self.cols:
+            for i in range(max(cols,self.cols)): self.grid.setColumnStretch(i,int(i<cols))
+            for i,c in enumerate(self.cards): self.grid.addWidget(c,i//cols,i%cols)
+            self.cols=cols
+        h=70 if self.compact else min(218,max(158,int(((width+14)/cols-14)*.465)+71))
+        for c in self.cards:c.setFixedHeight(h)
+        self.setFixedHeight((h+14)*((len(self.cards)+cols-1)//cols)-14)
