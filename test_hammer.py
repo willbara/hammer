@@ -10,9 +10,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
+import design
 import manifest
 import storage
 from app import PAGES, Hammer
@@ -1610,3 +1612,59 @@ class Fixture(unittest.TestCase):
                     break
             opened.assert_called_once_with("")
         self.assertEqual((self.root / "sent").read_text().splitlines()[-3:], ["--", "-Title", "Body"])
+
+    def test_card_size_ignores_the_scroll_bar(self):
+        """A card height that followed the scroll bar could switch the bar on and off until Hammer crashed."""
+        area = design.QScrollArea()
+        area.setWidgetResizable(True)
+        holder = QWidget()
+        layout = design.box(design.QVBoxLayout, holder, 24)
+        tiles = design.Tiles([QWidget() for _ in range(9)], False)
+        layout.addWidget(tiles)
+        layout.addStretch()
+        area.setWidget(holder)
+        area.show()
+        for width in range(900, 1700, 7):
+            sizes = set()
+            for policy in (Qt.ScrollBarAlwaysOn, Qt.ScrollBarAlwaysOff):
+                area.setVerticalScrollBarPolicy(policy)
+                area.resize(width, 400)
+                QApplication.processEvents()
+                sizes.add((tiles.cols, tiles.height()))
+            self.assertEqual(len(sizes), 1, width)
+
+    def test_wheel_does_not_change_numbers(self):
+        w = self.window()
+        w.pref_tab = "Library"
+        w.go("Settings")
+        field = w.findChild(design.Number)
+        value = field.value()
+        for delta in (120, -120):
+            event = QWheelEvent(
+                QPoint(5, 5),
+                field.mapToGlobal(QPoint(5, 5)),
+                QPoint(),
+                QPoint(0, delta),
+                Qt.NoButton,
+                Qt.NoModifier,
+                Qt.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(field, event)
+        self.assertEqual(field.value(), value)
+        self.assertNotIn("limit", w.lib.config)
+
+    def test_damaged_finder_file(self):
+        for state in ([], {"suspects": ["First"], "testing": []}, {"suspects": "x", "testing": 4}):
+            dump(self.cfg / "finder.json", state)
+            self.assertIsNone(self.window().finder)
+
+    def test_outside_changes_wait_for_the_command_bar(self):
+        w = self.window()
+        with patch.object(w.lib, "changed_outside", return_value=True), patch.object(w, "reload") as reload:
+            w.command_bar()
+            w.refresh_outside()
+            reload.assert_not_called()
+            w.close_commands()
+            w.refresh_outside()
+            reload.assert_called_once()

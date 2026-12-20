@@ -214,7 +214,7 @@ class Hammer(BrowserLinks, Panels, QMainWindow, Pages, Discover, Online, Health,
 
     def refresh_outside(self):
         """Pick up mods copied or edited by hand when the window regains focus."""
-        if self.steps or self.actions or self.job or self.selecting or self.lib.dirty:
+        if self.steps or self.actions or self.commands or self.job or self.selecting or self.lib.dirty:
             return
         if self.lib.changed_outside():
             self.reload()

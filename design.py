@@ -12,8 +12,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpacerItem,  # noqa: F401 - used through this module
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -552,6 +554,16 @@ class Card(QPushButton):
         p.end()
 
 
+PAGE_MARGIN = 24
+
+
+class Number(QSpinBox):
+    """A number field that leaves the mouse wheel to the page around it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class Tiles(QWidget):
     def __init__(self, cards, compact):
         super().__init__()
@@ -562,7 +574,15 @@ class Tiles(QWidget):
         self.arrange(950)
 
     def resizeEvent(self, event):
-        self.arrange(self.width())
+        self.arrange(self.stable_width())
+
+    def stable_width(self):
+        """The width does not depend on the scroll bar. Otherwise the bar changes the card height, which
+        changes whether the bar is needed, without end."""
+        parent = self.parentWidget()
+        while parent and not isinstance(parent, QScrollArea):
+            parent = parent.parentWidget()
+        return parent.width() - 2 * PAGE_MARGIN if parent else self.width()
 
     def arrange(self, width):
         cols = 1 if self.compact else max(1, (width + 14) // (206 if width < 720 else 228))

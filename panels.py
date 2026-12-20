@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -286,7 +285,7 @@ class Panels:
 
     def ask_number(self, title, prompt, initial, low, high):
         dlg, l = self.dialog(title, 380)
-        number = QSpinBox()
+        number = d.Number()
         number.setRange(low, high)
         number.setValue(initial)
         l.addLayout(row(label(prompt), None, number))

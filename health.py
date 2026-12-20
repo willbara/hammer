@@ -11,7 +11,7 @@ import design as d
 import desktop
 import storage
 from design import box, btn, label, row
-from finder import Finder
+from finder import Finder, valid
 from library import VERSION, dump, load, nxid
 
 WATCH = 3000
@@ -24,7 +24,7 @@ class Health:
         self.crash = None
         self.notices = set()
         state = load(self.lib.root / "finder.json")
-        self.finder = Finder(state) if state.get("suspects") and state.get("testing") is not None else None
+        self.finder = Finder(state) if valid(state) else None
         self.watcher = QTimer(self)
         self.watcher.setInterval(WATCH)
         self.watcher.timeout.connect(self.watch_game)

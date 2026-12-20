@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLineEdit,
     QPlainTextEdit,
-    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -897,13 +896,18 @@ class Pages:
             [btn("Clear cache", self.clear_cache, "trash")],
         )
         self.section("Diagnostics")
+        logs = l.settings.parent
         self.panel(
             "Proton logs",
-            str(l.settings.parent),
+            str(logs),
             [
-                btn("Settings folder", lambda: self.open_path(l.settings.parent), "folder"),
-                btn("Console", lambda: self.open_path(l.settings.parent / "console_logs")),
-                btn("Crashes", lambda: self.open_path(l.settings.parent / "crash_dumps")),
+                btn(name, lambda p=path: self.open_path(p), key)
+                for name, path, key in [
+                    ("Settings folder", logs, "folder"),
+                    ("Console", logs / "console_logs", ""),
+                    ("Crashes", logs / "crash_dumps", ""),
+                ]
+                if path.exists()
             ],
         )
         self.panel(
@@ -1136,7 +1140,7 @@ class Pages:
                 "Exclude authors, notes, categories and URLs from results.",
             )
             self.section("Recovery")
-            limit = QSpinBox()
+            limit = d.Number()
             limit.setRange(1, 100)
             limit.setValue(l.config.get("limit", 15))
             limit.setFixedWidth(100)

@@ -15,6 +15,18 @@ def closure(names, needs):
     return result
 
 
+def valid(state):
+    """Whether a saved search can continue. A damaged file must not keep Hammer from opening."""
+    return (
+        isinstance(state, dict)
+        and all(isinstance(state.get(k), list) for k in ("original", "suspects", "testing"))
+        and bool(state["suspects"])
+        and isinstance(state.get("needs"), dict)
+        and isinstance(state.get("step"), int)
+        and state.get("phase") in ("split", "confirm", "found", "unclear")
+    )
+
+
 class Finder:
     """The state is plain data, so a search survives closing Hammer or restarting the computer."""
 
