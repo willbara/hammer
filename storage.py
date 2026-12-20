@@ -169,13 +169,13 @@ def backup(lib, reason="Manual", extras=()):
 
 
 def prune(lib):
-    """Delete the oldest automatic snapshots beyond the chosen number or size. The newest always stays."""
+    """Delete the oldest automatic snapshots beyond the chosen number or size, if any. The newest always stays."""
     files = sorted((lib.root / "backups").glob("*.zip"), reverse=True)
-    limit, size = lib.pref("limit"), lib.pref("backup_size") * 1024**2
+    limit, size = lib.pref("limit") if lib.pref("limit_backups") else 0, lib.pref("backup_size") * 1024**2
     total = 0
     for i, f in enumerate(p for p in files if not p.name.endswith(" Manual.zip")):
         total += f.stat().st_size
-        if i and (i >= limit or (size and total > size)):
+        if i and ((limit and i >= limit) or (size and total > size)):
             f.unlink()
             lib.log("Backups", f"Deleted the old automatic backup “{f.stem}”")
 

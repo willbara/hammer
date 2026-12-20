@@ -107,6 +107,7 @@ def theme(accent, black=False):
     QPushButton#danger {color:#ff9485;}
     QPushButton#danger:disabled {color:#7d5953;}
     QSpinBox {padding-right:26px;}
+    QSpinBox:disabled {background:#141416;border-color:#1f1f23;color:#5c5b63;}
     QSpinBox::up-button,QSpinBox::down-button {subcontrol-origin:border;width:24px;border:none;background:transparent;}
     QSpinBox::up-button {subcontrol-position:top right;margin-top:3px;}
     QSpinBox::down-button {subcontrol-position:bottom right;margin-bottom:3px;}

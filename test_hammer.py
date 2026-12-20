@@ -1652,8 +1652,7 @@ class Fixture(unittest.TestCase):
 
     def test_wheel_does_not_change_numbers(self):
         w = self.window()
-        w.pref_tab = "Library"
-        w.go("Settings")
+        w.go("Backups")
         field = w.findChild(design.Number)
         value = field.value()
         for delta in (120, -120):
@@ -1789,6 +1788,35 @@ class Fixture(unittest.TestCase):
         self.assertIsNone(storage.automatic(self.l, "Manifest"))
         storage.restore(self.l, next((self.cfg / "backups").glob("*.zip")))
         self.assertIn("Restore", self.snapshots(), "restoring always saves one")
+
+    def test_backup_count_limit(self):
+        folder = self.cfg / "backups"
+        folder.mkdir(parents=True)
+        for day in range(1, 6):
+            (folder / f"2026-01-0{day} 10.00.00.000000 Install.zip").write_bytes(b"x")
+        (folder / "2025-01-01 10.00.00.000000 Manual.zip").write_bytes(b"x")
+        w = self.window()
+        w.pref_tab = "Library"
+        w.go("Settings")
+        self.assertIsNone(w.content.findChild(design.Number))
+        w.go("Backups")
+        field = w.content.findChild(design.Number)
+        field.setValue(2)
+        self.click(w, "Limit automatic backups", design.Switch)
+        self.app.processEvents()
+        storage.prune(w.lib)
+        self.assertEqual(len(list(folder.glob("*.zip"))), 6, "nothing goes while the limit is off")
+        w.go("Backups")
+        field = w.content.findChild(design.Number)
+        self.assertEqual((field.value(), field.isEnabled()), (2, False))
+        self.click(w, "Limit automatic backups", design.Switch)
+        self.app.processEvents()
+        self.assertTrue(w.content.findChild(design.Number).isEnabled())
+        self.assertEqual(len(list(folder.glob("*.zip"))), 6, "turning it on waits for the next backup")
+        storage.prune(w.lib)
+        self.assertEqual(
+            sorted(p.name[:10] for p in folder.glob("*.zip")), ["2025-01-01", "2026-01-04", "2026-01-05"]
+        )
 
     def test_backup_size_limit(self):
         folder = self.cfg / "backups"

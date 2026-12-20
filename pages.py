@@ -328,6 +328,7 @@ class Pages:
             "order",
         )
         self.section("Mod snapshots")
+        self.backup_limit()
         files = sorted((self.lib.root / "backups").glob("*.zip"), reverse=True)
         if not files:
             self.stack.addWidget(

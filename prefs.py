@@ -356,6 +356,34 @@ class Preferences:
         )
         self.pref_toggle("calm", "Reduce motion", "Open side panels without sliding them in.", "calm")
 
+    def backup_limit(self):
+        """The row on the Backups page that chooses how many automatic backups to keep."""
+        title = "Limit automatic backups"
+        field = d.Number()
+        field.setRange(1, 100)
+        field.setValue(self.lib.pref("limit"))
+        field.setFixedWidth(100)
+        field.setAccessibleName("Automatic backups to keep")
+        field.setEnabled(self.lib.pref("limit_backups"))
+        field.valueChanged.connect(lambda v: self.config("limit", v))
+        # Holding an arrow passes many values. Only the one it stops at is worth a line in the log.
+        if not self.limit_timer:
+            self.limit_timer = QTimer(self)
+            self.limit_timer.setSingleShot(True)
+            self.limit_timer.timeout.connect(
+                lambda: self.log("Settings", f"Automatic backups to keep: {self.lib.pref('limit')}")
+            )
+        field.valueChanged.connect(lambda _: self.limit_timer.start(900))
+        size = self.lib.pref("backup_size")
+        if self.lib.pref("limit_backups"):
+            note = "The oldest are deleted at the next automatic backup. Manual backups stay."
+        elif size:
+            note = f"Off. Only the {SIZES[size]} space limit in Settings deletes old ones."
+        else:
+            note = "Off. Every automatic backup is kept."
+        switch = self.pref_switch("limit_backups", title, self.redraw)
+        self.panel(title, note, [field, switch], "history")
+
     def library_prefs(self):
         self.section("Installed mods")
         self.pref_toggle(
@@ -385,26 +413,6 @@ class Preferences:
                 ("backup_edit", "Before editing a mod's .mod file", ""),
                 ("backup_launch", "Before a modded launch", "Only when mods changed since the last launch."),
             ],
-        )
-        limit = d.Number()
-        limit.setRange(1, 100)
-        limit.setValue(self.lib.pref("limit"))
-        limit.setFixedWidth(100)
-        limit.setAccessibleName("Automatic backups to keep")
-        limit.valueChanged.connect(lambda v: self.config("limit", v))
-        # Holding an arrow passes many values. Only the one it stops at is worth a line in the log.
-        if not self.limit_timer:
-            self.limit_timer = QTimer(self)
-            self.limit_timer.setSingleShot(True)
-            self.limit_timer.timeout.connect(
-                lambda: self.log("Settings", f"Automatic backups to keep: {self.lib.pref('limit')}")
-            )
-        limit.valueChanged.connect(lambda _: self.limit_timer.start(900))
-        self.panel(
-            "Automatic backups to keep",
-            "The oldest are deleted at the next automatic backup. Manual backups stay until you remove them.",
-            [limit],
-            "history",
         )
         self.pref_choice(
             "backup_size",

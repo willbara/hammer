@@ -66,6 +66,7 @@ PREFS = {
     "backup_edit": (True, SWITCH),
     "backup_launch": (False, SWITCH),
     "backup_settings": (False, SWITCH),
+    "limit_backups": (True, SWITCH),
     "limit": (15, range(1, 101)),
     "backup_size": (0, tuple(SIZES)),
     # Nexus Mods
