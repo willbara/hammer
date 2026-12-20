@@ -449,6 +449,24 @@ class Fixture(unittest.TestCase):
         changed = w.thumbs.card_pixmap(path, QSize(112, 70))
         self.assertGreater(changed.toImage().pixelColor(0, 0).blue(), 240)
 
+    def test_card_cover_retains_only_latest_size_per_path(self):
+        from PySide6.QtCore import QSize
+
+        from thumbs import Thumbnails
+
+        thumbs = Thumbnails(self.l)
+        paths = [self.root / name for name in ("one.jpg", "two.jpg")]
+        for path in paths:
+            self.assertTrue(design.pattern().save(str(path), "JPEG"))
+        for i in range(1, 21):
+            target = QSize(i * 64, 64)
+            for path in paths:
+                pixmap = thumbs.card_pixmap(path, target)
+                self.assertFalse(pixmap.isNull())
+                self.assertEqual(thumbs.scaled[path], (path.stat().st_mtime_ns, target, pixmap))
+                self.assertIs(thumbs.card_pixmap(path, target), pixmap)
+        self.assertEqual(set(thumbs.scaled), set(paths))
+
     def test_thumbnail_invalidates_scaled_art(self):
         w = self.window()
         url = source(w.lib.info("First"))

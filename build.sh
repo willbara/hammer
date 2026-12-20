@@ -39,6 +39,13 @@ if [[ -f README.md ]]; then cp README.md "$app/usr/share/"; fi
 libs="$app/usr/hammer/_internal"
 qt="$libs/PySide6/Qt"
 plugins="$qt/plugins"
+# Remember what PyInstaller supplied. ldd alone can hide an accidental removal
+# when the build host happens to provide the same SONAME.
+declare -A staged=()
+while IFS= read -r -d '' library; do
+    staged["${library##*/}"]=1
+done < <(find "$app" -name '*.so*' -print0)
+
 rm -f "$plugins/platformthemes/libqgtk3.so" \
     "$plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" \
     "$plugins/imageformats/libqpdf.so"
@@ -53,8 +60,8 @@ done
 for dir in "$qt/lib" "$libs"; do
     rm -f "$dir"/libQt6{Quick*,Qml*,VirtualKeyboard,Pdf,EglFS*,EglFs*}.so*
 done
-# GTK, PDF and their private dependencies. Fontconfig now resolves libxml2 on the host.
-rm -f "$libs"/lib{gtk-3,gdk-3,gdk_pixbuf-2.0,glycin-2,tinysparql-3.0,sqlite3,xml2}.so* \
+# GTK, PDF and their private dependencies. Keep libxml2 for Fontconfig.
+rm -f "$libs"/lib{gtk-3,gdk-3,gdk_pixbuf-2.0,glycin-2,tinysparql-3.0,sqlite3}.so* \
     "$libs"/lib{cairo,cairo-gobject,pango-1.0,pangocairo-1.0,pangoft2-1.0,pixman-1}.so* \
     "$libs"/lib{atk-1.0,atk-bridge-2.0,atspi,epoxy,lcms2,cloudproviders,json-glib-1.0}.so* \
     "$libs"/lib{thai,datrie,fribidi,seccomp,atomic}.so* \
@@ -63,7 +70,21 @@ rm -f "$libs"/lib{gtk-3,gdk-3,gdk_pixbuf-2.0,glycin-2,tinysparql-3.0,sqlite3,xml
 # Strip the staged ELF files, keeping dynamic exports. --strip-unneeded leaves
 # libpython's static relocation tables and the symbols they reference.
 find "$app" -type f -name '*.so*' -exec strip --strip-all -- {} +
+declare -A bundled=()
 while IFS= read -r -d '' library; do
+    bundled["${library##*/}"]=1
+done < <(find "$app" -name '*.so*' -print0)
+while IFS= read -r -d '' library; do
+    needed=$(LC_ALL=C readelf -d "$library" | awk -F'[][]' '/\(NEEDED\)/ {print $2}')
+    while IFS= read -r name; do
+        case "$name" in
+            ""|libc.so.6|libm.so.6|libGL.so.1|libEGL.so.1|libX11.so.6|libxcb.so.1) continue ;;
+        esac
+        if [[ -z ${bundled[$name]:-} && ( -n ${staged[$name]:-} || ${library##*/} == libfontconfig.so.* ) ]]; then
+            printf '%s needs %s, missing from the AppDir\n' "$library" "$name" >&2
+            exit 1
+        fi
+    done <<< "$needed"
     if ! deps=$(LC_ALL=C LD_LIBRARY_PATH="$libs:$qt/lib" ldd "$library" 2>&1) ||
         [[ "$deps" == *"not found"* ]]; then
         printf 'Unresolved dependencies in %s\n%s\n' "$library" "$deps" >&2

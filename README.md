@@ -6,7 +6,7 @@ A Linux desktop mod manager for Warhammer 40,000 Darktide under Steam and Proton
 
 ## Start
 
-Open **Hammer-x86_64.AppImage**. If FUSE is unavailable, run `./Hammer-x86_64.AppImage --appimage-extract-and-run`. The package targets x86-64 Linux and uses the system's `libarchive.so.13` and `libxml2.so.2` (for Fontconfig). The Python source runs with `python3 app.py` and PySide6.
+Open **Hammer-x86_64.AppImage**. If FUSE is unavailable, run `./Hammer-x86_64.AppImage --appimage-extract-and-run`. The package targets x86-64 Linux and uses the system's `libarchive.so.13`. The Python source runs with `python3 app.py` and PySide6.
 
 Hammer looks for the Steam installation and reads the current game's mod folders and load order. With an existing setup, no profile import is needed. Check **Settings** if the game directory is wrong. **Game tools → Set up** walks through the loader, framework, Linux patcher and activation.
 

@@ -83,23 +83,25 @@ class Thumbnails(QObject):
         self.result.connect(self.finish)
 
     def card_pixmap(self, path, target):
-        """Share display-sized covers across page rebuilds, discarding stale sizes on file changes."""
+        """Share only the most recent decode of each cover across page rebuilds."""
         try:
             modified = path.stat().st_mtime_ns
         except OSError:
+            self.scaled.pop(path, None)
             return QPixmap()
-        stamp, sizes = self.scaled.get(path, (None, None))
-        if stamp != modified:
-            sizes = {}
-            self.scaled[path] = modified, sizes
-        if target not in sizes:
-            reader = QImageReader(str(path))
-            size = reader.size()
-            if size.isEmpty() or target.isEmpty():
-                return QPixmap()
-            reader.setScaledSize(size.scaled(target, Qt.KeepAspectRatioByExpanding))
-            sizes[target] = QPixmap.fromImage(reader.read())
-        return sizes[target]
+        cached = self.scaled.get(path)
+        if cached:
+            if cached[:2] == (modified, target):
+                return cached[2]
+            del self.scaled[path], cached
+        reader = QImageReader(str(path))
+        size = reader.size()
+        if size.isEmpty() or target.isEmpty():
+            return QPixmap()
+        reader.setScaledSize(size.scaled(target, Qt.KeepAspectRatioByExpanding))
+        pixmap = QPixmap.fromImage(reader.read())
+        self.scaled[path] = modified, target, pixmap
+        return pixmap
 
     def path(self, url):
         return self.root / (sha256(url.encode()).hexdigest() + ".jpg")

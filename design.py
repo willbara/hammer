@@ -1,6 +1,7 @@
 import re
 from functools import lru_cache
 from html import escape
+from math import ceil
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
@@ -588,8 +589,12 @@ class Card(QPushButton):
         p.setClipPath(path)
         p.fillPath(path, QColor("#1f1f23" if self.underMouse() else SURFACE))
         thumb = QRect(0, 0, 112 if self.compact else w, h if self.compact else h - 71)
-        target = thumb.size() * self.devicePixelRatioF()
+        # Reuse one decode across small resizes, rounding up in physical pixels.
+        dpr = self.devicePixelRatioF()
+        target = QSize(64 * ceil(thumb.width() * dpr / 64), 64 * ceil(thumb.height() * dpr / 64))
         if self.art is None or self.art_size != target:
+            # Release the card's reference before allocating the replacement.
+            self.art = None
             self.art = artwork(self.ui, self.n, self.ui.lib.info(self.n), target)
             self.art_size = target
         pic = self.art
