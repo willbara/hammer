@@ -406,6 +406,52 @@ class Fixture(unittest.TestCase):
         lib.remember()
         self.assertEqual(Library(self.cfg).rules["load_order"], [])
 
+    def test_sort_order_file(self):
+        from library import SORT_FILE, sort_names
+
+        text = "# ╔══ header ══╗\n# [AUDIO]\nThird\n\n-- note\nGhost\r\nSecond\nThird\n"
+        self.assertEqual(sort_names(text), ["Third", "Ghost", "Second"])
+        self.l.rules = {}
+        self.assertEqual(self.l.sorted_order(), ["First", "Second", "Third"])
+        self.l.set_sort_file(text, "english_sort_order.txt")
+        self.assertEqual(self.l.sorted_order(), ["Third", "Second", "First"])
+        reopened = Library(self.cfg)
+        self.assertEqual(reopened.sort_list, ["Third", "Ghost", "Second"])
+        self.assertEqual(reopened.config["sort_name"], "english_sort_order.txt")
+        reopened.rules = {"load_order": [{"before": "First", "after": ["Third"]}]}
+        self.assertEqual(reopened.sorted_order(), ["First", "Third", "Second"])
+        with self.assertRaises(ValueError):
+            self.l.set_sort_file("# only comments\n", "empty.txt")
+        self.l.clear_sort_file()
+        self.assertFalse((self.cfg / SORT_FILE).exists())
+        self.assertEqual(len(list((self.cfg / "rules-history").iterdir())), 1)
+        self.assertEqual(Library(self.cfg).sort_list, [])
+
+    def test_sort_order_file_install(self):
+        from library import SORT_FILE
+
+        dest = self.archive(
+            {"pack/russian_sort_order.txt": "Second\n", "pack/english_sort_order.txt": "# c\nThird\nFirst\n"}
+        )
+        plan = storage.Plan()
+        plan.add(dest)
+        self.assertEqual(plan.sorting.name, "english_sort_order.txt")
+        plan.install(self.l)
+        self.assertEqual(self.l.sort_list, ["Third", "First"])
+        self.assertIn("Third", (self.cfg / SORT_FILE).read_text())
+        w = self.window()
+        dropped = self.root / "mine.txt"
+        dropped.write_text("Second\n")
+        with patch.object(w, "review_install", return_value=False) as review:
+            w.install([dropped])
+        self.assertEqual(review.call_args.args[0].sorting, dropped)
+        self.assertEqual(w.lib.sort_list, ["Second"])
+        self.assertTrue(dropped.exists())
+        bad = self.root / "notes.txt"
+        bad.write_text("# nothing\n")
+        with self.assertRaises(ValueError):
+            w.install([bad])
+
     def test_rules_round_trip(self):
         from library import rule_items, rules_from
 

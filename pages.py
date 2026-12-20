@@ -38,9 +38,11 @@ from library import (
     NEXUS,
     ORDER,
     RULE_KINDS,
+    SORT_FILE,
     atomic,
     read,
     rule_items,
+    sort_names,
     stamp,
     valid,
 )
@@ -653,9 +655,8 @@ class Pages:
 
     def rules_editor(self, focus=""):
         """Hammer's own rules, one sentence each. With focus, only the rules about that mod."""
-        lib = self.lib
-        names = sorted(lib.folders, key=lambda n: lib.title(n).casefold())
-        dlg, l = self.dialog("Mod rules" if not focus else "Rules for " + lib.title(focus), 640)
+        names = sorted(self.lib.folders, key=lambda n: self.lib.title(n).casefold())
+        dlg, l = self.dialog("Mod rules" if not focus else "Rules for " + self.lib.title(focus), 640)
         l.addWidget(
             label(
                 "Hammer checks these rules in Issues and follows them in Auto-sort. "
@@ -664,6 +665,9 @@ class Pages:
                 True,
             )
         )
+        if not focus:
+            self.sort_section(l)
+            l.addWidget(label("Rules", "head"))
         holder = QWidget()
         listing = box(QVBoxLayout, holder, space=6)
         area = d.QScrollArea()
@@ -674,21 +678,21 @@ class Pages:
         l.addWidget(area, 1)
 
         def sentence(kind, a, b):
-            return f"{lib.title(a)} {RULE_KINDS[kind]}" + (f" {lib.title(b)}" if b else "")
+            return f"{self.lib.title(a)} {RULE_KINDS[kind]}" + (f" {self.lib.title(b)}" if b else "")
 
         def store(items, text):
-            previous = lib.rules
-            lib.save_rules(items)
+            previous = self.lib.rules
+            self.lib.save_rules(items)
             try:
-                lib.sorted_order()
+                self.lib.sorted_order()
             except ValueError:
-                lib.save_rules(rule_items(previous))
+                self.lib.save_rules(rule_items(previous))
                 raise ValueError("That rule would make the load order go in a circle.") from None
             self.log("Mods", text)
             fill()
 
         def remove(item):
-            store([i for i in rule_items(lib.rules) if i != item], "Removed rule: " + sentence(*item))
+            store([i for i in rule_items(self.lib.rules) if i != item], "Removed rule: " + sentence(*item))
 
         def fill():
             while listing.count():
@@ -697,8 +701,8 @@ class Pages:
                     w.deleteLater()
             order = list(RULE_KINDS)
             shown = sorted(
-                (i for i in rule_items(lib.rules) if not focus or focus in i[1:]),
-                key=lambda i: (order.index(i[0]), lib.title(i[1]).casefold()),
+                (i for i in rule_items(self.lib.rules) if not focus or focus in i[1:]),
+                key=lambda i: (order.index(i[0]), self.lib.title(i[1]).casefold()),
             )
             for item in shown:
                 line_ = QWidget()
@@ -720,7 +724,7 @@ class Pages:
             c.setEditable(True)
             c.setInsertPolicy(QComboBox.NoInsert)
             for n in names:
-                c.addItem(lib.title(n), n)
+                c.addItem(self.lib.title(n), n)
             c.setCurrentIndex(names.index(initial) if initial in names else -1)
             c.setMinimumWidth(150)
             return c
@@ -747,7 +751,7 @@ class Pages:
                 raise ValueError("Choose two mods, or type their folder names.")
             if item[1] == item[2]:
                 raise ValueError("A rule needs two different mods.")
-            items = rule_items(lib.rules)
+            items = rule_items(self.lib.rules)
             if item in items:
                 return self.hint("That rule already exists.")
             store([*items, item], "Added rule: " + sentence(*item))
@@ -765,6 +769,57 @@ class Pages:
         )
         dlg.exec()
         self.redraw()
+
+    def sort_section(self, l):
+        """The sort order file: a ranked list of mod folders, like english_sort_order.txt."""
+        path = self.lib.root / SORT_FILE
+        l.addWidget(label("Sort order file", "head"))
+        status = label("", "muted", True)
+        l.addWidget(status)
+
+        def check(text):
+            if not sort_names(text):
+                raise ValueError("List at least one mod folder.")
+
+        def choose():
+            f = self.pick_path(
+                "Choose a sort order file", str(Path.home()), "Text files (*.txt);;All files (*)"
+            )
+            if f:
+                self.lib.set_sort_file(read(Path(f)), Path(f).name)
+                self.log("Mods", "Set the sort order file to " + Path(f).name)
+                refresh()
+
+        def edit():
+            help_text = "One mod folder per line, in load order. Lines starting with # are comments."
+            self.editor("Sort order file", path, path, help_text, check)
+            self.lib.sort_list = sort_names(read(path))
+            refresh()
+
+        def remove():
+            if self.confirm(
+                "Remove sort order file", "Auto-sort will keep your order except where rules apply."
+            ):
+                self.lib.clear_sort_file()
+                self.log("Mods", "Removed the sort order file")
+                refresh()
+
+        edit_btn, remove_btn = btn("Edit", edit, "edit"), btn("Remove", remove, "trash")
+
+        def refresh():
+            names = self.lib.sort_list
+            here = sum(n in self.lib.folders for n in names)
+            status.setText(
+                f"{self.lib.config.get('sort_name') or SORT_FILE}: {len(names)} mods listed, {here} installed. "
+                "Auto-sort puts the listed mods first, in the file's order."
+                if names
+                else "None. Auto-sort keeps your order except where rules apply."
+            )
+            edit_btn.setEnabled(bool(names))
+            remove_btn.setEnabled(bool(names))
+
+        refresh()
+        l.addLayout(row(btn("Import…", choose, "download"), edit_btn, remove_btn, None))
 
     def artwork(self, n):
         f = self.pick_path("Choose cover", str(Path.home()), "Images (*.png *.jpg *.webp *.jpeg)")

@@ -14,7 +14,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.15"
+VERSION = "1.16"
 HOME = Path.home()
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
@@ -23,6 +23,7 @@ CORE = {"base": ("Darktide Mod Loader", 19), "dmf": ("Darktide Mod Framework", 8
 SYSTEM = set(CORE)
 VERSION_FIELDS = ("version", "timestamp", "version_digest", "version_source")
 RULES = "rules.json"
+SORT_FILE = "sort_order.txt"
 # Files Hammer 1.14 and earlier copied from Servo-Modquisitor. Read once by Library.adopt_legacy.
 LEGACY_RULES = "mandatory_obsolete_incompatible_dependencies.json"
 LEGACY_DB = "mod_database.json"
@@ -238,6 +239,11 @@ def validate_rules(obj):
         raise ValueError("Invalid obsolete list")
 
 
+def sort_names(text):
+    """Mod folders in a sort order file such as english_sort_order.txt: one per line, # starts a comment."""
+    return list(dict.fromkeys(s.strip() for s in text.splitlines() if valid(s.strip())))
+
+
 def rule_items(rules):
     """Each rule as (kind, mod, other): mod loads before, requires or conflicts with other, or is obsolete."""
     items = [("before", e["before"], n) for e in rules.get("load_order", []) for n in e["after"]]
@@ -321,6 +327,7 @@ class Library:
             self.errors.append(f"{RULES} • {e}")
             self.rules = {}
         self.versions = load(self.root / "imported-versions.json")
+        self.sort_list = sort_names(read(self.root / SORT_FILE))
         self.scan()
 
     def remember(self):
@@ -380,6 +387,28 @@ class Library:
             p.rename(target if not target.exists() else aside / f"{p.name} {stamp()}")
         if self.config.pop("data", None) is not None:
             self.save()
+
+    def set_sort_file(self, text, name):
+        """Keep a private copy of a sort order file. The previous one goes to rules-history."""
+        names = sort_names(text)
+        if not names:
+            raise ValueError(name + " lists no mod folders.")
+        path = self.root / SORT_FILE
+        if path.is_file():
+            atomic(self.root / "rules-history" / (stamp() + " " + SORT_FILE), path.read_bytes())
+        atomic(path, text)
+        self.sort_list = names
+        self.config["sort_name"] = name
+        self.save()
+
+    def clear_sort_file(self):
+        path = self.root / SORT_FILE
+        if path.is_file():
+            atomic(self.root / "rules-history" / (stamp() + " " + SORT_FILE), path.read_bytes())
+            path.unlink()
+        self.sort_list = []
+        self.config.pop("sort_name", None)
+        self.save()
 
     def save_rules(self, items):
         rules = rules_from(items)
@@ -703,19 +732,30 @@ class Library:
                 yield pair["before"], n, None
 
     def sorted_order(self):
-        """The current order, with each mod moved only as far as the rules require."""
-        todo = list(self.order)
+        """Mods in the sort order file first, in its order, then the rest as they are. Rules and .mod
+        files then move a mod only as far as they require."""
+        rank = {n: i for i, n in enumerate(self.sort_list)}
+        todo = sorted(self.order, key=lambda n: rank.get(n, len(rank)))
         pred = {n: set() for n in todo}
         for a, b, _ in self.edges():
             if a in pred and b in pred:
                 pred[b].add(a)
-        result = []
-        while todo:
-            n = next((x for x in todo if not pred[x].intersection(todo)), None)
-            if not n:
-                raise ValueError("Circular sorting rules involving " + ", ".join(todo))
+        place = {n: i for i, n in enumerate(todo)}
+        result, done = [], set()
+
+        def add(n, path):
+            # A mod that must come later pulls what it needs up in front of itself.
+            if n in done:
+                return
+            if n in path:
+                raise ValueError("Circular sorting rules involving " + ", ".join(path))
+            for p in sorted(pred[n], key=place.get):
+                add(p, [*path, n])
+            done.add(n)
             result.append(n)
-            todo.remove(n)
+
+        for n in todo:
+            add(n, [])
         return result
 
     def issue_ignored(self, issue):

@@ -25,6 +25,7 @@ from library import (
     atomic,
     dump,
     read,
+    sort_names,
     stamp,
     valid,
 )
@@ -334,10 +335,16 @@ class Plan:
     def __init__(self):
         self.mods = {}
         self.files = {}
+        self.sorting = None
+
+    def use_sort(self, path):
+        if not sort_names(read(path)):
+            raise ValueError(path.name + " lists no mod folders.")
+        self.sorting = path
 
     def add(self, root):
         regular(root)
-        before = len(self.mods) + len(self.files)
+        before = len(self.mods) + len(self.files) + bool(self.sorting)
         files = list(walk(root))
         for p in files:
             if p.suffix == ".mod":
@@ -352,10 +359,19 @@ class Plan:
             for rel in GLOBAL:
                 if p.as_posix().endswith("/" + rel):
                     self.files[rel] = p
-        if len(self.mods) + len(self.files) == before:
-            raise ValueError("No Darktide .mod manifests or loader files found.")
+        # Sort order packs often ship one file per language. English is the usual default.
+        sorts = sorted(
+            (p for p in files if p.name.casefold().endswith("sort_order.txt")), key=lambda p: p.name
+        )
+        if sorts:
+            self.use_sort(next((p for p in sorts if p.name.casefold() == "english_sort_order.txt"), sorts[0]))
+        if len(self.mods) + len(self.files) + bool(self.sorting) == before:
+            raise ValueError("No Darktide .mod manifests, loader files or sort order files found.")
 
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
+        if self.sorting:
+            lib.set_sort_file(read(self.sorting), self.sorting.name)
+            lib.log("Mods", "Set the sort order file to " + self.sorting.name)
         remove = set(remove)
         if activate is None:
             activate = lib.pref("activate")

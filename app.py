@@ -1290,6 +1290,9 @@ class Hammer(
         for n in plan.files:
             item = QListWidgetItem(icon("tools", d.ACCENT), n, items)
             item.setData(d.Columns.ROLE, "Game file")
+        if plan.sorting:
+            item = QListWidgetItem(icon("order", d.ACCENT), plan.sorting.name, items)
+            item.setData(d.Columns.ROLE, "Sort order file")
         rows = {}
         for n in plan.mods:
             item = QListWidgetItem(self.lib.title(n), items)
@@ -1336,7 +1339,7 @@ class Hammer(
         for n, item in rows.items():
             if item.checkState() != Qt.Checked:
                 del plan.mods[n]
-        if not (plan.mods or plan.files):
+        if not (plan.mods or plan.files or plan.sorting):
             return None
         return active.isChecked()
 
@@ -1363,6 +1366,9 @@ class Hammer(
             mapped = {}
             for i, path in enumerate(paths):
                 previous = set(plan.mods)
+                if path.is_file() and path.suffix.lower() == ".txt":
+                    plan.use_sort(path)
+                    continue
                 archive = path if path.is_file() else None
                 if archive:
                     dest = Path(tmp) / str(i)
@@ -1410,14 +1416,17 @@ class Hammer(
                         entry.pop("version_source", None)
                         entry.update(record)
                 dump(self.lib.root / "metadata.json", self.lib.meta)
-        cleared = self.clear_archives(paths) if offered == set(plan.mods) else 0
+        archives = [p for p in paths if p.suffix.lower() != ".txt"]
+        cleared = self.clear_archives(archives) if archives and offered == set(plan.mods) else 0
         self.reload()
         self.go("Installed")
         if cleared:
             self.log("Mods", f"Moved {cleared} installed archive{'s' * (cleared > 1)} to the trash")
         self.hint(
             "Installed "
-            + ", ".join(list(plan.mods) + list(plan.files))[:130]
+            + ", ".join(list(plan.mods) + list(plan.files) + ([plan.sorting.name] if plan.sorting else []))[
+                :130
+            ]
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
         )
         self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))

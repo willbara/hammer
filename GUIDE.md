@@ -15,7 +15,9 @@
 
 In [Load order](previews/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. You can also drag cards on **Installed** when it is sorted by load order. Each card stays in its Enabled or Disabled group. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
 
-Auto-sort keeps your order and moves only the mods that your rules or their .mod files place elsewhere. Select **Sorting rules** on this page, or **Rules for this mod** in a mod's Actions, to add or remove rules: one mod loads before another, requires another, conflicts with another or is obsolete. Issues warns about broken rules. Auto Mod Loading (AML) can override this order. Check [AML rules](previews/aml.png) if the game loads mods in a different sequence.
+Auto-sort keeps your order and moves only the mods that your rules or their .mod files place elsewhere. Select **Sorting rules** on this page, or **Rules for this mod** in a mod's Actions, to add or remove rules: one mod loads before another, requires another, conflicts with another or is obsolete. Issues warns about broken rules.
+
+A **sort order file** such as `english_sort_order.txt` ranks mods by folder name, one per line, with `#` comment lines. Import one from **Sorting rules**, or drop the file or an archive containing it onto Hammer. Auto-sort then puts the listed mods first, in the file's order, followed by the rest. Rules still apply on top. Hammer keeps its own copy, which you can edit or remove in the same place. Auto Mod Loading (AML) can override this order. Check [AML rules](previews/aml.png) if the game loads mods in a different sequence.
 
 ## Launch options
 
