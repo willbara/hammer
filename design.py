@@ -4,12 +4,23 @@ from html import escape
 from math import ceil
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QColor,
+    QDrag,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -31,6 +42,7 @@ from thumbs import source
 
 ASSETS = Path(__file__).parent / "assets"
 ACCENT = "#ff8138"
+MOD_MIME = "application/x-hammer-mod"
 INK = "#100e0c"
 MUTED = "#aba9a8"
 SURFACE = "#151518"
@@ -502,6 +514,8 @@ class Card(QPushButton):
         lib = ui.lib
         self.art = None
         self.art_size = None
+        self.press = None
+        self.drop = None
         ui.thumbs.ready.connect(self.thumbnail)
         self.name = lib.title(n)
         self.setAccessibleName(self.name)
@@ -551,7 +565,20 @@ class Card(QPushButton):
             return "toggle"
         return "detail"
 
+    def mousePressEvent(self, event):
+        self.press = event.position().toPoint() if event.button() == Qt.LeftButton else None
+        super().mousePressEvent(event)
+
     def mouseMoveEvent(self, event):
+        if (
+            self.press is not None
+            and event.buttons() & Qt.LeftButton
+            and (event.position().toPoint() - self.press).manhattanLength()
+            >= QApplication.startDragDistance()
+        ):
+            press, self.press = self.press, None
+            if self.release_area(press) == "detail":
+                return self.drag(press)
         area = self.release_area(event.position())
         self.setToolTip(
             {
@@ -563,7 +590,39 @@ class Card(QPushButton):
         )
         super().mouseMoveEvent(event)
 
+    def drag(self, press):
+        """Carry this card to a new place in the load order. Tiles decides where it lands."""
+        if self.ui.sort != "Load order":
+            return self.ui.hint("Sort by load order to drag mods into a new position")
+        self.setDown(False)
+        data = QMimeData()
+        data.setData(MOD_MIME, self.n.encode())
+        scale = min(1.0, 220 / max(1, self.width()))
+        grab = self.grab()
+        image = grab.scaled(grab.size() * scale, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        ghost = QPixmap(image.size())
+        ghost.setDevicePixelRatio(image.devicePixelRatio())
+        ghost.fill(Qt.transparent)
+        p = QPainter(ghost)
+        p.setOpacity(0.85)
+        p.drawPixmap(0, 0, image)
+        p.end()
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        drag.setPixmap(ghost)
+        drag.setHotSpot(QPoint(int(press.x() * scale), int(press.y() * scale)))
+        faded = QGraphicsOpacityEffect(self)
+        faded.setOpacity(0.35)
+        self.setGraphicsEffect(faded)
+        self.drop = None
+        drag.exec(Qt.MoveAction)
+        self.setGraphicsEffect(None)
+        if self.drop:
+            # After exec returns, so the page rebuild cannot delete this card mid-drag.
+            self.ui.move_mod(self.n, *self.drop)
+
     def mouseReleaseEvent(self, event):
+        self.press = None
         if event.button() != Qt.LeftButton or not self.rect().contains(event.position().toPoint()):
             return super().mouseReleaseEvent(event)
         area = self.release_area(event.position())
@@ -705,6 +764,22 @@ class Number(QSpinBox):
 CARD_SIZES = {"Small": (164, 176, 142, 190), "Medium": (206, 228, 158, 218), "Large": (290, 330, 200, 320)}
 
 
+class DropMarker(QWidget):
+    """The bar that shows where a dragged mod will land."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(ACCENT))
+        p.drawRoundedRect(QRectF(self.rect()), 2, 2)
+
+
 class Tiles(QWidget):
     def __init__(self, cards, compact, size="Medium"):
         super().__init__()
@@ -714,17 +789,116 @@ class Tiles(QWidget):
         self.grid = box(QGridLayout, self, space=14)
         self.cols = 0
         self.arrange(950)
+        self.setAcceptDrops(True)
+        self.marker = DropMarker(self)
+        self.view_pos = QPoint()
+        self.source = None
+        self.scroller = QTimer(self)
+        self.scroller.setInterval(16)
+        self.scroller.timeout.connect(self.autoscroll)
 
     def resizeEvent(self, event):
         self.arrange(self.stable_width())
 
-    def stable_width(self):
-        """The width does not depend on the scroll bar. Otherwise the bar changes the card height, which
-        changes whether the bar is needed, without end."""
+    def area(self):
         parent = self.parentWidget()
         while parent and not isinstance(parent, QScrollArea):
             parent = parent.parentWidget()
+        return parent
+
+    def stable_width(self):
+        """The width does not depend on the scroll bar. Otherwise the bar changes the card height, which
+        changes whether the bar is needed, without end."""
+        parent = self.area()
         return parent.width() - 2 * PAGE_MARGIN if parent else self.width()
+
+    def drop_spot(self, pos):
+        """The card nearest to pos, and whether a dragged card lands after it."""
+
+        def distance(c):
+            g = c.geometry()
+            dx = max(g.left() - pos.x(), 0, pos.x() - g.right())
+            dy = max(g.top() - pos.y(), 0, pos.y() - g.bottom())
+            return dx * dx + dy * dy
+
+        card = min(self.cards, key=distance)
+        centre = card.geometry().center()
+        return card, (pos.y() > centre.y()) if self.compact else (pos.x() > centre.x())
+
+    def dragged(self, event):
+        source = event.source()
+        if event.mimeData().hasFormat(MOD_MIME) and any(source is c for c in self.cards):
+            return source
+        return None
+
+    def track(self, event):
+        area = self.area()
+        pos = event.position().toPoint()
+        self.view_pos = self.mapTo(area.viewport(), pos) if area else pos
+        self.source = self.dragged(event)
+        self.show_marker(pos)
+
+    def show_marker(self, pos):
+        card, after = self.drop_spot(pos)
+        if card is self.source:
+            self.marker.hide()
+            return
+        g = card.geometry()
+        if self.compact:
+            y = g.bottom() + 6 if after else g.top() - 9
+            self.marker.setGeometry(g.left(), max(0, min(y, self.height() - 4)), g.width(), 4)
+        else:
+            x = g.right() + 6 if after else g.left() - 9
+            self.marker.setGeometry(max(0, min(x, self.width() - 4)), g.top(), 4, g.height())
+        self.marker.raise_()
+        self.marker.show()
+
+    def autoscroll(self):
+        """Scroll while a dragged card is held near the top or bottom of the page."""
+        area = self.area()
+        if not area:
+            return
+        y, height, edge = self.view_pos.y(), area.viewport().height(), 56
+        step = (
+            -int((edge - y) / 3 + 2)
+            if y < edge
+            else int((y - height + edge) / 3 + 2)
+            if y > height - edge
+            else 0
+        )
+        bar = area.verticalScrollBar()
+        old = bar.value()
+        bar.setValue(old + step)
+        if bar.value() != old:
+            self.show_marker(self.mapFrom(area.viewport(), self.view_pos))
+
+    def dragEnterEvent(self, event):
+        if not self.dragged(event):
+            return event.ignore()
+        event.acceptProposedAction()
+        self.track(event)
+        self.scroller.start()
+
+    def dragMoveEvent(self, event):
+        if not self.dragged(event):
+            return event.ignore()
+        event.acceptProposedAction()
+        self.track(event)
+
+    def dragLeaveEvent(self, event):
+        self.marker.hide()
+        self.scroller.stop()
+
+    def dropEvent(self, event):
+        self.marker.hide()
+        self.scroller.stop()
+        source = self.dragged(event)
+        if not source:
+            return event.ignore()
+        card, after = self.drop_spot(event.position().toPoint())
+        if card is not source:
+            source.drop = card.n, after
+        event.acceptProposedAction()
 
     def arrange(self, width):
         narrow, wide, low, high = self.size_limits

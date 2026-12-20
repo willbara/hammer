@@ -1007,6 +1007,16 @@ class Hammer(
             self.lib.enabled.difference_update(names)
         self.redraw()
 
+    def move_mod(self, n, target, after):
+        """Place a mod dragged on Installed next to another one. Saving works like the Load order page."""
+        order = [m for m in self.lib.order if m != n]
+        order.insert(order.index(target) + after, n)
+        if order == self.lib.order:
+            return
+        self.lib.order = order
+        self.redraw()
+        self.hint(f"Moved {self.lib.title(n)} to position {order.index(n) + 1}")
+
     def undo(self):
         if self.lib.dirty:
             self.lib.order, self.lib.enabled = (v.copy() for v in self.lib.initial)

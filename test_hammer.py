@@ -423,6 +423,39 @@ class Fixture(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(w.cards[0].art.cacheKey(), design.pattern().cacheKey())
 
+    def test_drag_card_to_reorder(self):
+        from PySide6.QtCore import QPoint
+
+        w = self.window()
+        self.assertEqual(w.lib.order[:3], ["First", "Second", "Third"])
+        w.move_mod("First", "Third", True)
+        self.assertEqual(w.lib.order[:3], ["Second", "Third", "First"])
+        self.assertTrue(w.lib.dirty)
+        self.assertEqual({c.n: c.pos for c in w.cards}, {"Second": 1, "Third": 2, "First": 3})
+        w.move_mod("First", "Second", False)
+        self.assertEqual(w.lib.order[:3], ["First", "Second", "Third"])
+        self.assertFalse(w.lib.dirty)
+
+        tiles = w.cards[0].parentWidget()
+        self.app.processEvents()
+        first, second = [c for c in w.cards if c.parentWidget() is tiles][:2]
+        left = first.geometry().center() - QPoint(first.width() // 4, 0)
+        right = first.geometry().center() + QPoint(first.width() // 4, 0)
+        self.assertEqual(tiles.drop_spot(left), (first, False))
+        self.assertEqual(tiles.drop_spot(right), (first, True))
+        self.assertIs(tiles.drop_spot(second.geometry().center())[0], second)
+        tiles.source = first
+        tiles.show_marker(right)
+        self.assertTrue(tiles.marker.isHidden())
+        tiles.show_marker(second.geometry().center())
+        self.assertFalse(tiles.marker.isHidden())
+
+        w.sort = "Name"
+        with patch.object(w, "hint") as hint:
+            w.cards[0].drag(QPoint(5, 5))
+        hint.assert_called_once()
+        self.assertFalse(w.lib.dirty)
+
     def test_card_cover_cache(self):
         from PySide6.QtCore import QSize
         from PySide6.QtGui import QColor, QImage
