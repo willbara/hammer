@@ -22,6 +22,23 @@ ACCENT = "#ff8138"
 INK = "#100e0c"
 MUTED = "#aba9a8"
 ICONS = {
+    "panelLeft": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18M17 9l-3 3 3 3",
+    "panelOpen": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 3v18M14 9l3 3-3 3",
+    "panelRight": "M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3v18M7 9l3 3-3 3",
+    "info": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 11v6M12 7v.4",
+    "code": "M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16",
+    "branch": "M6 3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 9c0 7-7 3-10 7",
+    "photo": "M3 4h18v16H3zM3 17l5-6 4 4 4-5 5 6M11 8h.1",
+    "login": "M13 3h6q2 0 2 2v14q0 2-2 2h-6M3 12h12M10 7l5 5-5 5",
+    "logout": "M11 3H5q-2 0-2 2v14q0 2 2 2h6M9 12h12M16 7l5 5-5 5",
+    "updates": "M12 16V3M7 8l5-5 5 5M3 15v5h18v-5",
+    "brush": "M11 14l9-12 2 2-10 12M5 16q2-4 6-1 3 5-8 6z",
+    "history": "M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v6l4 2",
+    "archive": "M3 3h18v5H3zM5 8v13h14V8M10 12h4",
+    "book": "M4 18V5q0-2 2-2h14v18H6a2 2 0 0 1 0-4h14M8 8h8M8 12h5",
+    "wand": "M3 18 15 6l3 3L6 21zM12 9l3 3M6 3v6M3 6h6M19 14v6M16 17h6M19 2v3M17.5 3.5h3",
+    "copy": "M9 9h12v12H9zM5 15H3V3h12v2",
+    "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
     "grid": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "box": "M12 2 22 7.5v10L12 23 2 17.5v-10z M2 7.5 12 13l10-5.5M12 13v10M7 5l10 5.5",
     "list": "M8 5h13M8 12h13M8 19h13M3 5h.2M3 12h.2M3 19h.2",
@@ -86,7 +103,7 @@ def theme(accent):
     QApplication.instance().setStyleSheet(
         """
     QWidget {color:#f3f2f1; font-family:'Noto Sans';font-size:13px; background:transparent;outline:none;}
-    QMainWindow,QDialog,QMessageBox,QMenu,QAbstractItemView,QInputDialog {background:#101012;}
+    QMainWindow,QAbstractItemView {background:#101012;}
     QWidget#base,QScrollArea,QScrollArea>QWidget>QWidget {background:#0b0b0d;border:0;}
     QWidget#rail {background:#131315;border-right:1px solid #29292c;}
     QFrame#panel,QWidget#panel {background:#171719;border:1px solid #2d2d30;border-radius:10px;}
@@ -98,7 +115,7 @@ def theme(accent):
     QLabel#label {color:#96959c;font-weight:600;font-size:10px;letter-spacing:1.2px;}
     QLabel#badge {color:@;background:%;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
     QLabel#brand {font-family:'Noto Serif';font-size:23px;font-weight:700;}
-    QPushButton,QToolButton,QComboBox,QSpinBox {background:#1a1a1d;border:1px solid #323236;padding:7px 12px;border-radius:7px;min-height:19px;font-weight:500;}
+    QPushButton,QToolButton,QComboBox,QSpinBox {background:#1a1a1d;border:1px solid #323236;padding:7px 12px;border-radius:7px;font-weight:500;}
     QPushButton:hover,QComboBox:hover {background:#28282b;border-color:#545459;}
     QPushButton:pressed {background:#353538;}
     QPushButton:focus,QComboBox:focus {border-color:@;}
@@ -118,14 +135,32 @@ def theme(accent):
     QCheckBox {spacing:8px;padding:4px;}
     QCheckBox::indicator {width:15px;height:15px;background:#141416;border:1px solid #626265;border-radius:4px;}
     QCheckBox::indicator:checked {background:@;border:1px solid @;image:url(!);}
-    QComboBox::drop-down {border:none;width:24px;}
-    QComboBox {padding-right:25px;}
-    QComboBox QAbstractItemView {selection-background-color:%;padding:4px;}
-    QMenu {border:1px solid #363638;border-radius:7px;padding:5px;background:#202023;}
-    QMenu::item {padding:7px 25px 7px 10px;border-radius:4px;}
-    QMenu::item:selected {background:#36363a;}
-    QMenu::separator {height:1px;background:#39393b;margin:4px;}
-    QScrollBar:vertical {background:transparent;width:9px;}
+    QWidget#sheet {background:#73000000;}
+    QWidget#sheetSurface,QWidget#inspector {background:#141416;border-left:1px solid #333336;}
+    QWidget#sheetBody,QWidget#actionsBody {background:#141416;}
+    QWidget#actions {background:#141416;border:1px solid #414145;border-radius:10px;}
+    QWidget#group {background:#1c1c20;border:1px solid #303034;border-radius:10px;}
+    QLabel#sheetTitle {font-size:19px;font-weight:700;}
+    QLabel#description {font-size:13px;color:#cccbd1;}
+    QPushButton#actionRow {border:none;background:transparent;padding:0;}
+    QPushButton#actionRow:hover,QPushButton#actionRow:focus {background:#303034;}
+    QTreeView {background:#18181b;border:1px solid #333337;border-radius:7px;padding:5px;}
+    QTreeView::item {height:31px;}
+    QTreeView::item:selected {background:%;color:white;}
+    QTreeView::item:hover {background:#29292e;}
+    QPushButton#railItem,QPushButton#railOn,QPushButton#railLaunch,QPushButton#railPlain {
+        padding:0;border:1px solid transparent;background:transparent;border-radius:7px;}
+    QPushButton#railItem:hover,QPushButton#railPlain:hover {background:#242429;}
+    QPushButton#railOn {background:%;border-color:~;}
+    QPushButton#railPlain {border-color:#353539;background:#19191c;}
+    QPushButton#railLaunch {background:@;}
+    QPushButton#railLaunch:hover {background:^;}
+    QPushButton#railItem:focus,QPushButton#railOn:focus {border-color:~;}
+    QPushButton#railItem QLabel {color:#cdccd0;}
+    QPushButton#railOn QLabel {color:@;font-weight:600;}
+    QPushButton#railLaunch QLabel {color:&;font-weight:650;}
+    QPushButton#railPlain QLabel {font-weight:550;}
+        QScrollBar:vertical {background:transparent;width:9px;}
     QScrollBar::handle:vertical {background:#434348;min-height:35px;border-radius:4px;}
     QScrollBar::sub-line:vertical,QScrollBar::add-line:vertical {height:0;}
     QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {background:transparent;}
@@ -177,8 +212,10 @@ def label(s, style="", wrap=False):
 
 
 def btn(s, fn=None, key="", style="", tip=""):
-    b = QPushButton(("  " if key and s else "") + s)
+    b = QPushButton(("  " if key and s else "") + s.replace("&", "&&"))
     b.setObjectName(style)
+    if style not in ("section", "flat"):
+        b.setMinimumHeight(35)
     if key:
         b.setIcon(
             icon(key, INK if style == "primary" else ACCENT if style in ("selected", "active") else "#d3d2d6")
@@ -186,7 +223,7 @@ def btn(s, fn=None, key="", style="", tip=""):
     b.setIconSize(QSize(17, 17))
     if not s:
         b.setFixedWidth(35)
-        b.setStyleSheet("padding:6px;")
+        b.setStyleSheet("QPushButton {padding:6px;}")
     if fn:
         b.clicked.connect(lambda checked=False: fn())
     if tip:
@@ -405,7 +442,13 @@ class Card(QPushButton):
         p.setClipping(False)
         p.setBrush(Qt.NoBrush)
         p.setPen(
-            QColor(ACCENT if picked or self.hasFocus() else "#68686e" if self.underMouse() else "#303034")
+            QColor(
+                ACCENT
+                if picked or (self.ui.inspecting and self.ui.inspecting[0] == self.n) or self.hasFocus()
+                else "#68686e"
+                if self.underMouse()
+                else "#303034"
+            )
         )
         p.drawPath(path)
         p.end()
@@ -424,7 +467,7 @@ class Tiles(QWidget):
         self.arrange(self.width())
 
     def arrange(self, width):
-        cols = 1 if self.compact else max(1, (width + 14) // 228)
+        cols = 1 if self.compact else max(1, (width + 14) // (206 if width < 720 else 228))
         if cols != self.cols:
             for i in range(max(cols, self.cols)):
                 self.grid.setColumnStretch(i, int(i < cols))
@@ -435,3 +478,26 @@ class Tiles(QWidget):
         for c in self.cards:
             c.setFixedHeight(h)
         self.setFixedHeight((h + 14) * ((len(self.cards) + cols - 1) // cols) - 14)
+
+
+class Switch(QPushButton):
+    def __init__(self, checked):
+        super().__init__()
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setFixedSize(48, 30)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(ACCENT if self.isChecked() else "#48484e"))
+        p.drawRoundedRect(2, 3, 44, 24, 12, 12)
+        p.setBrush(QColor("white"))
+        p.drawEllipse(25 if self.isChecked() else 5, 6, 18, 18)
+        if self.hasFocus():
+            p.setPen(QColor(ACCENT))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(0, 1, 47, 28, 14, 14)
+        p.end()

@@ -15,12 +15,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
-    QColorDialog,
-    QComboBox,
-    QFileDialog,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLineEdit,
     QPlainTextEdit,
     QSpinBox,
@@ -181,7 +177,7 @@ class Pages:
         self.open_path(path)
 
     def name_dialog(self, title, default=""):
-        name, ok = QInputDialog.getText(self, title, "Profile name", text=default)
+        name, ok = self.ask_text(title, "Profile name", text=default)
         if ok:
             path = self.profile_path(name.strip())
             if path.exists() or path.stem == self.lib.config.get("profile", "Default"):
@@ -243,7 +239,7 @@ class Pages:
             "The ZIP includes all files inside managed mod folders, including hidden files and local edits. Review it before sharing. Continue?",
         ):
             return
-        name = QFileDialog.getSaveFileName(self, "Export ZIP", str(Path.home() / p.name), "ZIP (*.zip)")[0]
+        name = self.pick_path("Export ZIP", str(Path.home() / p.name), "ZIP (*.zip)", save=True)
         if name:
             if active:
                 storage.pack(self.lib, Path(name))
@@ -266,7 +262,7 @@ class Pages:
             self.redraw()
 
     def import_profile(self):
-        src = QFileDialog.getOpenFileName(self, "Import mod profile", str(Path.home()), "ZIP (*.zip)")[0]
+        src = self.pick_path("Import mod profile", str(Path.home()), "ZIP (*.zip)")
         if src and (dest := self.name_dialog("Import ZIP", Path(src).stem)):
             with tempfile.TemporaryDirectory() as tmp:
                 storage.extract(src, Path(tmp))
@@ -335,7 +331,7 @@ class Pages:
             mods = sorted([Path(s).stem for s in z.namelist() if s.endswith(".mod") and s.count("/") == 2])
         if not mods:
             raise ValueError("No mods in this snapshot.")
-        n, ok = QInputDialog.getItem(self, "Restore one mod", "Mod folder", mods, editable=False)
+        n, ok = self.ask_item("Restore one mod", "Mod folder", mods)
         if ok:
             self.restore(p, n)
 
@@ -347,16 +343,14 @@ class Pages:
                     files.append(p.name)
         if not files:
             return self.message("Restore", "No backups contain " + n)
-        name, ok = QInputDialog.getItem(self, "Restore " + n, "Snapshot", files, editable=False)
+        name, ok = self.ask_item("Restore " + n, "Snapshot", files)
         if ok:
             self.restore(self.lib.root / "backups" / name, n)
 
     def restore_order(self):
         if not self.clean():
             return
-        f = QFileDialog.getOpenFileName(
-            self, "Restore order", str(self.lib.root / "orders"), "Load order (*.txt)"
-        )[0]
+        f = self.pick_path("Restore order", str(self.lib.root / "orders"), "Load order (*.txt)")
         if f:
             l = self.lib
             names = []
@@ -378,9 +372,9 @@ class Pages:
         self.notify("Game settings backed up")
 
     def restore_settings(self):
-        f = QFileDialog.getOpenFileName(
-            self, "Restore game settings", str(self.lib.root / "settings-backups"), "Settings (*.config)"
-        )[0]
+        f = self.pick_path(
+            "Restore game settings", str(self.lib.root / "settings-backups"), "Settings (*.config)"
+        )
         if f and self.confirm(
             "Restore settings", "Close Darktide before restoring. Back up and replace the current settings?"
         ):
@@ -544,7 +538,7 @@ class Pages:
                 options = [x for x in self.lib.order if x != n]
                 if not options:
                     return
-                choice, ok = QInputDialog.getItem(dlg, "Add mod", "Installed folder", options, editable=False)
+                choice, ok = self.ask_item("Add mod", "Installed folder", options)
                 if ok:
                     w.setText(", ".join(filter(None, [w.text(), choice])))
 
@@ -610,9 +604,7 @@ class Pages:
         )
 
     def artwork(self, n):
-        f = QFileDialog.getOpenFileName(
-            self, "Choose cover", str(Path.home()), "Images (*.png *.jpg *.webp *.jpeg)"
-        )[0]
+        f = self.pick_path("Choose cover", str(Path.home()), "Images (*.png *.jpg *.webp *.jpeg)")
         if f:
             path = self.lib.root / "covers" / (n + ".jpg")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -725,9 +717,7 @@ class Pages:
     def install_patcher(self):
         if not self.clean():
             return
-        path = QFileDialog.getOpenFileName(
-            self, "Select trusted Linux dtkit-patch executable", str(Path.home() / "Downloads")
-        )[0]
+        path = self.pick_path("Select trusted Linux dtkit-patch executable", str(Path.home() / "Downloads"))
         if not path:
             return
         with open(path, "rb") as f:
@@ -877,9 +867,9 @@ class Pages:
         if not self.clean():
             return
         if key == "settings_path":
-            s = QFileDialog.getOpenFileName(self, "Choose user_settings.config")[0]
+            s = self.pick_path("Choose user_settings.config")
         else:
-            s = QFileDialog.getExistingDirectory(self, "Select directory")
+            s = self.pick_path("Select directory", folder=True)
         if not s:
             return
         if key == "game":
@@ -893,96 +883,216 @@ class Pages:
         if key == "game":
             self.go("Installed" if self.lib.order else "Game tools")
 
-    def change_accent(self, c=None):
-        if not c:
-            color = QColorDialog.getColor(QColor(d.ACCENT), self, "Accent colour")
-            if not color.isValid():
-                return
-            c = color.name()
-        self.config("accent", c)
+    def change_accent(self, c):
+        if not QColor(c).isValid():
+            return self.notify("Enter a hex colour such as #FF8138")
+        self.config("accent", QColor(c).name())
         self.redraw()
+
+    def switch_preferences(self, name):
+        self.pref_tab = name
+        self.show_page()
+
+    def pref_toggle(self, key, title, description, default=False):
+        toggle = d.Switch(self.lib.config.get(key, default))
+        toggle.setAccessibleName(title)
+        toggle.toggled.connect(lambda v: self.config(key, v))
+        self.panel(title, description, [toggle])
+
+    def pref_choice(self, key, title, description, choices, default, glyph):
+        def select(v):
+            self.config(key, v)
+            if key == "language":
+                self.reload()
+            else:
+                self.redraw()
+
+        def options():
+            self.menu(
+                [
+                    (caption, lambda k=k: select(k), "check" if k == value else "")
+                    for k, caption in choices.items()
+                ]
+            )
+
+        value = self.lib.config.get(key, default)
+        control = btn(choices.get(value, default), options, "down")
+        control.setMinimumWidth(162)
+        self.panel(title, description, [control], glyph)
 
     def settings_page(self):
         l = self.lib
-
-        def combo(k, options, default):
-            w = QComboBox()
-            w.addItems(options)
-            w.setCurrentText(l.config.get(k, default))
-            w.currentTextChanged.connect(lambda v: self.config(k, v))
-            return w
-
-        def check(k, title, default=False):
-            w = QCheckBox(title)
-            w.setChecked(l.config.get(k, default))
-            w.toggled.connect(lambda v: self.config(k, v))
-            return w
-
-        self.title.addWidget(label("Hammer   1.0", "muted"))
-        if not l.ready:
+        self.title.addWidget(label("Hammer   1.1", "muted"))
+        tabs = row(space=6)
+        for name, key in (
+            ("General", "settings"),
+            ("Library", "box"),
+            ("Nexus Mods", "profile"),
+            ("Locations", "folder"),
+        ):
+            tabs.addWidget(
+                btn(
+                    name,
+                    lambda n=name: self.switch_preferences(n),
+                    key,
+                    "selected" if name == self.pref_tab else "flat",
+                )
+            )
+        tabs.addStretch()
+        self.head.addLayout(tabs)
+        if not l.ready and self.pref_tab != "Locations":
             self.panel(
                 "Set up Darktide",
                 "Choose your installation and check the loader.",
                 [btn("Get started", self.setup_guide, "right", "primary")],
                 "box",
             )
-        self.section("Appearance")
-        colors = []
-        for c in ["#ff8138", "#f6bf44", "#65c9a4", "#70adff", "#bd94fb", "#fa7891"]:
-            b = btn("" if c != d.ACCENT else "✓", lambda c=c: self.change_accent(c), tip=c)
-            b.setFixedSize(25, 25)
-            b.setStyleSheet(
-                f"background:{c};border:none;border-radius:12px;color:#111;padding:0;font-weight:700;"
+        if self.pref_tab == "Nexus Mods":
+            self.nexus_controls()
+        elif self.pref_tab == "General":
+            self.section("Appearance")
+            group = QWidget()
+            group.setObjectName("panel")
+            appearance = box(QVBoxLayout, group, 18, 14)
+            appearance.addLayout(
+                row(
+                    label("Accent colour", "head"),
+                    None,
+                    btn("Reset", lambda: self.change_accent("#ff8138"), "refresh", "flat"),
+                )
             )
-            colors.append(b)
-        self.panel(
-            "Accent colour",
-            "Used for active pages, switches and primary actions.",
-            colors + [btn("Custom", self.change_accent, "edit")],
-        )
-        language = combo(
-            "language",
-            ["en", "de", "es", "fr", "it", "ja", "ko", "pl", "pt-br", "ru", "zh-hans", "zh-hant"],
-            "en",
-        )
-        self.panel(
-            "Catalogue language",
-            "Names, descriptions and compatibility notes.",
-            [language, btn("Apply", self.reload)],
-        )
-        self.section("Installation")
-        for key, name, value in [
-            ("game", "Darktide", l.game if l.ready else "Select the game directory to get started"),
-            ("data", "Catalogue & sorting files", l.data),
-            ("settings_path", "Game settings", l.settings),
-        ]:
-            self.panel(name, str(value), [btn("Choose", lambda k=key: self.choose_path(k), "folder")])
-        if l.errors:
-            self.stack.addWidget(label("\n".join(l.errors), "muted", True))
-        self.section("Nexus Mods")
-        self.nexus_controls()
-        self.section("Library")
-        self.stack.addWidget(check("activate", "Enable newly installed mods", True))
-        self.stack.addWidget(check("sort_launch", "Offer to apply auto-sort before launching modded"))
-        self.stack.addWidget(check("name_only", "Only search mod names and folders"))
-        limit = QSpinBox()
-        limit.setRange(1, 100)
-        limit.setValue(l.config.get("limit", 15))
-        limit.valueChanged.connect(lambda v: self.config("limit", v))
-        self.panel("Automatic snapshots", "Manual snapshots are kept separately.", [limit])
-        self.panel(
-            "Date format",
-            "Shown in profile and backup lists.",
-            [combo("date", ["%Y-%m-%d", "%d-%m-%Y", "%m-%d-%Y"], "%Y-%m-%d")],
-        )
-        self.panel(
-            "Desktop integration",
-            "Create a shortcut or use Hammer for nxm links.",
-            [
-                btn("Shortcut", self.shortcut, "link"),
-                btn("Register NXM", lambda: self.shortcut(True), "link"),
-            ],
-        )
+            palette = row(space=12)
+            for c, name in [
+                ("#ff8138", "Ember"),
+                ("#f6bf44", "Gold"),
+                ("#65c9a4", "Mint"),
+                ("#70adff", "Sky"),
+                ("#bd94fb", "Lilac"),
+                ("#fa7891", "Rose"),
+            ]:
+                b = btn("✓" if c == d.ACCENT else " ", lambda c=c: self.change_accent(c), tip=name)
+                b.setFixedSize(30, 30)
+                b.setStyleSheet(
+                    f"QPushButton {{background:{c};border:none;border-radius:15px;color:#111;padding:0;font-size:16px;font-weight:700;}} QPushButton:hover {{border:2px solid white;}}"
+                )
+                palette.addWidget(b)
+            palette.addStretch()
+            value = QLineEdit(d.ACCENT.upper())
+            value.setFixedWidth(105)
+            value.setMaxLength(7)
+            value.setAccessibleName("Custom hex colour")
+
+            def custom():
+                v = "#" + value.text().strip().lstrip("#")
+                self.change_accent(v)
+
+            value.returnPressed.connect(custom)
+            palette.addWidget(value)
+            palette.addWidget(btn("Apply", custom, "check"))
+            appearance.addLayout(palette)
+            self.stack.addWidget(group)
+            self.section("Region")
+            self.pref_choice(
+                "language",
+                "Catalogue language",
+                "Mod names, descriptions and compatibility notes.",
+                {
+                    "en": "English",
+                    "de": "Deutsch",
+                    "es": "Español",
+                    "fr": "Français",
+                    "it": "Italiano",
+                    "ja": "日本語",
+                    "ko": "한국어",
+                    "pl": "Polski",
+                    "pt-br": "Português (BR)",
+                    "ru": "Русский",
+                    "zh-hans": "简体中文",
+                    "zh-hant": "繁體中文",
+                },
+                "en",
+                "book",
+            )
+            self.pref_choice(
+                "date",
+                "Date format",
+                "Used in the library, profiles and backup history.",
+                {"%Y-%m-%d": "YYYY-MM-DD", "%d-%m-%Y": "DD-MM-YYYY", "%m-%d-%Y": "MM-DD-YYYY"},
+                "%Y-%m-%d",
+                "clock",
+            )
+            self.section("Desktop")
+            self.panel(
+                "Hammer shortcut",
+                "Launch Hammer from your desktop.",
+                [btn("Create shortcut", self.shortcut, "link")],
+                "grid",
+            )
+        elif self.pref_tab == "Library":
+            self.section("Installation and launch")
+            self.pref_toggle(
+                "activate",
+                "Enable new mods",
+                "Include newly installed mods in your load order by default.",
+                True,
+            )
+            self.pref_toggle(
+                "sort_launch",
+                "Sort before launch",
+                "Review the recommended order before starting a modded session.",
+            )
+            self.section("Search")
+            self.pref_toggle(
+                "name_only",
+                "Search names and folders only",
+                "Exclude authors, notes, categories and URLs from results.",
+            )
+            self.section("Recovery")
+            limit = QSpinBox()
+            limit.setRange(1, 100)
+            limit.setValue(l.config.get("limit", 15))
+            limit.setFixedWidth(100)
+            limit.valueChanged.connect(lambda v: self.config("limit", v))
+            self.panel(
+                "Automatic snapshots",
+                "How many automatic backups to keep. Manual backups stay until you remove them.",
+                [limit],
+                "archive",
+            )
+            self.panel(
+                "Sorting files",
+                "Edit your custom order, constraints or catalogue.",
+                [btn("Edit rules", self.rules_editor, "edit")],
+                "order",
+            )
+        else:
+            self.section("Installation")
+            for key, name, value in [
+                ("game", "Darktide", l.game if l.ready else "Select the game directory to get started"),
+                ("data", "Catalogue and sorting files", l.data if l.data.exists() else l.root / "imported"),
+                ("settings_path", "Game settings", l.settings),
+            ]:
+                self.panel(
+                    name,
+                    str(value).replace("/", "/\u200b"),
+                    [btn("Choose", lambda k=key: self.choose_path(k), "folder")],
+                    "folder",
+                )
+            if l.errors:
+                self.stack.addWidget(label("\n".join(l.errors), "muted", True))
+            self.section("Hammer data")
+            self.panel(
+                "Profiles, backups and cache",
+                str(l.root),
+                [btn("Open folder", lambda: self.open_dir(l.root), "folder")],
+                "archive",
+            )
+            self.panel(
+                "Game setup",
+                "Check required components and the Linux patch tool.",
+                [btn("Set up", self.setup_guide, "right")],
+                "tools",
+            )
 
     def shortcut(self, nxm=False):
         exe = os.getenv("APPIMAGE")

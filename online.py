@@ -2,8 +2,6 @@
 
 import json
 import re
-import shutil
-import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -11,12 +9,10 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -26,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 import design as d
+from account import Account
 from design import box, btn, label, row
 from library import NEXUS, dump, nxid
 from thumbs import source
@@ -33,7 +30,6 @@ from thumbs import source
 DOMAIN = "warhammer40kdarktide"
 BASE = "https://api.nexusmods.com"
 GAME = f"/v1/games/{DOMAIN}/mods/"
-KEYS = "https://www.nexusmods.com/users/myaccount?tab=api"
 
 
 def api(key, path, body=None):
@@ -41,9 +37,9 @@ def api(key, path, body=None):
         BASE + path,
         data=json.dumps(body).encode() if body else None,
         headers={
-            "User-Agent": "Hammer/1.0",
+            "User-Agent": "Hammer/1.1",
             "Application-Name": "Hammer",
-            "Application-Version": "1.0",
+            "Application-Version": "1.1",
             "Content-Type": "application/json",
             "Accept": "application/json",
         },
@@ -87,7 +83,7 @@ def download(key, mid, fid, params, path, progress):
     if urlparse(url).scheme != "https":
         raise ValueError("Expected an HTTPS Nexus mirror.")
     with (
-        urlopen(Request(url, headers={"User-Agent": "Hammer/1.0"}), timeout=30) as stream,
+        urlopen(Request(url, headers={"User-Agent": "Hammer/1.1"}), timeout=30) as stream,
         path.open("xb") as out,
     ):
         total = 0
@@ -127,6 +123,7 @@ class Job(QThread):
 class Thumb(QLabel):
     def __init__(self, ui, n, info):
         super().__init__()
+        self.setObjectName("catalogCover")
         self.ui = ui
         self.n = n
         self.info = info
@@ -144,8 +141,8 @@ class Thumb(QLabel):
             )
 
 
-class Online:
-    def work(self, fn, done):
+class Online(Account):
+    def work(self, fn, done, failed=None):
         if self.job:
             return self.fail("A Nexus request is already running.")
         self.job = Job(fn)
@@ -159,7 +156,13 @@ class Online:
             self.status.hide()
             job.deleteLater()
             if job.error:
-                self.fail(job.error)
+                if failed:
+                    failed(job.error)
+                elif "Invalid or expired Nexus" in job.error:
+                    self.session_error(job.error)
+                    self.account()
+                else:
+                    self.fail(job.error)
             else:
                 done(job.result)
 
@@ -169,105 +172,6 @@ class Online:
     def progress(self, s):
         self.status.setText(s)
         self.status.show()
-
-    def need_key(self):
-        if self.api_key:
-            return True
-        if self.lib.config.get("remember_key") and shutil.which("secret-tool"):
-            r = subprocess.run(
-                ["secret-tool", "lookup", "application", "hammer-darktide"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.api_key = r.stdout.strip()
-            if self.api_key:
-                return True
-        self.go("Settings")
-        self.notify("Connect a personal API key under Nexus Mods to use this action.")
-        self.key_edit.setFocus()
-        return False
-
-    def nexus_controls(self):
-        def connect():
-            key = self.key_edit.text().strip()
-            if not key:
-                return self.web(KEYS)
-            store = remember.isChecked()
-
-            def done(user):
-                self.api_key = key
-                if store:
-                    subprocess.run(
-                        [
-                            "secret-tool",
-                            "store",
-                            "--label=Hammer Nexus Mods",
-                            "application",
-                            "hammer-darktide",
-                        ],
-                        input=key,
-                        text=True,
-                        check=True,
-                        timeout=45,
-                    )
-                    self.config("remember_key", True)
-                self.redraw()
-                self.notify("Connected to Nexus Mods")
-                if getattr(self, "pending_link", None):
-                    link = self.pending_link
-                    self.pending_link = None
-                    self.handle_link(link)
-
-            self.work(lambda progress: api(key, "/v1/users/validate.json"), done)
-
-        def disconnect():
-            if self.lib.config.get("remember_key"):
-                subprocess.run(
-                    ["secret-tool", "clear", "application", "hammer-darktide"], timeout=30, check=True
-                )
-            self.api_key = ""
-            self.config("remember_key", False)
-            self.redraw()
-
-        if self.api_key or self.lib.config.get("remember_key"):
-            self.panel(
-                "Nexus API",
-                "Key saved in the system keyring."
-                if self.lib.config.get("remember_key")
-                else "Connected for this session.",
-                [btn("Disconnect", disconnect)],
-            )
-        else:
-            self.key_edit = QLineEdit()
-            self.key_edit.setEchoMode(QLineEdit.Password)
-            self.key_edit.setPlaceholderText("Personal Nexus API key")
-            self.stack.addLayout(
-                row(
-                    self.key_edit,
-                    btn("Get API key", lambda: self.web(KEYS), "link"),
-                    btn("Connect", connect, "check", "primary"),
-                )
-            )
-            remember = QCheckBox("Remember in system keyring")
-            remember.setEnabled(bool(shutil.which("secret-tool")))
-            self.stack.addWidget(remember)
-        toggle = QCheckBox("Download public Nexus thumbnails and cache them locally")
-        toggle.setChecked(self.lib.config.get("thumbnails", True))
-        toggle.toggled.connect(lambda v: self.config("thumbnails", v))
-        self.stack.addWidget(toggle)
-        w = QComboBox()
-        w.addItems(["Manual", "Every launch", "Daily", "Weekly"])
-        w.setCurrentText(self.lib.config.get("check", "Manual"))
-        w.currentTextChanged.connect(lambda v: self.config("check", v))
-        self.panel("Check for updates", "Automatic checks require a saved API key.", [w])
-
-    def schedule_updates(self):
-        c = self.lib.config
-        period = {"Every launch": 0, "Daily": 86400, "Weekly": 604800}.get(c.get("check"))
-        if period is not None and c.get("remember_key") and time.time() - c.get("last_check", 0) > period:
-            QTimer.singleShot(2000, self.check_updates)
 
     def catalog_rows(self, names):
         offset = self.browse_offset
@@ -311,8 +215,12 @@ class Online:
             l.addLayout(text, 1)
             l.addWidget(btn("Details", lambda n=n: self.details(n)))
             if info.get("url"):
-                l.addWidget(btn("", lambda url=info["url"]: self.web(url), "link", "", "Open Nexus"))
-                l.addWidget(btn("", lambda n=n: self.get_files(n), "download", "", "Download files"))
+                for action in [
+                    btn("", lambda url=info["url"]: self.web(url), "link", "", "Open Nexus"),
+                    btn("", lambda n=n: self.get_files(n), "download", "", "Download files"),
+                ]:
+                    action.setObjectName("catalogAction")
+                    l.addWidget(action)
             self.stack.addWidget(frame)
 
     def clear_online(self):
@@ -393,9 +301,7 @@ class Online:
         self.work(lambda progress: api(self.api_key, GAME + f"{mid}/files.json"), done)
 
     def paste_link(self):
-        link, ok = QInputDialog.getText(
-            self, "Install via Nexus", "Paste a Darktide nxm:// file link", QLineEdit.Password
-        )
+        link, ok = self.ask_text("Install via Nexus", "Paste a Darktide nxm:// file link", QLineEdit.Password)
         if ok:
             self.handle_link(link)
 
@@ -447,7 +353,7 @@ class Online:
         self.work(run, done)
 
     def collection(self):
-        value, ok = QInputDialog.getText(self, "Nexus collection", "Darktide collection URL or slug")
+        value, ok = self.ask_text("Nexus collection", "Darktide collection URL or slug")
         if not ok or not self.need_key():
             return
         match = re.fullmatch(
@@ -498,7 +404,7 @@ class Online:
 
         self.work(lambda progress: graph(self.api_key, query, args), done)
 
-    def check_updates(self, names=None):
+    def check_updates(self, names=None, automatic=False):
         if not self.need_key():
             return
         lib = self.lib
@@ -542,7 +448,10 @@ class Online:
             dump(self.lib.root / "updates.json", self.lib.latest)
             if not names:
                 self.config("last_check", time.time())
-            self.go("Updates")
+            if automatic:
+                self.redraw()
+            else:
+                self.go("Updates")
             self.notify(f"Checked {len(results)} mods   ·   {len(errors)} failed")
             if errors:
                 self.fail("\n".join(errors[:8]))

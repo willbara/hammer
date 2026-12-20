@@ -1,0 +1,288 @@
+"""Nexus login UI, validation and optional desktop keyring integration."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import uuid
+from urllib.parse import urlencode
+
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtWebSockets import QWebSocket
+from PySide6.QtWidgets import QCheckBox, QLineEdit, QVBoxLayout, QWidget
+
+from design import box, btn, label, row
+
+KEYS = "https://www.nexusmods.com/settings/api-keys"
+# Use an application reference issued to Hammer by Nexus, never another client's identity.
+SSO_APP = os.getenv("HAMMER_NEXUS_APP", "").strip()
+KEY_ATTR = ["application", "hammer-darktide"]
+
+
+def keyring(operation, key=None):
+    cmd = ["secret-tool", operation]
+    if operation == "store":
+        cmd += ["--label=Hammer Nexus Mods"]
+    r = subprocess.run(cmd + KEY_ATTR, input=key, text=True, capture_output=True, timeout=35, check=False)
+    if r.returncode or (operation == "lookup" and not r.stdout.strip()):
+        raise ValueError(
+            "Could not access the saved Nexus login. Unlock the desktop keyring or log in again."
+        )
+    return r.stdout.strip()
+
+
+class Account:
+    socket = None
+    login_error = ""
+    verifying = False
+
+    def account(self):
+        self.pref_tab = "Nexus Mods"
+        self.go("Settings")
+
+    def need_key(self):
+        if self.api_key:
+            return True
+        self.account()
+        return False
+
+    def session_error(self, message):
+        self.verifying = False
+        self.auth_state = "Logged out"
+        self.api_key = ""
+        self.username = ""
+        self.login_error = message
+        self.redraw()
+
+    def authenticate(self, key="", remember=False, restore=False):
+        from online import api
+
+        if self.job:
+            return self.notify("Wait for the current request to finish.")
+        if not restore and not key.strip():
+            self.key_edit.setFocus()
+            self.key_hint.setText("Paste your personal key to finish signing in.")
+            return
+        self.verifying = True
+        self.auth_state = "Checking login…"
+        self.login_error = ""
+        self.redraw()
+
+        def run(progress):
+            token = keyring("lookup") if restore else key.strip()
+            if not token.isascii() or not token.isprintable():
+                raise ValueError("Invalid Nexus key format.")
+            user = api(token, "/v1/users/validate.json")
+            if not isinstance(user, dict) or not user.get("name"):
+                raise ValueError("Nexus did not return a verified account.")
+            stored = restore
+            if remember and not restore:
+                try:
+                    keyring("store", token)
+                    stored = True
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    stored = False
+            return token, user["name"], stored
+
+        def done(data):
+            self.api_key, self.username, stored = data
+            self.auth_state = "Logged in"
+            self.verifying = False
+            if not restore:
+                self.config("remember_key", stored)
+            self.redraw()
+            if remember and not stored:
+                self.notify("Logged in for this session. The keyring was unavailable.")
+            if getattr(self, "pending_link", None):
+                link = self.pending_link
+                self.pending_link = None
+                self.handle_link(link)
+            elif restore:
+                c = self.lib.config
+                period = {"Every launch": 0, "Daily": 86400, "Weekly": 604800}.get(c.get("check"))
+                if period is not None and time.time() - c.get("last_check", 0) > period:
+                    self.check_updates(automatic=True)
+
+        self.work(run, done, self.session_error)
+
+    def logout(self):
+        if self.job:
+            return self.notify("Wait for the current request to finish.")
+        self.api_key = ""
+        self.username = ""
+        self.auth_state = "Logged out"
+        self.login_error = ""
+        self.pending_link = None
+        if self.lib.config.get("remember_key"):
+            self.config("remember_key", False)
+            self.work(
+                lambda _: keyring("clear"),
+                lambda _: self.notify("Saved Nexus login removed"),
+                lambda _: self.session_error(
+                    "Logged out. The desktop keyring could not remove the saved entry."
+                ),
+            )
+        self.redraw()
+
+    def schedule_updates(self):
+        if self.lib.config.get("remember_key"):
+            QTimer.singleShot(
+                0, lambda: self.authenticate(restore=True) if not self.job and self.isVisible() else None
+            )
+
+    def cancel_sso(self):
+        if self.socket:
+            sock = self.socket
+            self.socket = None
+            sock.abort()
+            sock.deleteLater()
+            self.auth_state = "Logged out"
+
+    def start_sso(self, remember):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", SSO_APP):
+            return self.web(KEYS)
+        self.cancel_sso()
+        self.login_error = ""
+        self.auth_state = "Awaiting login"
+        sock = QWebSocket(parent=self)
+        self.socket = sock
+        request_id = str(uuid.uuid4())
+        timer = QTimer(sock)
+        timer.setSingleShot(True)
+
+        def stop():
+            if self.socket is sock:
+                self.cancel_sso()
+                self.session_error("The Nexus sign-in request ended. Retry or use your personal key.")
+
+        def receive(raw):
+            if self.socket is not sock:
+                return
+            try:
+                result = json.loads(raw)
+                if not result.get("success"):
+                    return stop()
+                data = result["data"]
+                if data.get("api_key"):
+                    self.cancel_sso()
+                    self.authenticate(data["api_key"], remember)
+                elif data.get("connection_token"):
+                    self.web(
+                        "https://www.nexusmods.com/sso?"
+                        + urlencode({"id": request_id, "application": SSO_APP})
+                    )
+            except (ValueError, TypeError, KeyError, AttributeError):
+                stop()
+
+        timer.timeout.connect(stop)
+        timer.start(120000)
+        sock.connected.connect(
+            lambda: sock.sendTextMessage(json.dumps({"id": request_id, "token": None, "protocol": 2}))
+        )
+        sock.textMessageReceived.connect(receive)
+        sock.disconnected.connect(stop)
+        sock.errorOccurred.connect(lambda _: stop())
+        sock.open(QUrl("wss://sso.nexusmods.com"))
+        self.redraw()
+
+    def nexus_controls(self):
+        self.section("Account")
+        if self.api_key:
+            self.panel(
+                self.username or "Nexus Mods",
+                "Logged in   ·   "
+                + (
+                    "Saved in the system keyring"
+                    if self.lib.config.get("remember_key")
+                    else "This session only"
+                ),
+                [btn("Log out", self.logout, "logout")],
+                "profile",
+            )
+        elif self.verifying:
+            self.panel(
+                "Verifying your Nexus account", "Waiting for Nexus Mods to confirm the login.", [], "refresh"
+            )
+        elif self.socket:
+            self.panel(
+                "Finish signing in on Nexus Mods",
+                "After you approve access, Hammer will verify your account.",
+                [btn("Cancel", lambda: (self.cancel_sso(), self.redraw()))],
+                "login",
+            )
+        else:
+            frame = QWidget()
+            frame.setObjectName("panel")
+            form = box(QVBoxLayout, frame, 18, 13)
+            form.addWidget(label("Log in to Nexus Mods", "head"))
+            if self.login_error:
+                error = label(self.login_error, "", True)
+                error.setStyleSheet("color:#ff9f84")
+                form.addWidget(error)
+            remember = QCheckBox("Remember me in the system keyring")
+            remember.setEnabled(bool(shutil.which("secret-tool")))
+            remember.setChecked(remember.isEnabled() and self.lib.config.get("remember_key", False))
+            if SSO_APP:
+                form.addLayout(
+                    row(
+                        btn(
+                            "Log in with Nexus Mods",
+                            lambda: self.start_sso(remember.isChecked()),
+                            "login",
+                            "primary",
+                        ),
+                        None,
+                    )
+                )
+            self.key_hint = label(
+                "Sign in on Nexus in your browser. Request or copy your personal API key, then paste it below to verify your account.",
+                "muted",
+                True,
+            )
+            form.addWidget(self.key_hint)
+            self.key_edit = QLineEdit()
+            self.key_edit.setEchoMode(QLineEdit.Password)
+            self.key_edit.setPlaceholderText("Personal Nexus API key")
+
+            def connect():
+                self.authenticate(self.key_edit.text(), remember.isChecked())
+
+            self.key_edit.returnPressed.connect(connect)
+            form.addLayout(
+                row(
+                    btn("Open Nexus login", lambda: self.web(KEYS), "link"),
+                    self.key_edit,
+                    btn("Log in", connect, "login", "primary"),
+                )
+            )
+            options = row(remember, None)
+            if self.lib.config.get("remember_key"):
+                options.addWidget(
+                    btn("Retry saved login", lambda: self.authenticate(restore=True), "refresh")
+                )
+                options.addWidget(btn("Forget", self.logout))
+            form.addLayout(options)
+            self.stack.addWidget(frame)
+        self.section("Downloads")
+        self.pref_toggle(
+            "thumbnails",
+            "Nexus thumbnails",
+            "Cache public images locally. Unavailable images use a dark pattern.",
+            True,
+        )
+        self.pref_choice(
+            "check",
+            "Check for updates",
+            "Automatic checks run after a saved login is verified.",
+            {s: s for s in ("Manual", "Every launch", "Daily", "Weekly")},
+            "Manual",
+            "clock",
+        )
+        self.panel(
+            "Download with Manager",
+            "Register Hammer for nxm links on this desktop. Only Darktide files are supported.",
+            [btn("Register NXM", lambda: self.shortcut(True), "link")],
+            "download",
+        )

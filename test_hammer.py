@@ -289,7 +289,7 @@ class Fixture(unittest.TestCase):
         w.lib.settings = config
 
         def change():
-            dlg = self.app.activeModalWidget()
+            dlg = w.steps[-1]
             table = dlg.findChild(QTableWidget)
             table.cellWidget(0, 1).click()
             table.item(1, 1).setText("changed")
@@ -356,7 +356,7 @@ class Fixture(unittest.TestCase):
         source = self.archive({"A/A.mod": "return {}", "B/B.mod": "return {}"})
 
         def change():
-            dlg = self.app.activeModalWidget()
+            dlg = w.steps[-1]
             dlg.findChild(QCheckBox).setChecked(False)
             dlg.findChild(QListWidget).item(0).setCheckState(Qt.Unchecked)
             next(b for b in dlg.findChildren(QPushButton) if "Install" in b.text()).click()
@@ -366,3 +366,107 @@ class Fixture(unittest.TestCase):
         installed = {"A", "B"} & set(w.lib.order)
         self.assertEqual(len(installed), 1)
         self.assertFalse(installed & w.lib.enabled)
+
+    def test_collapsed_alignment(self):
+        from PySide6.QtWidgets import QLabel
+
+        w = self.window()
+        w.rail_buttons[0].click()
+        self.assertTrue(w.small)
+        for height in (610, 695, 742, 800):
+            w.resize(930, height)
+            QTest.qWait(25)
+            for b in w.rail_buttons:
+                glyph = b.findChild(QLabel)
+                center = glyph.mapTo(w.sidebar, glyph.rect().center())
+                self.assertLessEqual(abs(center.x() - w.sidebar.rect().center().x()), 1)
+                self.assertLessEqual((center - b.geometry().center()).manhattanLength(), 1)
+                self.assertEqual(b.width(), 44)
+                self.assertTrue(w.sidebar.rect().contains(b.geometry()))
+
+    def test_inspect_mod_and_switch_to_actions(self):
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.window()
+        QTest.mouseClick(w.cards[0], Qt.LeftButton)
+        QTest.qWait(210)
+        self.assertEqual(w.inspecting, ("First", "Details"))
+        self.assertFalse(w.inspector.isWindow())
+        self.assertEqual(w.main.width() + w.inspector.width(), w.workspace.width())
+        c = w.cards[1]
+        QTest.mouseClick(c, Qt.LeftButton, pos=QPoint(c.width() - 25, 18))
+        self.assertEqual(w.inspecting, ("Third", "Actions"))
+        self.assertIn("Notes & metadata", [b.accessibleName() for b in w.inspector.findChildren(QPushButton)])
+        w.escape()
+        self.assertIsNone(w.inspecting)
+        self.assertTrue(w.inspector.isHidden())
+
+    def test_embedded_picker(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QLineEdit
+
+        w = self.window()
+        states = []
+
+        def choose():
+            panel = w.steps[-1]
+            states.append((panel.isWindow(), QApplication.activeModalWidget()))
+            path = panel.findChild(QLineEdit)
+            path.setText(str(self.order))
+            QTest.keyClick(path, Qt.Key_Return)
+
+        QTimer.singleShot(40, choose)
+        self.assertEqual(w.pick_path("Test", str(self.mods)), str(self.order))
+        self.assertEqual(states, [(False, None)])
+        self.assertFalse(w.steps)
+
+    def wait_request(self, w):
+        for _ in range(100):
+            QTest.qWait(15)
+            if not w.job:
+                return
+        self.fail("Request did not complete")
+
+    def test_nexus_login(self):
+        from PySide6.QtWidgets import QPushButton
+
+        w = self.window()
+        w.account_btn.click()
+        self.assertEqual(w.pref_tab, "Nexus Mods")
+        with patch("app.QDesktopServices.openUrl", return_value=True) as web:
+            next(b for b in w.content.findChildren(QPushButton) if "Open Nexus login" in b.text()).click()
+            self.assertEqual(web.call_args.args[0].toString(), "https://www.nexusmods.com/settings/api-keys")
+        with patch("online.api", side_effect=ValueError("Invalid or expired Nexus key")):
+            w.key_edit.setText("bad-key")
+            QTest.keyClick(w.key_edit, Qt.Key_Return)
+            self.wait_request(w)
+            self.assertEqual(w.auth_state, "Logged out")
+            self.assertFalse(w.api_key)
+        with patch("online.api", return_value={"name": "Tester"}) as api:
+            w.key_edit.setText("dummy-token")
+            QTest.keyClick(w.key_edit, Qt.Key_Return)
+            self.wait_request(w)
+            api.assert_called_once_with("dummy-token", "/v1/users/validate.json")
+        self.assertEqual(w.username, "Tester")
+        self.assertIn("Logged in", w.account_btn.toolTip())
+        self.assertNotIn("dummy-token", (self.cfg / "settings.json").read_text())
+        w.logout()
+        self.assertFalse(w.api_key)
+        self.assertIn("Logged out", w.account_btn.toolTip())
+
+    def test_nexus_sso(self):
+        w = self.window()
+        with (
+            patch("account.SSO_APP", "hammer-test"),
+            patch("account.QWebSocket.open"),
+            patch("app.QDesktopServices.openUrl", return_value=True) as web,
+            patch("online.api", return_value={"name": "Tester"}),
+        ):
+            w.account()
+            w.start_sso(False)
+            w.socket.textMessageReceived.emit('{"success":true,"data":{"connection_token":"sample"}}')
+            self.assertIn("application=hammer-test", web.call_args.args[0].toString())
+            w.socket.textMessageReceived.emit('{"success":true,"data":{"api_key":"demo"}}')
+            self.wait_request(w)
+            self.assertEqual(w.auth_state, "Logged in")
+            self.assertIsNone(w.socket)

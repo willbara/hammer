@@ -1,29 +1,81 @@
 """Capture UI previews from a configured Hammer test copy."""
 
+import os
+
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app import PAGES, Hammer
 
+if not os.getenv("HAMMER_HOME"):
+    raise SystemExit("Point HAMMER_HOME at a test copy first.")
 app = QApplication([])
 app.setStyle("Fusion")
 win = Hammer()
 win.show()
 win.lib.config["thumbnails"] = False
+win.small = False
+win.lib.config["layout"] = "grid"
 
 
 def save(name):
-    for _ in range(6):
-        app.processEvents()
+    QTest.qWait(210 if win.inspecting else 50)
     win.grab().save("previews/" + name + ".png")
 
 
 for page, _ in PAGES:
     win.go(page)
     save(page.lower().replace(" ", "-"))
+for tab, filename in [("Library", "library-settings"), ("Nexus Mods", "nexus"), ("Locations", "locations")]:
+    win.switch_preferences(tab)
+    save(filename)
 win.go("Installed")
 save("installed")
 win.area.verticalScrollBar().setValue(win.area.verticalScrollBar().maximum())
 save("disabled")
+win.go("Installed")
+win.details("confetti_blood")
+save("details")
+win.mod_menu("confetti_blood")
+save("actions")
+win.close_inspector()
+win.small = True
+win.go("Installed")
+save("collapsed")
+win.details("funny_hats")
+save("collapsed-details")
+win.close_inspector()
+win.small = False
+win.go("Installed")
+win.lib.config["layout"] = "list"
+win.redraw()
+save("list")
+win.lib.config["layout"] = "grid"
+win.redraw()
+
+
+def capture(name):
+    def grab():
+        save(name)
+        win.steps[-1].reject()
+
+    QTimer.singleShot(100, grab)
+
+
+capture("mod-settings")
+win.mod_settings("funny_hats")
+capture("setup")
+win.setup_guide()
+capture("aml")
+win.aml_settings("for_the_drip")
+capture("files")
+win.pick_path("Install mods", str(win.lib.game / "mods"), folder=True)
 win.resize(950, 620)
 win.go("Installed")
 save("small")
+win.small = True
+win.go("Installed")
+save("small-collapsed")
+win.mod_menu("confetti_blood")
+save("small-actions")

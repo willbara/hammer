@@ -8,18 +8,13 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
-    QDialog,
-    QFileDialog,
     QFormLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QScrollArea,
     QVBoxLayout,
@@ -32,23 +27,24 @@ from design import box, btn, icon, label, line, row
 from library import NEXUS, ROOT, SYSTEM, Library, atomic, dump, read, stamp
 from online import Online
 from pages import Pages
+from panels import Panels
 from thumbs import Thumbnails
 
 PAGES = [
     ("Installed", "box"),
     ("Browse", "compass"),
     ("Load order", "order"),
-    ("Updates", "download"),
+    ("Updates", "updates"),
     ("Issues", "issues"),
     ("Profiles", "layers"),
-    ("Backups", "backup"),
+    ("Backups", "archive"),
     ("Game tools", "tools"),
-    ("Activity", "terminal"),
+    ("Activity", "history"),
     ("Settings", "gear"),
 ]
 
 
-class Hammer(QMainWindow, Pages, Online):
+class Hammer(Panels, QMainWindow, Pages, Online):
     def __init__(self, root=ROOT):
         super().__init__()
         self.setWindowTitle("Hammer")
@@ -70,7 +66,11 @@ class Hammer(QMainWindow, Pages, Online):
         self.collapsed = set()
         self.selecting = False
         self.selection = set()
-        self.small = False
+        self.small = self.lib.config.get("collapsed", False)
+        self.pref_tab = "General"
+        self.username = ""
+        self.auth_state = "Logged out"
+        self.init_stage()
         self.job = None
         self.api_key = ""
         self.remote = {}
@@ -88,7 +88,8 @@ class Hammer(QMainWindow, Pages, Online):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(fn)
             self.shortcuts.append(shortcut)
-        self.schedule_updates()
+        if "--self-test" not in sys.argv:
+            self.schedule_updates()
 
     def focus_search(self):
         if self.page in ("Installed", "Browse"):
@@ -96,6 +97,10 @@ class Hammer(QMainWindow, Pages, Online):
             self.search.selectAll()
 
     def escape(self):
+        if self.actions:
+            return self.dismiss_menu()
+        if self.inspecting:
+            return self.close_inspector()
         if self.selecting:
             self.select_mode()
         elif self.page in ("Installed", "Browse"):
@@ -111,24 +116,8 @@ class Hammer(QMainWindow, Pages, Online):
         self.status.setVisible(True)
         QTimer.singleShot(4200, self.status.hide)
 
-    def message(self, title, s):
-        m = QMessageBox(self)
-        m.setWindowTitle(title)
-        m.setTextFormat(Qt.PlainText)
-        m.setText(str(s))
-        m.exec()
-
     def fail(self, e):
         self.message("Hammer", str(e))
-
-    def confirm(self, title, text):
-        m = QMessageBox(self)
-        m.setTextFormat(Qt.PlainText)
-        m.setWindowTitle(title)
-        m.setText(text)
-        m.setStandardButtons(QMessageBox.Cancel | QMessageBox.Ok)
-        m.setDefaultButton(QMessageBox.Cancel)
-        return m.exec() == QMessageBox.Ok
 
     def open_path(self, path):
         if not Path(path).exists():
@@ -137,54 +126,41 @@ class Hammer(QMainWindow, Pages, Online):
             self.fail("Could not open " + str(path))
 
     def web(self, url):
-        if url.startswith("https://"):
-            QDesktopServices.openUrl(QUrl(url))
-
-    def dialog(self, title, width=520):
-        dlg = QDialog(self)
-        dlg.setWindowTitle(title)
-        dlg.resize(width, 180)
-        l = box(QVBoxLayout, dlg, 20, 14)
-        l.addWidget(label(title, "title"))
-        return dlg, l
-
-    def menu(self, items, pt=None):
-        from PySide6.QtGui import QCursor
-
-        m = QMenu(self)
-        for pair in items:
-            if not pair:
-                m.addSeparator()
-                continue
-            name, fn, *rest = pair
-            act = m.addAction(icon(rest[0]) if rest else QIcon(), name)
-            act.triggered.connect(lambda checked=False, f=fn: f())
-        m.exec(pt or QCursor.pos())
-        m.deleteLater()
+        if not url.startswith("https://"):
+            return self.fail("A valid HTTPS link is required.")
+        if not QDesktopServices.openUrl(QUrl(url)):
+            self.message(
+                "Open link",
+                "The desktop could not start a browser. Copy this address into your browser.\n\n" + url,
+            )
 
     def clean(self):
         if not self.lib.dirty:
             return True
-        answer = QMessageBox.question(
-            self,
+        answer = self.decision(
             "Pending changes",
             "Apply changes to the load order first?",
-            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
-            QMessageBox.Cancel,
+            [(2, "Discard", "danger"), (1, "Apply", "primary")],
         )
-        if answer == QMessageBox.Save:
+        if answer == 1:
             return self.apply()
-        if answer == QMessageBox.Discard:
+        if answer == 2:
             self.undo()
             return True
         return False
 
     def closeEvent(self, event):
+        if self.steps:
+            event.ignore()
+            self.steps[-1].reject()
+            return
+
         if self.job or not self.clean():
             if self.job:
                 self.fail("Wait for the active download or check to finish.")
             event.ignore()
         else:
+            self.cancel_sso()
             self.thumbs.pool.clear()
 
     def reload(self):
@@ -196,6 +172,7 @@ class Hammer(QMainWindow, Pages, Online):
         self.show_page()
 
     def go(self, page):
+        self.close_inspector()
         if self.page != page:
             if page != "Browse":
                 self.remote = {}
@@ -208,12 +185,147 @@ class Hammer(QMainWindow, Pages, Online):
 
     def compact_rail(self):
         self.small = not self.small
-        self.show_page()
+        self.config("collapsed", self.small)
+        self.redraw()
+
+    def build_sidebar(self, layout):
+        self.sidebar = QWidget()
+        self.sidebar.setObjectName("rail")
+        self.sidebar.setFixedWidth(67 if self.small else 218)
+        self.rail = box(QVBoxLayout, self.sidebar, (11, 12, 11, 12), 4)
+        layout.addWidget(self.sidebar)
+        self.rail_buttons = []
+        self.rail_headers = []
+        counts = {
+            "Installed": len(self.lib.order),
+            "Issues": len(self.problems),
+            "Updates": sum(self.lib.update(n) for n in self.lib.folders),
+        }
+
+        def item(name, key, fn, style="railItem", tip=None, account=False):
+            b = d.QPushButton()
+            b.setObjectName(style)
+            b.setAccessibleName(tip or name)
+            b.setToolTip(tip or name)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda checked=False: fn())
+            color = d.INK if style == "railLaunch" else d.ACCENT if style == "railOn" else "#cacacf"
+            if account and self.api_key:
+                color = "#73d6a4"
+            l = box(QHBoxLayout, b, 0 if self.small else (12, 0, 10, 0), 11)
+            glyph = label("")
+            glyph.setFixedSize(20, 20)
+            glyph.setAlignment(Qt.AlignCenter)
+            glyph.setPixmap(icon(key, color).pixmap(20))
+            if self.small or key == "panelLeft":
+                b.setFixedWidth(44)
+                l.addWidget(glyph, 0, Qt.AlignCenter)
+            else:
+                l.addWidget(glyph)
+                if account:
+                    desc = box(QVBoxLayout, space=0)
+                    name_label = label(self.username[:16] if self.api_key and self.username else "Nexus Mods")
+                    name_label.setStyleSheet("font-weight:600;")
+                    desc.addWidget(name_label)
+                    hint = label(self.auth_state, "muted")
+                    hint.setStyleSheet("font-size:11px;color:" + ("#73d6a4" if self.api_key else d.MUTED))
+                    desc.addWidget(hint)
+                    l.addLayout(desc, 1)
+                else:
+                    l.addWidget(label(name), 1)
+                if counts.get(name):
+                    num = label(counts[name])
+                    num.setStyleSheet(
+                        "border-radius:5px;padding:1px 6px;font-size:12px;background:"
+                        + ("#24" + d.ACCENT[1:] if style == "railOn" else "#29292d")
+                    )
+                    num.setFixedHeight(22)
+                    num.setAlignment(Qt.AlignCenter)
+                    l.addWidget(num)
+                elif account or key == "profile":
+                    arrow = label("")
+                    arrow.setPixmap(icon("right").pixmap(14))
+                    l.addWidget(arrow)
+            for w in b.findChildren(QLabel):
+                w.setAttribute(Qt.WA_TransparentForMouseEvents)
+            self.rail_buttons.append(b)
+            return b
+
+        cap = item(
+            "Expand sidebar" if self.small else "Collapse sidebar",
+            "panelOpen" if self.small else "panelLeft",
+            self.compact_rail,
+        )
+        if self.small:
+            self.rail.addWidget(cap)
+        else:
+            logo = label("")
+            logo.setPixmap(self.windowIcon().pixmap(35))
+            logo.setContentsMargins(5, 0, 0, 0)
+            cap.setFixedWidth(34)
+            self.rail.addLayout(row(logo, label("Hammer", "brand"), None, cap))
+        for i, (name, key) in enumerate(PAGES[:-1]):
+            if i in (0, 5):
+                if self.small:
+                    self.rail.addWidget(line())
+                else:
+                    section = label("LIBRARY" if i == 0 else "MANAGEMENT", "label")
+                    section.setContentsMargins(13, 8, 0, 4)
+                    self.rail_headers.append(section)
+                    self.rail.addWidget(section)
+            self.rail.addWidget(
+                item(name, key, lambda n=name: self.go(n), "railOn" if self.page == name else "railItem")
+            )
+        self.rail.addStretch()
+        if not self.small:
+            profile = self.lib.config.get("profile", "Default")
+            self.profile_btn = item(
+                profile if len(profile) < 15 else profile[:13] + "…",
+                "profile",
+                lambda: self.go("Profiles"),
+                tip="Current profile · " + profile,
+            )
+            self.rail.addWidget(self.profile_btn)
+        self.rail.addWidget(line())
+        self.account_btn = item(
+            "Nexus Mods",
+            "profile" if self.api_key else "login",
+            self.account,
+            tip="Nexus Mods · " + self.auth_state,
+            account=True,
+        )
+        self.rail.addWidget(self.account_btn)
+        self.rail.addWidget(item("Launch modded", "wand", lambda: self.launch(True), "railLaunch"))
+        self.rail.addWidget(item("Launch vanilla", "play", lambda: self.launch(False), "railPlain"))
+        self.rail.addWidget(
+            item(
+                "Settings",
+                "gear",
+                lambda: self.go("Settings"),
+                "railOn" if self.page == "Settings" else "railItem",
+            )
+        )
+        self.size_rail()
+
+    def size_rail(self):
+        if not hasattr(self, "rail_buttons"):
+            return
+        h = self.height()
+        for w in self.rail_headers:
+            w.setVisible(h >= 742)
+        if not self.small:
+            self.profile_btn.setVisible(h >= 695)
+        self.rail.setSpacing(3 if h < 695 else 5)
+        for b in self.rail_buttons:
+            b.setFixedHeight(44 if self.small and h >= 730 else 40 if h >= 780 else 38 if h >= 695 else 36)
+        if not self.small:
+            self.account_btn.setFixedHeight(48)
 
     def show_page(self, scroll=0, focus=False):
         lib = self.lib
-        if self.centralWidget():
-            old = self.takeCentralWidget()
+        self.dismiss_menu()
+        if self.page_layout.count():
+            old = self.page_layout.takeAt(0).widget()
             old.hide()
             old.deleteLater()
         accent = lib.config.get("accent", "#ff8138")
@@ -222,86 +334,11 @@ class Hammer(QMainWindow, Pages, Online):
             self.last_accent = accent
         base = QWidget()
         base.setObjectName("base")
-        self.setCentralWidget(base)
+        self.page_layout.addWidget(base)
         layout = box(QHBoxLayout, base, space=0)
-        sidebar = QWidget()
-        sidebar.setObjectName("rail")
-        sidebar.setFixedWidth(68 if self.small else 218)
-        rail = box(QVBoxLayout, sidebar, (12, 16, 12, 14), 5)
-        layout.addWidget(sidebar)
-        logo = QLabel()
-        logo.setPixmap(self.windowIcon().pixmap(36))
-        logo.setContentsMargins(4, 0, 0, 0)
-        rail.addLayout(
-            row(
-                *([] if self.small else [logo, label("Hammer", "brand"), None]),
-                btn("", self.compact_rail, "menu", "flat", "Toggle sidebar"),
-            )
-        )
-        rail.addSpacing(12)
         self.problems = lib.issues()
         self.problem_names = {i.name for i in self.problems}
-        counts = {
-            "Installed": len(lib.order),
-            "Issues": len(self.problems),
-            "Updates": sum(lib.update(n) for n in lib.folders),
-        }
-
-        def nav(name, key, fn=None, style=None):
-            active = name == self.page
-            b = btn(
-                "" if self.small else " " + name,
-                fn or (lambda: self.go(name)),
-                key,
-                style or ("active" if active else "tab"),
-                name,
-            )
-            b.setIconSize(d.QSize(19, 19))
-            b.setFixedHeight(40)
-            if self.small:
-                b.setFixedWidth(42)
-            if not self.small and counts.get(name):
-                badge = label(counts[name])
-                badge.setStyleSheet(
-                    f"font-size:12px;color:{d.ACCENT if active else '#bbb'};background:{'#28' + d.ACCENT[1:] if active else '#29292c'};border-radius:5px;padding:1px 6px;"
-                )
-                badge.setAttribute(Qt.WA_TransparentForMouseEvents)
-                l = box(QHBoxLayout, b, (0, 8, 8, 8))
-                l.addStretch()
-                l.addWidget(badge)
-            rail.addWidget(b)
-
-        for i, (name, key) in enumerate(PAGES[:-1]):
-            if i in (0, 5) and not self.small:
-                section = label("LIBRARY" if i == 0 else "MANAGEMENT", "label")
-                section.setContentsMargins(12, 6, 0, 5)
-                rail.addWidget(section)
-            if i == 5:
-                rail.insertSpacing(rail.count() - (0 if self.small else 1), 8)
-            nav(name, key)
-        rail.addStretch()
-        if not self.small:
-            profile = lib.config.get("profile", "Default")
-            b = btn(
-                " " + (profile if len(profile) < 17 else profile[:14] + "…"),
-                lambda: self.go("Profiles"),
-                "profile",
-                "tab",
-                "Current profile · " + profile,
-            )
-            b.setIconSize(d.QSize(18, 18))
-            arrow = QLabel()
-            arrow.setPixmap(icon("right").pixmap(14))
-            arrow.setAttribute(Qt.WA_TransparentForMouseEvents)
-            l = box(QHBoxLayout, b, (0, 0, 12, 0))
-            l.addStretch()
-            l.addWidget(arrow)
-            rail.addWidget(b)
-        rail.addWidget(line())
-        rail.addSpacing(6)
-        nav("Launch modded", "bolt", lambda: self.launch(True), "primary")
-        nav("Launch vanilla", "play", lambda: self.launch(False), "ghost")
-        nav("Settings", "gear")
+        self.build_sidebar(layout)
         body = box(QVBoxLayout, space=0)
         layout.addLayout(body, 1)
         top = QWidget()
@@ -334,6 +371,7 @@ class Hammer(QMainWindow, Pages, Online):
                 btn("Apply changes", self.apply, "check", "primary"),
             )
         )
+        self.unsaved = bottom.itemAt(0).layout().itemAt(0).widget()
         self.bar.setVisible(lib.dirty)
         body.addWidget(self.bar)
         if self.page in ("Installed", "Browse"):
@@ -356,6 +394,12 @@ class Hammer(QMainWindow, Pages, Online):
             self.updates_page()
         if self.page not in ("Activity", "Load order"):
             self.stack.addStretch()
+        if self.inspecting:
+            n, tab = self.inspecting
+            if self.page == "Installed" and n not in lib.folders:
+                self.close_inspector()
+            else:
+                self.inspect(n, tab)
         if scroll:
             QTimer.singleShot(0, lambda: self.area.verticalScrollBar().setValue(scroll))
         if focus:
@@ -413,6 +457,14 @@ class Hammer(QMainWindow, Pages, Online):
                 toolbar.addWidget(btn("Local catalogue", self.clear_online, "close"))
             else:
                 toolbar.addWidget(btn("Nexus Mods", lambda: self.web(NEXUS[:-1]), "link"))
+        self.header_buttons = []
+        for group in (self.title, toolbar):
+            for j in range(group.count()):
+                b = group.itemAt(j).widget()
+                if isinstance(b, d.QPushButton) and b.text():
+                    self.header_buttons.append((b, b.text()))
+                    b.setToolTip(b.text().strip())
+                    b.setAccessibleName(b.text().strip())
         self.head.addLayout(toolbar)
         if self.selecting:
             self.picklabel = label(f"{len(self.selection)} selected", "head")
@@ -429,6 +481,33 @@ class Hammer(QMainWindow, Pages, Online):
                 )
             )
         self.fill_library()
+        self.fit_library()
+
+    def fit_library(self):
+        if self.page not in ("Installed", "Browse"):
+            return
+        available = self.width() - self.sidebar.width() - (self.inspector.width() if self.inspecting else 0)
+        narrow = available < 610
+        for b, text in self.header_buttons:
+            b.setText("" if narrow else text)
+            b.setStyleSheet("QPushButton { padding:4px; }" if narrow else "")
+            b.setMinimumWidth(35 if narrow else 0)
+            b.setMaximumWidth(35 if narrow else 16777215)
+        self.unsaved.setVisible(available > 490)
+        if self.page == "Browse":
+            for thumb in self.content.findChildren(QWidget, "catalogCover"):
+                thumb.setVisible(available > 580)
+            for b in self.content.findChildren(QWidget, "catalogAction"):
+                b.setVisible(available > 520)
+        self.search.setPlaceholderText(
+            "Find"
+            if available < 400
+            else "Search…"
+            if narrow
+            else "Search installed mods…"
+            if self.page == "Installed"
+            else "Search by name, author, folder or Nexus ID…"
+        )
 
     def search_changed(self, value):
         self.queries[self.page] = value
@@ -448,6 +527,7 @@ class Hammer(QMainWindow, Pages, Online):
         self.stack = box(QVBoxLayout, self.content, (24, 3, 24, 24), 12)
         self.area.setWidget(self.content)
         self.fill_library()
+        self.fit_library()
         self.stack.addStretch()
 
     def fill_library(self):
@@ -509,6 +589,7 @@ class Hammer(QMainWindow, Pages, Online):
                     if q or self.filter or self.category
                     else "Drop archives or a mod folder here, or use Add mods.",
                     "muted",
+                    True,
                 )
             )
         elif not installed:
@@ -569,7 +650,7 @@ class Hammer(QMainWindow, Pages, Online):
     def sorts(self):
         self.menu(
             [
-                (k, lambda v=k: self.set_filter("sort", v))
+                (k, lambda v=k: self.set_filter("sort", v), "check" if k == self.sort else "")
                 for k in ("Load order", "Name", "Category", "Recently modified")
             ]
         )
@@ -579,8 +660,11 @@ class Hammer(QMainWindow, Pages, Online):
             {self.lib.category(n) for n in (self.lib.order if self.page == "Installed" else self.lib.catalog)}
         )
         self.menu(
-            [("All categories", lambda: self.set_filter("category", ""))]
-            + [(k, lambda v=k: self.set_filter("category", v)) for k in cats]
+            [("All categories", lambda: self.set_filter("category", ""), "" if self.category else "check")]
+            + [
+                (k, lambda v=k: self.set_filter("category", v), "check" if k == self.category else "")
+                for k in cats
+            ]
         )
 
     def filters(self):
@@ -589,12 +673,25 @@ class Hammer(QMainWindow, Pages, Online):
             if self.page == "Installed"
             else ["Installed", "Available"]
         )
+        symbols = {
+            "Enabled": "check",
+            "Disabled": "close",
+            "Issues": "issues",
+            "Updates": "updates",
+            "Local": "folder",
+            "Notes": "edit",
+            "AML": "branch",
+            "Installed": "box",
+            "Available": "download",
+            "Favourites": "star",
+        }
         self.menu(
-            [("All mods", self.reset_filters), ("Category…", self.categories, "tag"), None]
-            + [(k, lambda v=k: self.set_filter("filter", v)) for k in states + ["Favourites"]]
+            [("All mods", self.reset_filters, "grid"), ("Category…", self.categories, "tag"), None]
+            + [(k, lambda v=k: self.set_filter("filter", v), symbols[k]) for k in states + ["Favourites"]]
         )
 
     def select_mode(self):
+        self.close_inspector()
         self.selecting = not self.selecting
         self.selection.clear()
         self.redraw()
@@ -727,7 +824,7 @@ class Hammer(QMainWindow, Pages, Online):
             "Bottom": w.count() - len(sel),
         }.get(v)
         if offset is None:
-            pos, ok = QInputDialog.getInt(self, "Move mods", "First position", 1, 1, w.count() - len(sel) + 1)
+            pos, ok = self.ask_number("Move mods", "First position", 1, 1, w.count() - len(sel) + 1)
             if not ok:
                 return
             offset = pos - 1
@@ -798,42 +895,6 @@ class Hammer(QMainWindow, Pages, Online):
                 actions.append(btn("Details", lambda n=n: self.details(n)))
             self.panel(k + ("   ·   " + self.lib.title(n) if n else ""), issue.message, actions, key="issues")
 
-    def mod_menu(self, n, pt=None):
-        info = self.lib.info(n)
-        items = [
-            ("Mod details", lambda: self.details(n), "box"),
-            ("Mod settings", lambda: self.mod_settings(n), "settings"),
-            ("Notes & metadata", lambda: self.metadata(n), "edit"),
-            ("Dependencies & AML", lambda: self.aml_settings(n), "order"),
-            ("Edit .mod file", lambda: self.edit_manifest(n), "edit"),
-            (
-                "Remove favourite" if info.get("favorite") else "Add favourite",
-                lambda: self.favorite(n),
-                "star",
-            ),
-            None,
-            ("Open folder", lambda: self.open_path(self.lib.folders[n]), "folder"),
-        ]
-        if info.get("url"):
-            items += [
-                None,
-                ("Nexus page", lambda: self.web(info["url"]), "link"),
-                ("Check for updates", lambda: self.check_updates([n]), "refresh"),
-                ("Download files…", lambda: self.get_files(n), "download"),
-            ]
-        if info.get("url") and self.lib.config.get("thumbnails", True):
-            items.append(("Refresh Nexus thumbnail", lambda: self.refresh_thumb(n), "refresh"))
-        if (self.lib.root / "covers" / (n + ".jpg")).exists():
-            items.append(("Reset artwork", lambda: self.reset_cover(n), "backup"))
-        items += [
-            None,
-            ("Change artwork", lambda: self.artwork(n), "edit"),
-            ("Restore from backup", lambda: self.single_restore(n), "backup"),
-            None,
-            ("Remove mod", lambda: self.remove([n]), "trash"),
-        ]
-        self.menu(items, pt)
-
     def refresh_thumb(self, n):
         self.thumbs.refresh(self.lib.info(n))
         self.notify("Requested Nexus thumbnail for " + self.lib.title(n))
@@ -875,78 +936,6 @@ class Hammer(QMainWindow, Pages, Online):
                     self.lib.meta.setdefault(n, {})[k] = val.strip()
             self.write_meta()
 
-    def details(self, n):
-        lib = self.lib
-        info = self.remote.get(n) or lib.info(n)
-        dlg, l = self.dialog(info.get("name") or lib.title(n), 590)
-        installed = n in lib.folders
-        pic = d.artwork(self, n, info)
-        if pic:
-            view = QLabel()
-            view.setPixmap(pic.scaled(550, 190, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
-            view.setFixedSize(550, 190)
-            view.setAlignment(Qt.AlignCenter)
-            l.addWidget(view)
-            view.setCursor(Qt.PointingHandCursor)
-
-            def enlarge(event):
-                large = QDialog(dlg)
-                display = label("")
-                display.setPixmap(pic.scaled(880, 540, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                box(QVBoxLayout, large).addWidget(display)
-                large.exec()
-
-            view.mousePressEvent = enlarge
-            l.addSpacing(8)
-        l.addWidget(
-            label(
-                "    ·    ".join(
-                    filter(
-                        None,
-                        [
-                            info.get("category") or lib.category(n),
-                            info.get("author"),
-                            lib.version(n) or info.get("version"),
-                        ],
-                    )
-                ),
-                "muted",
-                True,
-            )
-        )
-        l.addWidget(label(n, "head", True))
-        for key in ("description", "note", "notes"):
-            if info.get(key):
-                l.addWidget(
-                    label(
-                        ("Catalogue   ·   " if key == "note" else "") + info[key][:580],
-                        "muted" if key == "note" else "",
-                        True,
-                    )
-                )
-        actions = []
-
-        def action(title, fn, key, style=""):
-            actions.append(btn(title, lambda: (dlg.accept(), fn()), key, style))
-
-        if installed:
-            action("Settings", lambda: self.mod_settings(n), "settings")
-            action("Folder", lambda: self.open_path(lib.folders[n]), "folder")
-        action("Edit", lambda: self.metadata(n), "edit")
-        if info.get("url"):
-            action("Nexus", lambda: self.web(info["url"]), "link")
-        if info.get("source_code_url"):
-            action("Source", lambda: self.web(info["source_code_url"]), "link")
-        l.addLayout(row(*actions, None))
-        if info.get("url"):
-            l.addLayout(
-                row(
-                    None,
-                    btn("Download files", lambda: (dlg.accept(), self.get_files(n)), "download", "primary"),
-                )
-            )
-        dlg.exec()
-
     def add_menu(self):
         self.menu(
             [
@@ -959,22 +948,22 @@ class Hammer(QMainWindow, Pages, Online):
         )
 
     def files(self):
-        paths = QFileDialog.getOpenFileNames(
-            self,
+        paths = self.pick_path(
             "Install mods",
             str(Path.home() / "Downloads"),
             "Archives (*.zip *.7z *.rar *.tar *.tar.gz *.tgz);;All files (*)",
-        )[0]
+            multiple=True,
+        )
         if paths:
             self.install(list(map(Path, paths)))
 
     def folder(self):
-        path = QFileDialog.getExistingDirectory(self, "Choose a mod or staging folder")
+        path = self.pick_path("Choose a mod or staging folder", folder=True)
         if path:
             self.install([Path(path)])
 
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls():
+        if not self.steps and e.mimeData().hasUrls():
             e.acceptProposedAction()
 
     def dropEvent(self, e):
@@ -1111,6 +1100,17 @@ def main():
                 for name, _ in PAGES:
                     win.go(name)
                     app.processEvents()
+                for tab in ("Library", "Nexus Mods", "Locations"):
+                    win.switch_preferences(tab)
+                    app.processEvents()
+                win.small = True
+                win.go("Installed")
+                if win.lib.order:
+                    win.details(win.lib.order[0])
+                    app.processEvents()
+                    win.mod_menu(win.lib.order[0])
+                    app.processEvents()
+                    win.close_inspector()
                 with tempfile.TemporaryDirectory() as td:
                     tmp = Path(td)
                     with zipfile.ZipFile(tmp / "check.zip", "w") as z:
