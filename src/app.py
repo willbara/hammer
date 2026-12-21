@@ -506,12 +506,15 @@ class Hammer(
         self.size_rail()
 
     def launch_menu(self):
-        self.menu(
-            [
-                ("Launch modded", lambda: self.launch(True), "play"),
-                ("Launch vanilla", lambda: self.launch(False), "gamepad"),
-            ]
-        )
+        """What the main button does not: the other mode, the Steam launch options and a way to check Issues."""
+        if self.lib.pref("launch") == "vanilla":
+            other = ("Launch modded instead", lambda: self.launch(True), "play")
+        else:
+            other = ("Launch vanilla instead", lambda: self.launch(False), "gamepad")
+        items = [other, None, ("Steam launch options", self.launch_options, "rocket")]
+        if self.lib.active_issues():
+            items.append(("Review issues first", lambda: self.go("Issues"), "issues"))
+        self.menu(items)
 
     def size_rail(self):
         if not hasattr(self, "gear"):

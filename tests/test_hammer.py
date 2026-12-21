@@ -2290,6 +2290,29 @@ class Fixture(unittest.TestCase):
         self.assertTrue(QApplication.quitOnLastWindowClosed())
         w.close()
 
+    def test_launch_menu_offers_what_the_main_button_does_not(self):
+        w = self.window()
+        w.lib.config["launch"] = "modded"
+        with patch.object(w, "menu") as menu:
+            w.launch_menu()
+        names = [i[0] for i in menu.call_args[0][0] if i]
+        self.assertEqual(names[:2], ["Launch vanilla instead", "Steam launch options"])
+        self.assertNotIn("Launch modded", names)
+        self.assertEqual(names[2:] == ["Review issues first"], bool(w.lib.active_issues()))
+        w.lib.config["launch"] = "vanilla"
+        with patch.object(w, "menu") as menu:
+            w.launch_menu()
+        self.assertEqual(menu.call_args[0][0][0][0], "Launch modded instead")
+        with patch.object(w, "menu") as menu, patch.object(w.lib, "active_issues", return_value=[]):
+            w.launch_menu()
+        self.assertFalse(any(i and i[0] == "Review issues first" for i in menu.call_args[0][0]))
+        with patch.object(w, "menu") as menu, patch.object(w.lib, "active_issues", return_value=["x"]):
+            w.launch_menu()
+        items = menu.call_args[0][0]
+        with patch.object(w, "go") as go:
+            next(i for i in items if i and i[0] == "Review issues first")[1]()
+        go.assert_called_once_with("Issues")
+
     def test_launch_preferences(self):
         w = self.window()
         w.lib.config.update(launch="vanilla", launch_warn=False)
