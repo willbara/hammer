@@ -13,6 +13,7 @@ from journal import entries, read_log, span
 from library import VERSION, nxid
 
 SHOWN = 3
+KEPT = 200  # Dismissed crash ids to remember. Older ones are forgotten, and their logs are old by then.
 
 
 class CrashPage:
@@ -21,13 +22,30 @@ class CrashPage:
         self.cases = {}
         self.all_crashes = False
 
+    def dismissed(self):
+        """Crashes removed from the Issues list with its dismiss button."""
+        return set(self.lib.config.get("dismissed_crashes", []))
+
     def find_crash(self):
         found = crashes.latest(self.lib.settings.parent)
+        # The banner stays away once it was dismissed, or once the crash was removed from the list.
         # Closing a frozen game by force is a decision, so it is listed under Issues without an alert.
-        new = found and found.kind != "frozen" and found.id != self.lib.config.get("crash_seen")
+        seen = self.dismissed() | {self.lib.config.get("crash_seen")}
+        new = found and found.kind != "frozen" and found.id not in seen
         self.crash = found if new else None
 
+    def dismiss(self, ids):
+        """Remove crashes from the Issues list, and from the banner when it shows one of them."""
+        kept = list(dict.fromkeys([*self.lib.config.get("dismissed_crashes", []), *ids]))
+        self.config("dismissed_crashes", kept[-KEPT:])
+        if self.crash and self.crash.id in ids:
+            self.crash = None
+            self.show_banner()
+        if self.page == "Issues" and not self.steps:
+            self.redraw()
+
     def dismiss_crash(self):
+        """Clear the banner. The crash stays in the Issues list."""
         if self.crash:
             self.config("crash_seen", self.crash.id)
             self.crash = None
@@ -99,9 +117,10 @@ class CrashPage:
     def crash_section(self):
         sessions = self.sessions()
         groups = {}
+        dismissed = self.dismissed()
         for session in sessions:
             # A game stopped from Hammer has no ending in its log, and that is not a crash.
-            if (crash := session.crash) and not self.stopped_by_hammer(crash):
+            if (crash := session.crash) and crash.id not in dismissed and not self.stopped_by_hammer(crash):
                 place = crash.where or crash.fault[1:] or crash.error or crash.context
                 groups.setdefault((crash.kind, crash.suspect, place), []).append(crash)
         total = sum(map(len, groups.values()))
@@ -134,6 +153,8 @@ class CrashPage:
         if n in self.lib.enabled and verdict.level == "Likely cause" and not self.changed_after(n, crash):
             actions.append(btn("Disable", lambda: self.disable_now(n), "power"))
         actions.append(btn("Details", lambda: self.crash_report(crash)))
+        ids = [c.id for c in group]
+        actions.append(btn("", lambda: self.dismiss(ids), "close", "flat", "Dismiss"))
         self.panel(verdict.title, verdict.text + "\n" + line, actions, "bug")
 
     def reported_section(self, sessions):

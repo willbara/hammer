@@ -1704,6 +1704,56 @@ class Fixture(unittest.TestCase):
         self.assertFalse(w.banners.isVisible())
         self.assertFalse(self.window().banners.isVisible())
 
+    def dismiss_buttons(self, w):
+        from PySide6.QtWidgets import QPushButton
+
+        return [b for b in w.content.findChildren(QPushButton) if b.toolTip() == "Dismiss" and b.isVisible()]
+
+    def test_banner_dismissal_keeps_the_crash_listed(self):
+        w = self.crash_window()
+        self.assertTrue(w.banners.isVisible())
+        w.dismiss_crash()
+        self.assertFalse(w.banners.isVisible())
+        config = Library(self.cfg).config
+        self.assertIn("crash_seen", config)
+        self.assertNotIn("dismissed_crashes", config)
+        later = self.window()
+        self.assertFalse(later.banners.isVisible())
+        later.go("Issues")
+        self.app.processEvents()
+        self.assertEqual(len(self.dismiss_buttons(later)), 1)
+
+    def test_dismissing_a_listed_crash(self):
+        w = self.crash_window()
+        crash_id = w.crash.id
+        w.go("Issues")
+        self.app.processEvents()
+        (button,) = self.dismiss_buttons(w)
+        button.click()
+        self.app.processEvents()
+        self.assertEqual(self.dismiss_buttons(w), [])
+        self.assertTrue(any("No crashes found" in x.text() for x in w.content.findChildren(QLabel)))
+        self.assertIsNone(w.crash, "the banner shows the crash that was just dismissed")
+        self.assertEqual(Library(self.cfg).config["dismissed_crashes"], [crash_id])
+        later = self.window()
+        self.assertFalse(later.banners.isVisible())
+        later.go("Issues")
+        self.app.processEvents()
+        self.assertEqual(self.dismiss_buttons(later), [])
+
+    def test_dismissed_crashes_are_capped(self):
+        import crashpage
+
+        w = self.crash_window()
+        crash_id = w.crash.id
+        w.dismiss([f"old-{i}" for i in range(crashpage.KEPT + 5)])
+        w.dismiss([crash_id])
+        w.dismiss([crash_id])
+        kept = Library(self.cfg).config["dismissed_crashes"]
+        self.assertEqual(len(kept), crashpage.KEPT)
+        self.assertEqual(kept[-1], crash_id)
+        self.assertEqual(len(set(kept)), len(kept), "an id that is dismissed twice is kept once")
+
     def test_crash_found_when_game_closes(self):
         w = self.window()
         self.session.return_value = ("running", time.time() - 300)

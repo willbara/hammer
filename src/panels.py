@@ -69,7 +69,9 @@ class Sheet(QWidget):
         grow = []
         for i in range(self.body.count()):
             w = self.body.itemAt(i).widget()
-            if isinstance(w, QAbstractScrollArea) and w.minimumHeight() != w.maximumHeight():
+            # A hidden list takes no room, so it must not stop the sheet from pushing its content up.
+            scroll = isinstance(w, QAbstractScrollArea) and not w.isHidden()
+            if scroll and w.minimumHeight() != w.maximumHeight():
                 policy = w.sizePolicy()
                 policy.setVerticalPolicy(QSizePolicy.Ignored)
                 w.setSizePolicy(policy)

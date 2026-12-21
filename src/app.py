@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPlainTextEdit,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -336,9 +337,13 @@ class Hammer(
         else:
             content.addWidget(symbol)
             if lines:
+                # The button can be taller than its text. Keep each line at its own height and centre them,
+                # rather than letting the layout spread the lines apart.
                 text = box(QVBoxLayout, space=0)
                 for w in lines:
+                    w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
                     text.addWidget(w)
+                text.setAlignment(Qt.AlignVCenter)
                 content.addLayout(text, 1)
             else:
                 content.addWidget(label(name), 1)
