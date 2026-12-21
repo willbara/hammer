@@ -6,6 +6,7 @@ import time
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
+import crashes
 import design as d
 import desktop
 import steamlaunch
@@ -14,7 +15,7 @@ from library import stamp
 
 # How long Darktide gets to close by itself before Hammer offers to end it.
 GRACE = 8000
-# A stopped session's log is finished within this many seconds of the stop.
+# A log that is still written after a stop stops being written within this many seconds of it.
 STOP_WINDOW = 180
 
 
@@ -179,11 +180,22 @@ class GameControl:
             self.log("Game", "Ended Darktide at once")
 
     def stopped_by_hammer(self, crash):
-        """Whether a session without an ending is one Hammer was asked to stop."""
+        """Whether a session without an ending is one Hammer was asked to stop.
+
+        Darktide writes its log in blocks and a stopped game never writes the last one, so the log usually ends
+        well before the stop. The stop belongs to the session that was running when it was asked for."""
         if crash.kind != "frozen":
             return False
         try:
             ended = crash.log.stat().st_mtime
         except (OSError, AttributeError):
             return False
-        return any(0 <= ended - t <= STOP_WINDOW for t in self.lib.config.get("stops", []))
+        start, until = crash.when.timestamp() if crash.when else 0, float("inf")
+        if start:
+            newer = [p for p in crashes.logs(crash.log.parent.parent) if p.name > crash.log.name]
+            if newer and (following := crashes.session(newer[-1])):
+                until = following.when.timestamp()
+        return any(
+            (start <= t < until if start else t <= ended) and ended - t <= STOP_WINDOW
+            for t in self.lib.config.get("stops", [])
+        )

@@ -2670,6 +2670,63 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.game_state, "")
         self.assertEqual(self.activity()[0], ("Game", "The launcher closed without starting Darktide"))
 
+    def test_game_restarting_itself_is_not_a_close(self):
+        """Darktide starts a second copy of itself and the first one ends. A real launch showed it."""
+        w = self.window()
+        self.session.return_value = ("running", time.time() - 1)
+        w.watch_game()
+        self.session.return_value = ("starting", 0)  # Steam's process is still there.
+        w.watch_game()
+        self.assertEqual(w.game_state, "starting")
+        self.session.return_value = ("running", time.time() - 1)
+        w.watch_game()
+        self.assertEqual(w.game_state, "running")
+        lines = [t for kind, t in self.activity() if kind == "Game"]
+        self.assertEqual(len([t for t in lines if "started" in t or "is running" in t]), 1)
+        self.assertFalse(any("closed" in t for t in lines))
+        # A game that ran for a while is closed as before, with Steam still cleaning up.
+        w.game_since = time.time() - 600
+        self.session.return_value = ("starting", 0)
+        w.watch_game()
+        self.assertEqual(w.game_state, "")
+        self.assertIn("Darktide closed", self.activity()[0][1])
+        # A game that ends right after its start is a close, not a missing launcher.
+        self.session.return_value = ("running", time.time() - 1)
+        w.watch_game()
+        self.session.return_value = ("starting", 0)
+        w.watch_game()
+        self.session.return_value = ("", 0)
+        w.watch_game()
+        w.handover -= 60
+        w.watch_game()
+        self.assertEqual(w.game_state, "")
+        self.assertIn("Darktide closed", self.activity()[0][1])
+
+    def test_stop_belongs_to_the_session_that_was_running(self):
+        """Darktide writes its log in blocks, so a stopped game's log ends well before the stop."""
+        from datetime import datetime
+        from types import SimpleNamespace
+
+        w = self.window()
+        folder = self.root / "console_logs"
+        folder.mkdir()
+        first = folder / "console-2026-12-21-00.25.44-a.log"
+        first.write_text("x")
+        now = time.time()
+        os.utime(first, (now - 150, now - 150))
+        w.lib.config["stops"] = [now]
+        at = datetime.fromtimestamp
+        frozen = crashes.Crash("a", first, at(now - 200), "frozen")
+        self.assertTrue(w.stopped_by_hammer(frozen), "the newest session was running at the stop")
+        (folder / "console-2026-12-21-01.00.00-b.log").write_text("y")
+        with patch("crashes.session", return_value=SimpleNamespace(when=at(now + 100))):
+            self.assertTrue(w.stopped_by_hammer(frozen), "the next session began after it")
+        with patch("crashes.session", return_value=SimpleNamespace(when=at(now - 100))):
+            self.assertFalse(w.stopped_by_hammer(frozen), "another session was running at the stop")
+        self.assertFalse(w.stopped_by_hammer(crashes.Crash("a", first, at(now + 5), "frozen")))
+        os.utime(first, (now + 999, now + 999))
+        self.assertFalse(w.stopped_by_hammer(frozen), "the game kept writing, so it did not stop")
+
     def test_launch_that_never_arrives(self):
         w = self.window()
         w.asked = time.monotonic()

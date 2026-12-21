@@ -21,6 +21,8 @@ WATCH = 3000
 PATIENCE = 90  # Seconds for Steam to open and start the launcher.
 # The launcher exits a moment before the game appears. Nothing running for this long means it really closed.
 HANDOVER = 20
+# Darktide starts a second copy of itself and ends the first one. A copy that ends this soon is that.
+RESTART = 30
 
 
 class Health:
@@ -30,6 +32,7 @@ class Health:
         self.asked = 0  # When Hammer asked Steam to start the game.
         self.handover = 0  # When the launcher disappeared, while the game may still be on its way.
         self.played = False
+        self.restarting = False  # The first copy of the game ended and the second one is on its way.
         self.watched = False
         self.mods_lost = False
         self.init_crashes()
@@ -84,7 +87,10 @@ class Health:
                 if now - self.handover < HANDOVER:
                     state = "starting"
         elif self.played:
-            state = ""  # Steam is still cleaning up after the game.
+            if time.time() - self.game_since < RESTART:
+                self.restarting = True
+            else:
+                state = ""  # Steam is still cleaning up after the game.
         before, self.game_state = self.game_state, state
         pace = 1000 if state == "starting" else WATCH
         if self.watcher.interval() != pace:
@@ -98,16 +104,26 @@ class Health:
             self.tray.setToolTip("Hammer" + (": Darktide is " + state if state else ""))
         if state == "running":
             # The game was already there when Hammer opened, so its start is not news.
-            self.log(
-                "Game", "Darktide " + ("started" if self.watched else "is running") + "   ·   " + self.mode()
-            )
+            if not self.restarting:
+                self.log(
+                    "Game",
+                    "Darktide " + ("started" if self.watched else "is running") + "   ·   " + self.mode(),
+                )
+            self.restarting = False
+        elif state == "starting" and self.restarting:
+            pass  # The second copy is still starting.
         elif before == "running":
             self.log("Game", "Darktide closed   ·   Played for " + span(time.time() - self.game_since))
             # The log is finished a moment after the process ends.
             QTimer.singleShot(1500, self.after_game)
         elif before == "starting" and not state and not failed:
             self.handover = 0
-            self.log("Game", "The launcher closed without starting Darktide")
+            if self.restarting:
+                self.restarting = False
+                self.log("Game", "Darktide closed   ·   Played for " + span(time.time() - self.game_since))
+                QTimer.singleShot(1500, self.after_game)
+            else:
+                self.log("Game", "The launcher closed without starting Darktide")
 
     def mode(self):
         if not self.lib.patched:
