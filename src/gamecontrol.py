@@ -155,7 +155,7 @@ class GameControl:
             return self.hint("Darktide is not running")
         if not self.confirm(
             "Stop Darktide",
-            "Close the game now? Anything it has not saved yet, such as a mission in progress, is lost.",
+            "Close the game now, as its window's close button does? Anything it has not saved yet, such as a mission in progress, is lost.",
             "Stop game",
             "danger",
         ):

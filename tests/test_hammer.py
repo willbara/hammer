@@ -2670,6 +2670,43 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.game_state, "")
         self.assertEqual(self.activity()[0], ("Game", "The launcher closed without starting Darktide"))
 
+    def test_stop_asks_the_window_to_close_first(self):
+        """The window's close request lets Darktide shut down and finish its log. A signal does not."""
+        import signal
+
+        processes = [("11", ["Z:\\game\\Darktide.exe", "--x"]), ("12", ["other"])]
+        with (
+            patch("desktop.processes", return_value=processes),
+            patch("desktop.close_windows", return_value=1) as close,
+            patch("os.kill") as kill,
+        ):
+            self.assertEqual(desktop.stop_game(), 1)
+        close.assert_called_once_with([11])
+        kill.assert_not_called()
+        with (
+            patch("desktop.processes", return_value=processes),
+            patch("desktop.close_windows", return_value=0),
+            patch("os.kill") as kill,
+        ):
+            self.assertEqual(desktop.stop_game(), 1)
+        kill.assert_called_once_with(11, signal.SIGTERM)
+        with (
+            patch("desktop.processes", return_value=processes),
+            patch("desktop.close_windows") as close,
+            patch("os.kill") as kill,
+        ):
+            self.assertEqual(desktop.stop_game(force=True), 1)
+        close.assert_not_called()
+        kill.assert_called_once_with(11, signal.SIGKILL)
+
+    def test_close_windows_without_a_display(self):
+        self.assertEqual(desktop.close_windows([]), 0)
+        with patch.dict(os.environ):
+            os.environ.pop("DISPLAY", None)
+            self.assertEqual(desktop.close_windows([1]), 0)
+        with patch.dict(os.environ, {"DISPLAY": ":0"}), patch("ctypes.CDLL", side_effect=OSError):
+            self.assertEqual(desktop.close_windows([1]), 0)
+
     def test_game_restarting_itself_is_not_a_close(self):
         """Darktide starts a second copy of itself and the first one ends. A real launch showed it."""
         w = self.window()

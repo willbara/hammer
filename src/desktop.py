@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Launch host applications without exposing them to the AppImage's bundled Qt."""
 
+import ctypes
 import os
 import re
 import signal
@@ -102,16 +103,99 @@ def is_game(args):
     )
 
 
-def stop_game(force=False):
-    """Ask Darktide to close, or end it at once. Returns how many processes were signalled."""
-    count = 0
-    for pid, args in processes():
-        if is_game(args):
-            try:
-                os.kill(int(pid), signal.SIGKILL if force else signal.SIGTERM)
-                count += 1
-            except (ProcessLookupError, PermissionError):
+def close_windows(pids):
+    """Ask the windows of these processes to close, as their close button does. Returns how many were asked.
+
+    Darktide runs as an X11 window, and Wine turns this request into the game's normal shutdown. That one
+    writes the rest of the console log and leaves it ending with "[Log end]". A signal ends the game at once.
+    """
+    if not pids or not os.getenv("DISPLAY"):
+        return 0
+    try:
+        x = ctypes.CDLL("libX11.so.6")
+    except OSError:
+        return 0
+    ulong, ptr, c_int = ctypes.c_ulong, ctypes.c_void_p, ctypes.c_int
+    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ptr, [ctypes.c_char_p]
+    x.XInternAtom.restype, x.XInternAtom.argtypes = ulong, [ptr, ctypes.c_char_p, c_int]
+    x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ulong, [ptr]
+    x.XGetWindowProperty.argtypes = [ptr, ulong, ulong, ctypes.c_long, ctypes.c_long, c_int, ulong]
+    x.XGetWindowProperty.argtypes += [ctypes.POINTER(ulong), ctypes.POINTER(c_int)]
+    x.XGetWindowProperty.argtypes += [ctypes.POINTER(ulong), ctypes.POINTER(ulong), ctypes.POINTER(ptr)]
+    x.XSendEvent.argtypes = [ptr, ulong, c_int, ctypes.c_long, ptr]
+    x.XFree.argtypes = [ptr]
+    x.XSync.argtypes = [ptr, c_int]
+    x.XCloseDisplay.argtypes = [ptr]
+    handler = ctypes.CFUNCTYPE(c_int, ptr, ptr)
+    x.XSetErrorHandler.restype, x.XSetErrorHandler.argtypes = ptr, [handler]
+    ignore = handler(lambda display, event: 0)  # Xlib ends the program on an error otherwise.
+    display = x.XOpenDisplay(None)
+    if not display:
+        return 0
+    previous = x.XSetErrorHandler(ignore)
+    atom = lambda name: x.XInternAtom(display, name, 0)
+
+    def values(window, name, kind):
+        found, form, count, rest, data = ulong(), c_int(), ulong(), ulong(), ptr()
+        got = x.XGetWindowProperty(
+            display,
+            window,
+            atom(name),
+            0,
+            4096,
+            0,
+            kind,
+            *map(ctypes.byref, (found, form, count, rest, data)),
+        )
+        if got != 0 or not data.value:
+            return []
+        try:
+            return list((ulong * count.value).from_address(data.value)) if form.value == 32 else []
+        finally:
+            x.XFree(data)
+
+    class Message(ctypes.Structure):  # An XClientMessageEvent inside the 192 bytes of an XEvent.
+        _fields_ = [
+            ("type", c_int),
+            ("serial", ulong),
+            ("send_event", c_int),
+            ("display", ptr),
+            ("window", ulong),
+            ("message_type", ulong),
+            ("format", c_int),
+            ("data", ctypes.c_long * 5),
+            ("padding", ctypes.c_long * 12),
+        ]
+
+    asked = 0
+    try:
+        for window in values(x.XDefaultRootWindow(display), b"_NET_CLIENT_LIST", 33):  # XA_WINDOW
+            if not set(values(window, b"_NET_WM_PID", 6)) & set(pids):  # XA_CARDINAL
                 continue
+            if atom(b"WM_DELETE_WINDOW") not in values(window, b"WM_PROTOCOLS", 4):  # XA_ATOM
+                continue
+            message = Message(type=33, window=window, message_type=atom(b"WM_PROTOCOLS"), format=32)
+            message.data[0] = atom(b"WM_DELETE_WINDOW")
+            asked += bool(x.XSendEvent(display, window, 0, 0, ctypes.byref(message)))
+        x.XSync(display, 0)
+    finally:
+        x.XSetErrorHandler(ctypes.cast(previous, handler) if previous else handler())
+        x.XCloseDisplay(display)
+    return asked
+
+
+def stop_game(force=False):
+    """Ask Darktide to close, or end it at once. Returns how many processes were asked."""
+    pids = [int(pid) for pid, args in processes() if is_game(args)]
+    if not force and close_windows(pids):
+        return len(pids)
+    count = 0
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+            count += 1
+        except (ProcessLookupError, PermissionError):
+            continue
     return count
 
 
