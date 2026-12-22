@@ -1,6 +1,6 @@
 [project]
 name = "hammer"
-version = "1.17.0"
+version = "1.18.0"
 description = "A Linux mod manager for Warhammer 40,000: Darktide on Steam and Proton"
 readme = "README.md"
 license = "GPL-3.0-or-later"
