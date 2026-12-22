@@ -334,7 +334,8 @@ def changes(session, sessions, activity=()):
     start, end = (s.when.strftime("%Y-%m-%d %H:%M") for s in (good, session))
     for day, clock, kind, text in activity:
         if kind == "Mods" and start <= f"{day} {clock}" <= end and text.startswith(("Updated", "Installed")):
-            lines.append(text)
+            # The log keeps the parts of an entry apart with dots; a clue reads as one sentence.
+            lines.append(re.sub(r" +· +", ", ", text))
     return added, lines[:5]
 
 
@@ -443,11 +444,12 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
     # What mods did, and what was new
     for n, ago, message in crash.nearby if crash.kind in ("engine", "script", "frozen") else ():
         n = known(n)
-        clues.append(Clue("clock", f"{title(n)} was active {ago} seconds before", message[:300], n))
+        ago = f"{ago} second{'s' * (ago != 1)}"
+        clues.append(Clue("clock", f"{title(n)} was active {ago} before", message[:300], n))
         # It counts for more when that mod also uses the part of the engine that failed.
         if n in users or not possible:
             extra = f" It also uses the {area} that failed." if crash.context and n in users else ""
-            possible = (title(n), f"{title(n)} was active {ago} seconds before the crash.{extra}", n)
+            possible = (title(n), f"{title(n)} was active {ago} before the crash.{extra}", n)
     if not possible and len(users) == 1:
         n = users[0]
         possible = (title(n), f"It is the only mod that uses the {area} that failed.", n)

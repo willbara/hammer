@@ -16,6 +16,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+import desktop
 import steamlaunch
 from app import PAGES, Hammer
 from nexus_downloads import Approvals
@@ -27,6 +28,8 @@ if live and not os.getenv("HAMMER_SANDBOX"):
 # A Steam config next to the test copy keeps the previews away from the real one.
 if (Path(home).parent / "localconfig.vdf").is_file():
     steamlaunch.config_file = lambda: Path(home).parent / "localconfig.vdf"
+# A game running on this computer would show in every picture. Only the "running" one shows it.
+desktop.game_session = lambda: ("", 0)
 app = QApplication([])
 app.setStyle("Fusion")
 win = Hammer()
@@ -42,6 +45,9 @@ def save(name):
     win.grab().save(str(ROOT / "docs/screenshots" / (name + ".png")))
 
 
+# Browse would start fetching Trending, and its progress bar would show on the next pages. The Trending
+# picture below loads it on purpose.
+win.open_browse = lambda: None
 for page, _ in PAGES:
     win.go(page)
     save(page.lower().replace(" ", "-"))
@@ -139,7 +145,6 @@ save("small-actions")
 win.close_inspector()
 win.resize(1280, 800)
 win.small = False
-win.lib.config["thumbnails"] = True
 win.go("Browse")
 win.load_feed("Trending")
 

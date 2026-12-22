@@ -746,10 +746,13 @@ class Card(QPushButton):
         left = x
         metrics = QFontMetrics(small)
         # The version matters more than the category: a long version shortens the category, so both keep their place.
-        tag = min(metrics.horizontalAdvance(self.tag) + 34, room - (metrics.horizontalAdvance(v) if v else 0))
-        if self.tag and tag >= 60:
+        natural = metrics.horizontalAdvance(self.tag) + 34
+        free = room - (metrics.horizontalAdvance(v) + 4 if v else 0)
+        if self.tag and (natural <= free or free >= 68):
+            tag = min(natural, free)
             icon("tag", MUTED).paint(p, x, h - 30, 14, 14)
-            text(left + 20, h - 35, tag - 34, 24, self.tag, 12, MUTED, 400)
+            # A little spare width, so a name that fits is never shortened by rounding.
+            text(left + 20, h - 35, tag - 34 + (8 if natural <= free else 0), 24, self.tag, 12, MUTED, 400)
             left, room = left + tag, room - tag
         if v:
             text(left, h - 35, room, 24, v, 12, "#dedee2", 400)
