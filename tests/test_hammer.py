@@ -3361,6 +3361,8 @@ class Fixture(unittest.TestCase):
         w.lib.meta["M55"].update(version="2", file_id=56)
         saved = {m[0]: m for m in profilecode.from_snapshot(w.lib, w.profile_path("Old"))}
         self.assertEqual(saved["M55"][2:], ("1", True, 0))
+        long = [("M55", 5, "1" * 80, True, 55)]
+        self.assertEqual(profilecode.decode(profilecode.encode("Long", long))[1], long)
 
     def test_overlap_follows_edited_scripts(self):
         for n in ("First", "Third"):

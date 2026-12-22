@@ -62,7 +62,7 @@ def decode(code):
             and all(type(x) is int and 0 <= x < 10**10 for x in (entry[1], entry[3], entry[4]))
             and entry[3] in (0, 1)
             and isinstance(entry[2], str)
-            and len(entry[2]) <= 60
+            and len(entry[2]) <= 80  # As long as library.version_text allows.
         ):
             raise ValueError("This profile code is damaged.")
         seen.add(entry[0])
