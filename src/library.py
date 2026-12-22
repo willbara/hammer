@@ -9,7 +9,7 @@ from bisect import bisect_left
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 
 import journal
@@ -103,23 +103,23 @@ def valid(name):
 def folder_digest(folder):
     """Identify installed content independently of timestamps and Git housekeeping."""
     digest = sha256()
+    files, folders = [], [("", str(folder))]
     try:
-        for path in sorted(folder.rglob("*")):
-            relative = path.relative_to(folder)
-            if relative.parts[0] == ".git":
-                continue
-            if path.is_symlink():
-                return None
-            if path.is_dir():
-                continue
-            if not path.is_file():
-                return None
+        for inside, path in folders:
+            for entry in os.scandir(path):
+                if not inside and entry.name == ".git":
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    folders.append((inside + entry.name + "/", entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    files.append((inside + entry.name, entry.path))
+                else:
+                    return None  # A link or something else that is not a plain file.
+        # Folder by folder, as paths sort. Saved digests depend on this order.
+        for relative, path in sorted(files, key=lambda f: f[0].split("/")):
             digest.update(os.fsencode(relative) + b"\0")
-            content = sha256()
-            with path.open("rb") as stream:
-                while chunk := stream.read(256 * 1024):
-                    content.update(chunk)
-            digest.update(content.digest())
+            with open(path, "rb") as stream:
+                digest.update(file_digest(stream, "sha256").digest())
     except OSError:
         return None
     return digest.hexdigest()
@@ -303,7 +303,13 @@ class Issue:
 
 @lru_cache(4)
 def contains_patch(path, modified, size, inode):
-    return PATCH.encode() in path.read_bytes()
+    name, tail = PATCH.encode(), b""
+    with path.open("rb", buffering=0) as f:
+        while part := f.read(1024 * 1024):
+            if name in tail + part:
+                return True
+            tail = part[-len(name) :]
+    return False
 
 
 class Library:
@@ -670,18 +676,17 @@ class Library:
 
         def modified(path):
             try:
-                return path.stat().st_mtime_ns
+                return os.stat(path).st_mtime_ns
             except OSError:
                 return 0
 
+        mods = str(self.mods)
         try:
-            names = sorted(p.name for p in self.mods.iterdir() if p.is_dir() and not p.name.startswith("."))
+            names = sorted(e.name for e in os.scandir(mods) if e.is_dir() and not e.name.startswith("."))
             order = self.orderfile.read_bytes() if self.orderfile.exists() else None
         except OSError:
             return None
-        return order, [
-            (n, modified(self.mods / n / (n + ".mod")), modified(self.mods / n / "info.json")) for n in names
-        ]
+        return order, [(n, modified(f"{mods}/{n}/{n}.mod"), modified(f"{mods}/{n}/info.json")) for n in names]
 
     def changed_outside(self):
         return self.ready and self.disk_state() != self.seen_state

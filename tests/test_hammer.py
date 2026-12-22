@@ -3546,6 +3546,44 @@ class Fixture(unittest.TestCase):
                 self.assertEqual(restart()[0].crash.mods, ("First", "Third"))
             self.assertEqual(read.call_count, 5)
 
+    def test_folder_digest_matches_saved_ones(self):
+        """Digests from earlier versions are in metadata.json, so the order of the files must stay the same."""
+        from hashlib import sha256
+
+        folder = self.root / "digest"
+        for name in (
+            "b.lua",
+            "a/z.lua",
+            "a-b.lua",
+            "a.lua",
+            "a/b/c.lua",
+            "B.lua",
+            "é.lua",
+            ".x/y",
+            "a/.git/in",
+        ):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(name)
+        expected = sha256()
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+            relative = str(path.relative_to(folder))
+            expected.update(relative.encode() + b"\0" + sha256(relative.encode()).digest())
+        (folder / ".git").mkdir()
+        (folder / ".git/HEAD").write_text("ignored")
+        self.assertEqual(library.folder_digest(folder), expected.hexdigest())
+        (folder / "a/link").symlink_to(folder / "b.lua")
+        self.assertIsNone(library.folder_digest(folder))
+        self.assertIsNone(library.folder_digest(folder / "missing"))
+
+    def test_patch_is_found_anywhere_in_the_database(self):
+        name, part = library.PATCH.encode(), 1024 * 1024
+        path = self.root / "database"
+        for before in (0, part - len(name), part - 5, part - 1, part, 2 * part + 7):
+            path.write_bytes(b"x" * before + name + b"x" * 50)
+            self.assertTrue(library.contains_patch(path, before, 0, 0), before)
+        path.write_bytes(b"x" * part + name[:-1])
+        self.assertFalse(library.contains_patch(path, -1, 0, 0))
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")
