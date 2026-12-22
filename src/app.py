@@ -42,6 +42,7 @@ from library import (
     Library,
     declared_version,
     dump,
+    folder_digest,
     read,
     release_order,
     version_text,
@@ -1458,7 +1459,8 @@ class Hammer(
                 if record := known.get(n):
                     entry = self.lib.meta.setdefault(n, {})
                     entry.pop("version_source", None)
-                    entry.update(record)
+                    # The version holds for these files. After an update by hand, the mod's own one counts.
+                    entry.update(record, version_digest=folder_digest(self.lib.mods / n))
             if known:
                 dump(self.lib.root / "metadata.json", self.lib.meta)
         archives = [p for p in used if p.suffix.lower() != ".txt"]

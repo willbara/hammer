@@ -3466,6 +3466,20 @@ class Fixture(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "(?s)empty.zip.*empty.zip"):
                 w.install([empty, empty])
 
+    def test_manual_update_replaces_the_recorded_version(self):
+        w = self.window()
+        w.api_key, w.premium = "demo", True
+        with (
+            self.fake_download({}),
+            patch("online.api", side_effect=ValueError("Unavailable")),
+            patch.object(w, "review_install", return_value=True),
+        ):
+            w.batch(self.nexus_items((5, 55)))
+            self.wait_request(w)
+        self.assertEqual(Library(self.cfg).version("M55"), "1")
+        (self.mods / "M55/M55.mod").write_text('return {\n version = "3.0",\n}\n')
+        self.assertEqual(Library(self.cfg).version("M55"), "3.0")
+
     def test_profile_code_names_the_installed_file(self):
         import profilecode
 
