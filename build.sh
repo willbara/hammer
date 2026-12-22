@@ -9,7 +9,8 @@ python="${PYTHON:-python3}"
 app="$base/Hammer.AppDir"
 "$python" -m PyInstaller --noconfirm --onedir --name hammer --log-level WARN \
     --workpath "$base/work" --specpath "$base" --distpath "$app/usr" \
-    --paths src --add-data "$PWD/src/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter src/app.py
+    --paths src --add-data "$PWD/src/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter \
+    --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtDBus src/app.py
 mkdir -p "$app/usr/bin" "$app/usr/share/licenses/hammer"
 cp LICENSE "$app/usr/share/licenses/hammer/LICENSE"
 ln -sfn ../hammer/hammer "$app/usr/bin/hammer"
@@ -37,62 +38,79 @@ if [[ -n "${LICENSES:-}" ]]; then
 fi
 if [[ -f README.md ]]; then cp README.md "$app/usr/share/"; fi
 
-# Trim only PyInstaller's staged files. Hammer uses Fusion, Qt Widgets and the desktop portal.
+# Trim only PyInstaller's staged files. Hammer uses Fusion, Qt Widgets and the desktop portal, and Python for
+# every network request.
 libs="$app/usr/hammer/_internal"
 qt="$libs/PySide6/Qt"
 plugins="$qt/plugins"
-# Remember what PyInstaller supplied. ldd alone can hide an accidental removal
-# when the build host happens to provide the same SONAME.
-declare -A staged=()
-while IFS= read -r -d '' library; do
-    staged["${library##*/}"]=1
-done < <(find "$app" -name '*.so*' -print0)
-
-rm -f "$plugins/platformthemes/libqgtk3.so" \
-    "$plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" \
-    "$plugins/imageformats/libqpdf.so"
-rm -rf "$qt/translations" "$plugins/egldeviceintegrations"
+rm -rf "$qt/translations" "$plugins"/{egldeviceintegrations,generic,networkinformation,tls} \
+    "$plugins/wayland-graphics-integration-server"
+rm -f "$plugins/platformthemes/libqgtk3.so" "$plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" \
+    "$plugins"/imageformats/libqpdf.so "$libs"/PySide6/Qt{Network,DBus}.abi3.so
 for plugin in "$plugins"/platforms/*.so; do
     case "${plugin##*/}" in
         libqxcb.so|libqwayland-*.so|libqoffscreen.so) ;;
         *) rm -f "$plugin" ;;
     esac
 done
-# Remove both the Qt libraries and PyInstaller's matching top-level symlinks.
-for dir in "$qt/lib" "$libs"; do
-    rm -f "$dir"/libQt6{Quick*,Qml*,VirtualKeyboard,Pdf,EglFS*,EglFs*}.so*
+
+# Libraries that every Linux desktop has, and that the PySide6 wheel expects there. Copies from the computer
+# that builds would only run on a system at least as new.
+desktop=" libGL.so.1 libEGL.so.1 libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libstdc++.so.6 libgcc_s.so.1 \
+libXau.so.6 libzstd.so.1 libglib-2.0.so.0 libgthread-2.0.so.0 libdbus-1.so.3 libfontconfig.so.1 libfreetype.so.6 libz.so.1 \
+libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 "
+glibc=" libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1 libresolv.so.2 ld-linux-x86-64.so.2 "
+for name in $desktop; do rm -f "$libs/$name" "$qt/lib/$name"; done
+# Qt needs these on X11, and many systems lack some of them. Debian 11 builds run on old and new systems.
+debian="$base/cache/debian"
+mkdir -p "$debian" "$app/usr/share/licenses/hammer"
+while read -r checksum path; do
+    package="$debian/${path##*/}"
+    if ! sha256sum --check --status <<< "$checksum  $package" 2>/dev/null; then
+        curl -fsSL --retry 3 -o "$package" "https://snapshot.debian.org/archive/debian/20240101T000000Z/$path"
+        sha256sum --check --quiet <<< "$checksum  $package"
+    fi
+    unpacked=$(mktemp -d)
+    (cd "$unpacked" && ar x "$package" data.tar.xz && tar -xf data.tar.xz)
+    for library in "$unpacked"/usr/lib/x86_64-linux-gnu/libxcb-*.so.?; do
+        rm -f "$libs/${library##*/}"
+        cp -L "$library" "$libs/"
+    done
+    cp "$unpacked"/usr/share/doc/*/copyright "$app/usr/share/licenses/hammer/$(basename "${path%%_*}").txt"
+    rm -rf "$unpacked"
+done < tools/xcb-packages.txt
+
+# Then drop every library that nothing left here needs, until none is found.
+needs() { LC_ALL=C readelf -d "$1" | awk -F'[][]' '/\(NEEDED\)/ {print $2}'; }
+while :; do
+    needed=" $(find "$app" -type f \( -name '*.so*' -o -name hammer \) | while IFS= read -r file; do needs "$file"; done | sort -u | tr '\n' ' ')"
+    # The program loads libpython by itself, so no file names it.
+    unused=$(find "$libs" -maxdepth 1 -name 'lib*.so*' ! -name 'libpython*'; find "$qt/lib" -name 'lib*.so*')
+    removed=0
+    while IFS= read -r library; do
+        [[ "$needed" == *" ${library##*/} "* ]] || { rm -f "$library"; removed=1; }
+    done <<< "$unused"
+    ((removed)) || break
 done
-# GTK, PDF and their private dependencies. Keep libxml2 for Fontconfig.
-rm -f "$libs"/lib{gtk-3,gdk-3,gdk_pixbuf-2.0,glycin-2,tinysparql-3.0,sqlite3}.so* \
-    "$libs"/lib{cairo,cairo-gobject,pango-1.0,pangocairo-1.0,pangoft2-1.0,pixman-1}.so* \
-    "$libs"/lib{atk-1.0,atk-bridge-2.0,atspi,epoxy,lcms2,cloudproviders,json-glib-1.0}.so* \
-    "$libs"/lib{thai,datrie,fribidi,seccomp,atomic}.so* \
-    "$libs"/libX{composite,cursor,damage,ext,fixes,i,inerama,randr,render}.so*
 
 # Strip the staged ELF files, keeping dynamic exports. --strip-unneeded leaves
 # libpython's static relocation tables and the symbols they reference.
 find "$app" -type f -name '*.so*' -exec strip --strip-all -- {} +
-declare -A bundled=()
-while IFS= read -r -d '' library; do
-    bundled["${library##*/}"]=1
-done < <(find "$app" -name '*.so*' -print0)
-while IFS= read -r -d '' library; do
-    needed=$(LC_ALL=C readelf -d "$library" | awk -F'[][]' '/\(NEEDED\)/ {print $2}')
-    while IFS= read -r name; do
-        case "$name" in
-            ""|libc.so.6|libm.so.6|libGL.so.1|libEGL.so.1|libX11.so.6|libxcb.so.1) continue ;;
-        esac
-        if [[ -z ${bundled[$name]:-} && ( -n ${staged[$name]:-} || ${library##*/} == libfontconfig.so.* ) ]]; then
+while IFS= read -r library; do
+    for name in $(needs "$library"); do
+        if [[ "$desktop$glibc" != *" $name "* && ! -e "$libs/$name" && ! -e "$qt/lib/$name" ]] &&
+            [[ -z $(find "$libs" -name "$name" -print -quit) ]]; then
             printf '%s needs %s, missing from the AppDir\n' "$library" "$name" >&2
             exit 1
         fi
-    done <<< "$needed"
-    if ! deps=$(LC_ALL=C LD_LIBRARY_PATH="$libs:$qt/lib" ldd "$library" 2>&1) ||
-        [[ "$deps" == *"not found"* ]]; then
-        printf 'Unresolved dependencies in %s\n%s\n' "$library" "$deps" >&2
+    done
+    # The PySide6 wheel runs from glibc 2.28 on. Nothing from this computer may raise that.
+    newer=$(LC_ALL=C objdump -p "$library" | grep -oE 'GLIBC_(2\.[0-9]+|ABI_\w+)' | sort -uV | tail -1 || true)
+    if [[ $(printf '%s\nGLIBC_2.28\n' "$newer" | sort -V | tail -1) != GLIBC_2.28 ]]; then
+        printf '%s needs %s\n' "$library" "$newer" >&2
         exit 1
     fi
-done < <(find "$app" -name '*.so*' -print0)
+done < <(find "$app" -type f -name '*.so*')
 
 export ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1
 "${APPIMAGETOOL:-appimagetool}" --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$base/Hammer-x86_64.AppImage"

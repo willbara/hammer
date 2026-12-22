@@ -103,7 +103,7 @@ For an isolated manual test, set `HAMMER_HOME` to a temporary directory **and** 
 
 ### Build the AppImage
 
-The packaged build uses Python 3.12, PySide6 6.8.3, PyInstaller 6.17, appimagetool and an x86-64 type 2 runtime. The [build script](../build.sh) uses `strip`, `readelf` and `ldd` to trim the package and check its shared libraries.
+The packaged build uses Python 3.12, PySide6 6.8.3, PyInstaller 6.17, appimagetool and an x86-64 type 2 runtime. The [build script](../build.sh) uses `strip`, `readelf` and `objdump` to trim the package and check its shared libraries. Common desktop libraries come from the system, so the package does not depend on how new the build computer is. The first build downloads a few small X11 libraries from Debian and needs `curl`, `ar` and `tar`.
 
 ```sh
 PYTHON=/path/to/venv/bin/python \

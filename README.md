@@ -18,7 +18,7 @@
 
 ## Quick start
 
-Hammer runs on **x86-64 Linux** and needs `libarchive.so.13`. Run these commands from the folder containing the AppImage.
+Hammer runs on **x86-64 Linux** with glibc 2.28 or newer, including SteamOS, and needs `libarchive.so.13`. Run these commands from the folder containing the AppImage.
 
 ```sh
 chmod +x Hammer-x86_64.AppImage
