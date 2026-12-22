@@ -1450,7 +1450,7 @@ class Hammer(
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
         )
         self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))
-        self.finish_code()
+        self.finish_code(set(plan.mods))
 
     def clear_archives(self, paths):
         """Move installed archives out of the download folder. They can be recovered from the trash."""

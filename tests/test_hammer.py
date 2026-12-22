@@ -353,7 +353,9 @@ class Fixture(unittest.TestCase):
         self.assertEqual(Library(self.cfg).enabled, {"Third"})
         fetch.assert_called_once_with([("Gone", 9, 5)])
         self.assertEqual(w.pending_code[0], "Friends")
-        w.finish_code()
+        w.finish_code({"Unrelated"})
+        self.assertTrue(w.pending_code)
+        w.finish_code({"Gone"})
         self.assertIsNone(w.pending_code)
         self.assertIn(
             "Backups: Created profile Friends from a code · 3 mods",
@@ -3324,6 +3326,27 @@ class Fixture(unittest.TestCase):
             w.recheck()
             self.assertIsNone(w.job)
             request.assert_not_called()
+
+    def test_unrelated_install_leaves_an_imported_profile_alone(self):
+        import profilecode
+
+        w = self.window()
+        code = profilecode.encode("Friends", [("Third", 0, "1.0", True, 0), ("Gone", 9, "", True, 5)])
+        archive = self.root / "new.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("New/New.mod", "return {}")
+        QTimer.singleShot(50, lambda: w.steps[-1].accept())
+        with patch.object(w, "download_code"):
+            w.import_code(code)
+        w.toggle(["First"], True)
+        w.apply()
+        with patch.object(w, "review_install", return_value=True):
+            w.install([archive])
+        self.assertEqual(w.lib.enabled, {"First", "Third", "New"})
+        self.slow_request(w)
+        w.cancel_job()
+        self.wait_request(w)
+        self.assertIsNone(w.pending_code)
 
     def test_version_sentences(self):
         say = self.window().version_status

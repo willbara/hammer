@@ -204,6 +204,7 @@ class Online(Account):
             if self.closing:
                 return QApplication.quit()
             if job.cancelled:
+                self.pending_code = None
                 if getattr(self, "pending_feed", ""):
                     self.show_loading("")
                 self.notify("Cancelled the Nexus request", "Nexus")

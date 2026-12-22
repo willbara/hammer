@@ -142,7 +142,7 @@ class ProfileShare:
         self.apply_code(name, mods)
         self.log("Backups", f"Created profile {name} from a code   ·   {len(mods)} mods")
         if missing:
-            self.pending_code = (name, mods, time.monotonic())
+            self.pending_code = (name, mods, time.monotonic(), {n for n, *_ in missing})
             self.download_code(missing)
 
     def free_profile_name(self, name):
@@ -189,11 +189,11 @@ class ProfileShare:
             return
         self.work(run, done, lambda error: (setattr(self, "pending_code", None), self.fail(error)))
 
-    def finish_code(self):
-        """After the downloads of a code, put them in place too."""
-        if not self.pending_code:
+    def finish_code(self, installed):
+        """After the downloads of a code, put them in place too. Installing any other mod changes nothing."""
+        if not self.pending_code or not installed & self.pending_code[3]:
             return
-        name, mods, began = self.pending_code
+        name, mods, began, _ = self.pending_code
         self.pending_code = None
         if time.monotonic() - began < PATIENCE and self.lib.config.get("profile") == name:
             self.apply_code(name, mods)

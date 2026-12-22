@@ -209,6 +209,7 @@ class Approvals:
         self.refresh()
         try:
             if not self.sheet.exec():
+                self.ui.pending_code = None
                 return
         finally:
             self.timer.stop()
