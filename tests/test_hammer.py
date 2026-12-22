@@ -3215,6 +3215,32 @@ class Fixture(unittest.TestCase):
         check("status")
         self.assertEqual(w.status.text(), "Saved load order   ·   2 enabled")
 
+    def test_script_crash_with_an_engine_error_is_explained(self):
+        """The engine names the system that failed for crashes inside scripts as well."""
+        game = (
+            "\n<<Lua Stack>>  [0] =[C]: in function create_particles\n"
+            "  [1] @scripts/extension_systems/fx.lua:5: in function update\n<</Lua Stack>>"
+        )
+        mods = {"First": "World.create_particles(world, fx)"}
+        session, found = self.investigated(self.ENGINE_CRASH + game, mods=mods)
+        self.assertEqual((session.crash.kind, found.mod), ("script", "First"))
+        self.assertIn("also uses the particle system", found.text)
+        quiet = self.ENGINE_CRASH.replace("[MOD][First][INFO] Theme: Inferno", "")
+        found = self.investigated(quiet + game, mods=mods)[1]
+        self.assertIn("only mod that uses the particle system", found.text)
+
+    def test_crash_in_a_mod_does_not_stop_hammer_from_opening(self):
+        path = self.log(self.ENGINE_CRASH + "\n" + self.MOD_CRASH.split("\n", 1)[1])
+        (self.mods / "First/a.lua").write_text("World.create_particles(world, fx)")
+        config = json.loads((self.cfg / "settings.json").read_text())
+        config["settings_path"] = str(path.parent.parent / "user_settings.config")
+        dump(self.cfg / "settings.json", config)
+        crashes.cached.cache_clear()
+        with patch("evidence.system_lines", return_value=[]):
+            w = self.window()
+            self.assertEqual(w.crash.kind, "mod")
+            self.assertTrue(w.banners.isVisible())
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")

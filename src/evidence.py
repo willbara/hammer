@@ -426,10 +426,8 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
             )
     exact, hooks, users = code_clues(crash, on)
     system_name = re.match(r"\w+", crash.context)
+    area = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", system_name[0]).casefold() if system_name else crash.context
     if crash.context and crash.kind == "engine":
-        area = (
-            re.sub(r"(?<=[a-z])(?=[A-Z])", " ", system_name[0]).casefold() if system_name else crash.context
-        )
         by = f" Mods that use it: {names(title(n) for n in users)}." if users and len(users) <= 6 else ""
         clues.append(Clue("layers", f"The {area} was working", crash.context + "." + by))
     for n, resource in exact:
