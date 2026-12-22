@@ -1,18 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read Darktide's console logs: how each session ended, and everything the log says about a crash."""
 
+import json
 import re
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+
+from library import VERSION
 
 CORE = ("base", "dmf")
 START_LIMIT = 256 * 1024
 READ_LIMIT = 3 * 1024 * 1024
 RECENT = 30  # Seconds before a crash in which a reported mod error counts.
 NEARBY = 15  # Seconds before a crash in which other mod messages count.
+KEEP = 60  # Sessions remembered between starts.
 
 FILE = re.compile(r'mods/([^/"\]]+)/([^\s":]+):(\d+)')
 CHUNK = re.compile(r'\[string "[./]*mods/([^/"]+)')
@@ -86,6 +91,17 @@ def seconds(parts):
     return h * 3600 + m * 60 + s
 
 
+def mod_lines(text, mark="[MOD]["):
+    """The lines mods wrote that contain a mark. Finding the mark first is many times faster than trying the
+    pattern on every line of the log."""
+    at = text.find(mark)
+    while at >= 0:
+        if found := MOD_LINE.match(text, text.rfind("\n", 0, at) + 1):
+            yield found
+        end = found.end() if found else text.find("\n", at)
+        at = text.find(mark, end) if end >= 0 else -1
+
+
 def template(message):
     """A message without its numbers, so a status line that repeats is recognised."""
     return re.sub(r"-?[\d.]+", "#", message)
@@ -97,12 +113,14 @@ def recent_messages(text):
     if not times:
         return (), ()
     end = seconds(times[-1])
-    lines = [m.groups() for m in MOD_LINE.finditer(text)]
-    repeats = Counter((x[3], template(x[5])) for x in lines)
+    lines = [m.groups() for m in mod_lines(text)]
+    recent = [(x, ago) for x in lines if (ago := (end - seconds(x[:3])) % 86400) <= RECENT]
+    # Only messages near the end are compared, so the rest of a long log needs no templates.
+    near = {x[3] for x, ago in recent if ago <= NEARBY and x[4] != "ERROR"}
+    repeats = Counter((x[3], template(x[5])) for x in lines if x[3] in near)
     errors, nearby = {}, {}
-    for h, m, s, name, level, message in lines:
-        ago = (end - seconds((h, m, s))) % 86400
-        if name.casefold() in CORE or ago > RECENT or message.startswith(ROUTINE):
+    for (_, _, _, name, level, message), ago in recent:
+        if name.casefold() in CORE or message.startswith(ROUTINE):
             continue
         if level == "ERROR":
             errors.pop(name, None)
@@ -131,9 +149,10 @@ def read_crash(text, session, log, when):
     if start < 0 or start < dump - 60000:  # Missing, or from an earlier error.
         start = dump
     before, after = text[:start], text[start:]
-    earlier = re.findall(r"<<Lua Error>>(.*?)<</Lua Error>>", before, re.DOTALL)
     error = (
-        block(after, "Script Error") or block(after, "Lua Error") or (earlier[-1].strip() if earlier else "")
+        block(after, "Script Error")
+        or block(after, "Lua Error")
+        or block(before[max(0, before.rfind("<<Lua Error>>")) :], "Lua Error")
     )
     stack = tuple(s.strip() for s in block(after, "Lua Stack").splitlines() if s.strip())
     mods, where = [], ""
@@ -199,14 +218,14 @@ def read_crash(text, session, log, when):
 def read_session(text, name, log, when):
     values = dict(PROPERTY.findall(text))
     times = CLOCK.findall(text[:20000])[:1] + CLOCK.findall(text[-60000:])[-1:]
-    states = STATE.findall(text)
+    state = STATE.match(text, max(0, text.rfind("Entering Game State ")))
     crash = read_crash(text, name, log, when)
     closed = values.get("shutdown") == "true" or "[Log end]" in text[-400:]
     if not crash and not closed and times:
         errors, nearby = recent_messages(text)
         crash = Crash(name, log, when, "frozen", errors=errors, nearby=nearby)
     found, last = Counter(), {}
-    for m in MOD_LINE.finditer(text):
+    for m in mod_lines(text, "][ERROR]"):
         if m[5] == "ERROR" and m[6].strip() not in ("", "nil") and m[4].casefold() not in CORE:
             found[m[4]] += 1
             last[m[4]] = m[6].strip()
@@ -218,7 +237,7 @@ def read_session(text, name, log, when):
         closed=closed and not crash,
         version=values.get("game_version", ""),
         mission=values.get("mission", ""),
-        state=states[-1] if states else "",
+        state=state[1] if state else "",
         card=values.get("GPU", ""),
         driver=values.get("GPU Driver", ""),
         loaded=frozenset(k[4:] for k, v in values.items() if k.startswith("Mod:") and v == "true")
@@ -228,8 +247,63 @@ def read_session(text, name, log, when):
     )
 
 
+# Sessions as plain values, by log file, time and size. A finished log never changes, so it is read only once.
+stored = {}
+on_disk = []
+
+
+def pack(item):
+    values = {**vars(item), "log": str(item.log), "when": item.when.isoformat()}
+    if isinstance(item, Session):
+        values.update(loaded=sorted(item.loaded), crash=item.crash and pack(item.crash))
+    return values
+
+
+def unpack(kind, values):
+    def tuples(value):
+        return tuple(map(tuples, value)) if isinstance(value, list) else value
+
+    values = {name: tuples(value) for name, value in values.items()}
+    values.update(log=Path(values["log"]), when=datetime.fromisoformat(values["when"]))
+    if kind is Session:
+        values.update(
+            loaded=frozenset(values["loaded"]), crash=values["crash"] and unpack(Crash, values["crash"])
+        )
+    return kind(**values)
+
+
+def recall(file):
+    """Load the sessions an earlier start read. Another version may read logs differently, so it starts over."""
+    with suppress(OSError, ValueError, TypeError, KeyError):
+        saved = json.loads(file.read_text("utf-8"))
+        if saved["version"] == VERSION:
+            stored.update(saved["sessions"])
+            on_disk[:] = sorted(saved["sessions"], reverse=True)
+
+
+def remember(file):
+    """Save newly read sessions, newest first. Losing this file only costs the time to read the logs again."""
+    keys = sorted(stored, reverse=True)[:KEEP]
+    if keys != on_disk:
+        on_disk[:] = keys
+        with suppress(OSError):
+            file.write_text(
+                json.dumps({"version": VERSION, "sessions": {k: stored[k] for k in keys}}), "utf-8"
+            )
+
+
 @lru_cache(256)
 def cached(path, modified, size):
+    key = f"{path} {modified} {size}"
+    with suppress(TypeError, ValueError, KeyError, AttributeError):
+        if key in stored:
+            return unpack(Session, stored[key])
+    found = read_log(path, modified, size)
+    stored[key] = pack(found)
+    return found
+
+
+def read_log(path, modified, size):
     with path.open("rb") as f:
         text = f.read(START_LIMIT) if size > READ_LIMIT + START_LIMIT else b""
         if text:

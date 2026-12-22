@@ -20,6 +20,7 @@ class CrashPage:
     def init_crashes(self):
         self.crash = None
         self.cases = {}
+        crashes.recall(self.lib.root / "sessions.json")
         self.all_crashes = False
 
     def dismissed(self):
@@ -52,7 +53,9 @@ class CrashPage:
             self.show_banner()
 
     def sessions(self):
-        return crashes.sessions(self.lib.settings.parent, live=self.game_state == "running")
+        found = crashes.sessions(self.lib.settings.parent, live=self.game_state == "running")
+        crashes.remember(self.lib.root / "sessions.json")
+        return found
 
     def case(self, crash):
         """The session of a crash and what Hammer makes of it."""

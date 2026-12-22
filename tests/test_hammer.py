@@ -3518,6 +3518,34 @@ class Fixture(unittest.TestCase):
         w.reload()
         self.assertEqual(w.overlaps(), [])
 
+    def test_finished_logs_are_read_once(self):
+        path = self.log(self.MOD_CRASH)
+        config = json.loads((self.cfg / "settings.json").read_text())
+        config["settings_path"] = str(path.parent.parent / "user_settings.config")
+        dump(self.cfg / "settings.json", config)
+        saved = self.cfg / "sessions.json"
+
+        def restart():
+            crashes.cached.cache_clear()
+            crashes.stored.clear()
+            crashes.on_disk.clear()
+            return self.window().sessions()
+
+        first = restart()
+        self.assertEqual(first[0].crash.mods, ("First", "Third"))
+        with patch("crashes.read_log", side_effect=AssertionError("Read again")):
+            self.assertEqual(restart(), first)
+        # A changed log, another version of Hammer and a damaged file all mean reading again.
+        path.write_text(path.read_text() + "more\n")
+        with patch("crashes.read_log", wraps=crashes.read_log) as read:
+            restart()
+            saved.write_text(saved.read_text().replace(library.VERSION, "0.1"))
+            restart()
+            for text in ("{", "[]", json.dumps({"version": library.VERSION})):
+                saved.write_text(text)
+                self.assertEqual(restart()[0].crash.mods, ("First", "Third"))
+            self.assertEqual(read.call_count, 5)
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")
