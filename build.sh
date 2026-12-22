@@ -10,7 +10,7 @@ app="$base/Hammer.AppDir"
 "$python" -m PyInstaller --noconfirm --onedir --name hammer --log-level WARN \
     --workpath "$base/work" --specpath "$base" --distpath "$app/usr" \
     --paths src --add-data "$PWD/src/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter \
-    --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtDBus src/app.py
+    --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtDBus --optimize 2 src/app.py
 mkdir -p "$app/usr/bin" "$app/usr/share/licenses/hammer"
 cp LICENSE "$app/usr/share/licenses/hammer/LICENSE"
 ln -sfn ../hammer/hammer "$app/usr/bin/hammer"
@@ -46,7 +46,7 @@ plugins="$qt/plugins"
 rm -rf "$qt/translations" "$plugins"/{egldeviceintegrations,generic,networkinformation,tls} \
     "$plugins/wayland-graphics-integration-server"
 rm -f "$plugins/platformthemes/libqgtk3.so" "$plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" \
-    "$plugins"/imageformats/libqpdf.so "$libs"/PySide6/Qt{Network,DBus}.abi3.so
+    "$plugins"/imageformats/libq{pdf,tiff,tga,wbmp,icns,ico}.so "$libs"/PySide6/Qt{Network,DBus}.abi3.so
 for plugin in "$plugins"/platforms/*.so; do
     case "${plugin##*/}" in
         libqxcb.so|libqwayland-*.so|libqoffscreen.so) ;;
@@ -96,6 +96,7 @@ done
 # Strip the staged ELF files, keeping dynamic exports. --strip-unneeded leaves
 # libpython's static relocation tables and the symbols they reference.
 find "$app" -type f -name '*.so*' -exec strip --strip-all -- {} +
+"$python" tools/trim_icu.py "$qt"/lib/libicudata.so.*
 while IFS= read -r library; do
     for name in $(needs "$library"); do
         if [[ "$desktop$glibc" != *" $name "* && ! -e "$libs/$name" && ! -e "$qt/lib/$name" ]] &&
@@ -113,7 +114,8 @@ while IFS= read -r library; do
 done < <(find "$app" -type f -name '*.so*')
 
 export ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1
-"${APPIMAGETOOL:-appimagetool}" --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$base/Hammer-x86_64.AppImage"
+"${APPIMAGETOOL:-appimagetool}" --comp zstd --mksquashfs-opt -Xcompression-level --mksquashfs-opt 22 \
+    --runtime-file "${RUNTIME:?Set RUNTIME to an AppImage type 2 runtime}" "$app" "$base/Hammer-x86_64.AppImage"
 mkdir -p dist
 mv -f "$base/Hammer-x86_64.AppImage" dist/Hammer-x86_64.AppImage
 (cd dist && sha256sum Hammer-x86_64.AppImage > SHA256SUMS)
