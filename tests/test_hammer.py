@@ -26,6 +26,7 @@ import crashes
 import design
 import desktop
 import evidence
+import library
 import manifest
 import options
 import prefs
@@ -3197,6 +3198,12 @@ class Fixture(unittest.TestCase):
         w.notify("Saved load order   ·   2 enabled")
         check("status")
         self.assertEqual(w.status.text(), "Saved load order   ·   2 enabled")
+
+    def test_version_is_the_same_everywhere(self):
+        import tomllib
+
+        project = tomllib.loads((SRC.parent / "pyproject.toml").read_text())["project"]
+        self.assertEqual(project["version"], library.VERSION)
 
     def test_script_crash_with_an_engine_error_is_explained(self):
         """The engine names the system that failed for crashes inside scripts as well."""
