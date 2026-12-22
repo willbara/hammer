@@ -374,61 +374,62 @@ class Online(Account):
             return Approvals(self, items).run()
         tmp = tempfile.TemporaryDirectory()
         titles = [info.get("name") or self.lib.title(n) for n, _, _, _, info in items]
-        extras = {"changes": {}, "requires": {}}
+
+        def fetch(j, progress):
+            """One file as (path, source). The source says what the file is, for the installation."""
+            n, mid, fid, params, info = items[j]
+            path = archives.get(fid)
+            if path is None:
+                path = Path(tmp.name) / f"{int(fid)}.archive"
+                if not info:
+                    info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
+                count = f" ({j + 1} of {len(items)})" if len(items) > 1 else ""
+                download(
+                    self.api_key,
+                    mid,
+                    fid,
+                    params,
+                    path,
+                    lambda s: progress(f"Downloading {titles[j]}{count}   ·   {s}"),
+                )
+            size = info.get("size_in_bytes")
+            if not path.is_file() or path.is_symlink() or (size and path.stat().st_size != int(size)):
+                raise ValueError(
+                    f"The archive for {n} is incomplete or does not match the selected Nexus file."
+                )
+            progress(f"Reading the release notes for {titles[j]}")
+            source = {
+                "name": n,
+                "changes": self.release_notes(n, mid, info, fid not in archives),
+                "requires": [],
+            }
+            try:
+                source["requires"] = public.requirements(public.details(mid))
+            except (ValueError, OSError, KeyError):
+                pass  # The install can continue without this hint.
+            source["record"] = record = {
+                "version": info.get("version", ""),
+                "timestamp": info.get("uploaded_timestamp", 0),
+                "url": NEXUS + str(mid),
+                "file_id": int(fid),
+            }
+            if fid not in archives and not self.lib.info(n).get("nexus_picture_url"):
+                try:
+                    details = api(self.api_key, GAME + f"{int(mid)}.json")
+                    record.update(
+                        nexus_picture_url=details.get("picture_url") or "",
+                        name=details.get("name") or n,
+                        author=details.get("author") or "",
+                    )
+                except (ValueError, OSError):
+                    pass
+            return path, source
 
         def run(progress):
-            paths = []
-            versions = {}
-            for j, (n, mid, fid, params, info) in enumerate(items):
-                path = archives.get(fid)
-                if path is None:
-                    path = Path(tmp.name) / f"{j}.archive"
-                    if not info:
-                        info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
-                    try:
-                        count = f" ({j + 1} of {len(items)})" if len(items) > 1 else ""
-                        download(
-                            self.api_key,
-                            mid,
-                            fid,
-                            params,
-                            path,
-                            lambda s, t=titles[j], c=count: progress(f"Downloading {t}{c}   ·   {s}"),
-                        )
-                    except ApprovalRequired as error:
-                        return error
-                size = info.get("size_in_bytes")
-                if not path.is_file() or path.is_symlink() or (size and path.stat().st_size != int(size)):
-                    raise ValueError(
-                        f"The archive for {n} is incomplete or does not match the selected Nexus file."
-                    )
-                paths.append(path)
-                progress(f"Reading the release notes for {titles[j]}")
-                notes = self.release_notes(n, mid, info, fid not in archives)
-                if notes:
-                    extras["changes"][n] = notes
-                try:
-                    extras["requires"][n] = public.requirements(public.details(mid))
-                except (ValueError, OSError, KeyError):
-                    pass  # The install can continue without this hint.
-                item = {
-                    "version": info.get("version", ""),
-                    "timestamp": info.get("uploaded_timestamp", 0),
-                    "url": NEXUS + str(mid),
-                    "file_id": int(fid),
-                }
-                if fid not in archives and not self.lib.info(n).get("nexus_picture_url"):
-                    try:
-                        details = api(self.api_key, GAME + f"{int(mid)}.json")
-                        item.update(
-                            nexus_picture_url=details.get("picture_url") or "",
-                            name=details.get("name") or n,
-                            author=details.get("author") or "",
-                        )
-                    except (ValueError, OSError):
-                        pass
-                versions[n] = item
-            return paths, versions
+            try:
+                return [fetch(j, progress) for j in range(len(items))]
+            except ApprovalRequired as error:
+                return error
 
         def done(result):
             if isinstance(result, ApprovalRequired):
@@ -436,7 +437,7 @@ class Online(Account):
                 return Approvals(
                     self, [(n, m, f, {}, info) for n, m, f, params, info in items], str(result)
                 ).run()
-            for title, (_, _, fid, _, _), path in zip(titles, items, result[0]):
+            for title, (_, _, fid, _, _), (path, _) in zip(titles, items, result):
                 size = f"   ·   {path.stat().st_size / 1048576:.1f} MB"
                 if fid in archives:
                     self.log("Nexus", f"Found the download for {title}   ·   {path.name}")
@@ -444,7 +445,7 @@ class Online(Account):
                     self.log("Nexus", "Downloaded " + title + size)
             self.alert("notify_downloads", "Downloads are ready", "Review the installation in Hammer.")
             try:
-                self.install(*result, extras)
+                self.install([path for path, _ in result], [source for _, source in result])
             finally:
                 tmp.cleanup()
 

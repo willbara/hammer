@@ -3343,6 +3343,27 @@ class Fixture(unittest.TestCase):
 
         return patch("online.download", side_effect=download)
 
+    def test_files_from_one_page_keep_their_records(self):
+        w = self.window()
+        w.api_key, w.premium = "demo", True
+        needs = [(77, "Assets", "")]
+        with (
+            self.fake_download({}),
+            patch("online.api", side_effect=ValueError("Unavailable")),
+            patch("public.details", return_value={}),
+            patch("public.requirements", return_value=needs),
+            patch.object(w, "review_install", return_value=True),
+            patch.object(w, "offer_requirements") as offer,
+        ):
+            w.batch(self.nexus_items((1, 1), (2, 2), (2, 4)))
+            self.wait_request(w)
+            # New mods are not known by their folder before they are unpacked.
+            offer.assert_called_once_with({"M1", "M2", "M4"}, {"M1": needs, "M2": needs, "M4": needs})
+        self.assertEqual(
+            {n: (w.lib.info(n)["url"], w.lib.meta[n]["file_id"]) for n in ("M1", "M2", "M4")},
+            {"M1": (NEXUS + "1", 1), "M2": (NEXUS + "2", 2), "M4": (NEXUS + "2", 4)},
+        )
+
     def test_profile_code_names_the_installed_file(self):
         import profilecode
 

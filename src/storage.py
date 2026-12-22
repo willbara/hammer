@@ -368,6 +368,16 @@ class Plan:
         if len(self.mods) + len(self.files) + bool(self.sorting) == before:
             raise ValueError("No Darktide .mod manifests, loader files or sort order files found.")
 
+    def merge(self, other):
+        """Add everything from another plan, or nothing when both contain the same mod."""
+        mine = {n.casefold() for n in self.mods}
+        for n in other.mods:
+            if n.casefold() in mine:
+                raise ValueError("Duplicate mod: " + n)
+        self.mods.update(other.mods)
+        self.files.update(other.files)
+        self.sorting = other.sorting or self.sorting
+
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
         if self.sorting:
             lib.set_sort_file(read(self.sorting), self.sorting.name)

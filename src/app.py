@@ -1288,7 +1288,7 @@ class Hammer(
         else:
             self.install([Path(u.toLocalFile()) for u in urls if u.isLocalFile()])
 
-    def review_install(self, plan, versions=None, extras=None):
+    def review_install(self, plan, versions=None, changes=None, requires=None):
         dlg, layout = self.dialog("Review installation", 630)
         layout.addWidget(
             label(
@@ -1324,7 +1324,6 @@ class Hammer(
                 rows[n] = item
             else:
                 item.setIcon(icon("layers", d.ACCENT))
-        changes = (extras or {}).get("changes") or {}
         if changes:
             caption = label("", "muted")
             notes = QPlainTextEdit()
@@ -1342,7 +1341,7 @@ class Hammer(
             items.currentItemChanged.connect(show_changes)
             first = next((i for i in range(items.count()) if items.item(i).data(Qt.UserRole) in changes), 0)
             items.setCurrentRow(first)
-        missing = self.missing_requirements(set(plan.mods), (extras or {}).get("requires"))
+        missing = self.missing_requirements(set(plan.mods), requires)
         if missing := [name for folder, (name, *_) in missing.items() if folder not in plan.mods]:
             hint = label("Also needed and not installed: " + ", ".join(missing), "", True)
             hint.setStyleSheet("color:" + d.ACCENT)
@@ -1378,41 +1377,47 @@ class Hammer(
         older = release_order(new) < release_order(old)
         return f"{old}   →   {new}" + ("   (older than yours)" if older else "")
 
-    def install(self, paths, versions=None, extras=None):
+    def read_archive(self, path, dest, source):
+        """What one archive, folder or sort order file contains, as (plan, mod folder the source describes)."""
+        part = storage.Plan()
+        if path.is_file() and path.suffix.lower() == ".txt":
+            part.use_sort(path)
+            return part, ""
+        if path.is_file():
+            storage.extract(path, dest)
+            path = dest
+        part.add(path)
+        expected = source["name"] if source else ""
+        if part.mods and expected in self.lib.folders and expected not in part.mods:
+            raise ValueError(
+                f"The archive for {expected} contains a different mod. Review its files on Nexus."
+            )
+        if len(part.mods) == 1:
+            return part, next(iter(part.mods))
+        return part, expected if expected in part.mods else ""
+
+    def install(self, paths, sources=None):
+        """Review and install archives, folders and sort order files.
+
+        sources describes each path that came from Nexus: the mod's name, the record to keep, its changes and
+        its requirements."""
         if not paths:
             return
         with tempfile.TemporaryDirectory() as tmp:
             plan = storage.Plan()
-            mapped = {}
-            for i, path in enumerate(paths):
-                previous = set(plan.mods)
-                if path.is_file() and path.suffix.lower() == ".txt":
-                    plan.use_sort(path)
-                    continue
-                archive = path if path.is_file() else None
-                if archive:
-                    dest = Path(tmp) / str(i)
-                    storage.extract(path, dest)
-                    path = dest
-                plan.add(path)
-                added = set(plan.mods) - previous
-                if not versions and archive and len(added) == 1:
-                    name = next(iter(added))
-                    if record := self.lib.archive_version(name, archive):
-                        mapped[name] = record
-                if versions and len(paths) == len(versions):
-                    expected = list(versions)[i]
-                    if added and expected in self.lib.folders and expected not in added:
-                        return self.fail(
-                            f"The archive for {expected} contains a different mod. Review its files on Nexus."
-                        )
-                    if len(added) == 1:
-                        mapped[next(iter(added))] = versions[expected]
-            known = {**(versions or {}), **mapped}
-            if versions and len(versions) == 1 and len(plan.mods) == 1:
-                known = {next(iter(plan.mods)): next(iter(versions.values()))}
+            known, changes, requires = {}, {}, {}
+            for i, (path, source) in enumerate(zip(paths, sources or [None] * len(paths), strict=True)):
+                part, name = self.read_archive(path, Path(tmp) / str(i), source)
+                plan.merge(part)
+                if source and name:
+                    known[name] = source["record"]
+                    requires[name] = source["requires"]
+                    if source["changes"]:
+                        changes[name] = source["changes"]
+                elif name and path.is_file() and (record := self.lib.archive_version(name, path)):
+                    known[name] = record
             offered = set(plan.mods)
-            activate = self.review_install(plan, known, extras)
+            activate = self.review_install(plan, known, changes, requires)
             if activate is None:
                 return
             if not self.clean() or not self.game_closed():
@@ -1425,16 +1430,12 @@ class Hammer(
             plan.install(self.lib, activate=activate)
             for line in lines:
                 self.log("Mods", line)
-            if versions or mapped:
-                versions = versions or {}
-                for n in plan.mods:
-                    record = versions.get(n) or mapped.get(n)
-                    if not record and len(versions) == 1 and len(plan.mods) == 1:
-                        record = next(iter(versions.values()))
-                    if record:
-                        entry = self.lib.meta.setdefault(n, {})
-                        entry.pop("version_source", None)
-                        entry.update(record)
+            for n in plan.mods:
+                if record := known.get(n):
+                    entry = self.lib.meta.setdefault(n, {})
+                    entry.pop("version_source", None)
+                    entry.update(record)
+            if known:
                 dump(self.lib.root / "metadata.json", self.lib.meta)
         archives = [p for p in paths if p.suffix.lower() != ".txt"]
         cleared = self.clear_archives(archives) if archives and offered == set(plan.mods) else 0
@@ -1449,7 +1450,7 @@ class Hammer(
             ]
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
         )
-        self.offer_requirements(set(plan.mods), (extras or {}).get("requires"))
+        self.offer_requirements(set(plan.mods), requires)
         self.finish_code(set(plan.mods))
 
     def clear_archives(self, paths):
