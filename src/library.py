@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 from bisect import bisect_left
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
@@ -308,8 +309,9 @@ def contains_patch(path, modified, size, inode):
 class Library:
     def __init__(self, root=ROOT, game=None):
         self.root = Path(root)
-        self.config = load(self.root / "settings.json")
-        self.meta = load(self.root / "metadata.json")
+        self.errors = []
+        self.config = self.own("settings.json")
+        self.meta = self.own("metadata.json")
         self.latest = load(self.root / "updates.json")
         self.game = Path(game or self.config.get("game") or detect() or self.root / "unconfigured")
         self.mods = self.game / "mods"
@@ -319,16 +321,32 @@ class Library:
             or self.game.parent.parent
             / "compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/user_settings.config"
         )
-        self.errors = []
-        self.rules = load(self.root / RULES)
-        try:
-            validate_rules(self.rules)
-        except (TypeError, ValueError) as e:
-            self.errors.append(f"{RULES} • {e}")
-            self.rules = {}
+        self.rules = self.own(RULES, validate_rules)
         self.versions = load(self.root / "imported-versions.json")
         self.sort_list = sort_names(read(self.root / SORT_FILE))
         self.scan()
+
+    def own(self, name, check=None):
+        """One of the files that only Hammer writes. A damaged one is set aside, because the next save would
+        replace it and everything in it."""
+        path = self.root / name
+        try:
+            data = json.loads(path.read_text("utf-8-sig", errors="replace"))
+            if not isinstance(data, dict):
+                raise TypeError("Expected a JSON object")
+            if check:
+                check(data)
+            return data
+        except FileNotFoundError:
+            return {}
+        except (OSError, TypeError, ValueError):
+            text = name + " could not be read."
+            with suppress(OSError):
+                kept = path.rename(path.with_name(f"{path.stem} damaged {stamp()}{path.suffix}"))
+                text += " Kept as " + kept.name
+            self.errors.append(text)
+            self.log("Problems", text)
+            return {}
 
     def remember(self):
         self.adopt_legacy()

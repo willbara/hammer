@@ -277,7 +277,9 @@ class Hammer(
     def reload(self):
         if not self.clean():
             return
+        errors = self.lib.errors
         self.lib = Library(self.lib.root)
+        self.lib.errors[:0] = errors  # Shown until dismissed.
         self.lib.listener = self.logged
         self.cases.clear()
         self.lib.remember()

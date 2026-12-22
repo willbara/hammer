@@ -3261,6 +3261,32 @@ class Fixture(unittest.TestCase):
         with zipfile.ZipFile(w.profile_path("Default")) as z:
             self.assertIn("mods/Extra/Extra.mod", z.namelist())
 
+    def test_damaged_data_files_are_kept(self):
+        broken = {
+            "metadata.json": '{"First": {"notes": "mine"},}',
+            "settings.json": f'{{"game": "{self.game}", "profile": "Hard",}}',
+            RULES: '{"obsolete_mods": "First"}',
+        }
+        for name, text in broken.items():
+            (self.cfg / name).write_text(text)
+        with patch("library.detect", return_value=str(self.game)):
+            w = self.window()
+            w.favorite("Second")
+            w.lib.save_rules([])
+            self.assertEqual(len(w.lib.errors), 3)
+            w.reload()  # The files are fine by now, but nobody has dismissed the notice.
+        self.assertEqual(len(w.lib.errors), 3)
+        for name, text in broken.items():
+            stem, suffix = name.split(".")
+            kept = list(self.cfg.glob(f"{stem} damaged *.{suffix}"))
+            self.assertEqual([p.read_text() for p in kept], [text])
+        self.app.processEvents()
+        self.assertTrue(w.banners.isVisible())
+        w.dismiss_errors()
+        self.assertFalse(w.lib.errors or w.banners.isVisible())
+        (self.cfg / "metadata.json").unlink()
+        self.assertEqual(Library(self.cfg).errors, [])
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")

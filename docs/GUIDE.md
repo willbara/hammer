@@ -81,7 +81,7 @@ Ignoring an issue suppresses its launch warning. Restore it from **Issues → Ig
 
 Search [Settings](screenshots/settings.png) for any preference. [Appearance](screenshots/appearance.png) covers colours, scale and card size. If you keep Hammer in the system tray, select **Quit** from its tray menu to exit.
 
-Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/share/Hammer`. Open it from **Settings → Locations**. Exporting preferences excludes folder paths, login details, profiles and window size.
+Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/share/Hammer`. Open it from **Settings → Locations**. If one of its own files is damaged, Hammer keeps it beside the new one with `damaged` in its name, so you can repair it. Exporting preferences excludes folder paths, login details, profiles and window size.
 
 ## Keyboard shortcuts
 

@@ -219,7 +219,17 @@ class Health:
         self.banners.hide()
         if self.page == "Issues":
             return
-        if self.finder:
+        if self.lib.errors:
+            self.banner(
+                "issues",
+                "Damaged file",
+                self.lib.errors[0],
+                [
+                    btn("", self.dismiss_errors, "close", "flat", "Dismiss"),
+                    btn("Open folder", lambda: self.open_dir(self.lib.root), "", "primary"),
+                ],
+            )
+        elif self.finder:
             found = self.finder.phase in ("found", "unclear")
             text = "Ready with a result" if found else f"Test {self.finder.step} of about {self.finder.steps}"
             self.banner(
@@ -254,6 +264,10 @@ class Health:
                 "Mods can't load without it",
                 [btn("Install", lambda: self.get_files(missing, CORE[missing][1]), "download", "primary")],
             )
+
+    def dismiss_errors(self):
+        self.lib.errors.clear()
+        self.show_banner()
 
     def missing_core(self):
         """The first required component that is not installed, once the game folder is known."""
