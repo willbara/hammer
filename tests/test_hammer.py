@@ -2470,7 +2470,7 @@ class Fixture(unittest.TestCase):
                     marks = [x for x in panel.findChildren(QLabel) if not x.pixmap().isNull()]
                     self.assertTrue(marks, [x.text() for x in panel.findChildren(QLabel)])
 
-    def test_card_sizes_black_theme_and_motion(self):
+    def test_card_sizes_and_black_theme(self):
         w = self.window()
         w.resize(1280, 800)
         columns = []
@@ -2487,9 +2487,6 @@ class Fixture(unittest.TestCase):
         w.config("black", False)
         w.redraw()
         self.assertNotIn("background:#000000", self.app.styleSheet())
-        w.config("calm", True)
-        w.details("First")
-        self.assertEqual(w.motion.state(), w.motion.State.Stopped)
 
     def test_scale_applies_without_leaking(self):
         dump(self.cfg / "settings.json", {"scale": 150})

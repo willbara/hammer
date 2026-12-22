@@ -136,6 +136,7 @@ def theme(accent, black=False):
     QPushButton:disabled {color:#727278;background:#17171a;}
     QPushButton#primary {background:@;color:&;border-color:@;font-weight:650;}
     QPushButton#primary:hover {background:^;}
+    QPushButton#primary:focus {border-color:#ffffff;}
     QPushButton#primary:disabled {background:#1d1d20;color:#77777d;border-color:#303034;}
     QPushButton#danger {color:#ff9485;}
     QPushButton#danger:disabled {color:#7d5953;}

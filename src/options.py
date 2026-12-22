@@ -27,7 +27,6 @@ PREFS = {
     "black": (False, SWITCH),
     "cards": ("Medium", ("Small", "Medium", "Large")),
     "scale": (100, SCALES),
-    "calm": (False, SWITCH),
     "layout": ("grid", ("grid", "list")),
     "collapsed": (False, SWITCH),
     "sort": (SORTS[0], SORTS),

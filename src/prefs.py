@@ -347,7 +347,6 @@ class Preferences:
             "scale",
             extra=[btn("Restart now", self.restart, "refresh", "primary")] if pending else [],
         )
-        self.pref_toggle("calm", "Reduce motion", "Open side panels without sliding them in.", "calm")
 
     def backup_limits(self):
         """How many automatic backups to keep, and how much space they can use."""

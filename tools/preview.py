@@ -38,7 +38,7 @@ win.lib.config["layout"] = "grid"
 
 
 def save(name):
-    QTest.qWait(210 if win.inspecting else 50)
+    QTest.qWait(50)
     win.grab().save(str(ROOT / "docs/screenshots" / (name + ".png")))
 
 

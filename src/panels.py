@@ -4,7 +4,7 @@
 import re
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QEasingCurve, QEventLoop, QPoint, QPropertyAnimation, Qt, QTimer
+from PySide6.QtCore import QDir, QEventLoop, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -261,9 +261,6 @@ class Panels:
         self.inspector.setAttribute(Qt.WA_StyledBackground)
         self.inspector.hide()
         self.inspector_layout = box(QVBoxLayout, self.inspector, space=0)
-        self.motion = QPropertyAnimation(self.inspector, b"pos", self)
-        self.motion.setDuration(160)
-        self.motion.setEasingCurve(QEasingCurve.OutCubic)
 
     def dialog(self, title, width=520):
         step = Sheet(self, title, width)
@@ -505,11 +502,11 @@ class Panels:
         elif hasattr(self, "header_text"):
             self.fit_library()
 
-    def place_inspector(self, animate=False):
+    def place_inspector(self):
+        """Show the side panel at once, beside the cards or over the page."""
         if not self.inspecting:
             return
         width = max(346, min(408, int(self.width() * 0.298)))
-        self.motion.stop()
         inline = self.page in ("Installed", "Browse") and not self.selecting
         docked = self.workspace_layout.indexOf(self.inspector) >= 0
         if inline and not docked:
@@ -522,17 +519,11 @@ class Panels:
         self.inspector.show()
         self.inspector.raise_()
         self.workspace_layout.activate()
-        end = QPoint(self.workspace.width() - width, 0)
         if not inline:
-            self.inspector.setGeometry(end.x(), 0, width, self.workspace.height())
-        if animate and not self.lib.pref("calm"):
-            self.motion.setStartValue(QPoint(self.workspace.width(), 0))
-            self.motion.setEndValue(end)
-            self.motion.start()
+            self.inspector.setGeometry(self.workspace.width() - width, 0, width, self.workspace.height())
 
     def close_inspector(self):
         if self.inspecting:
-            self.motion.stop()
             self.inspecting = None
             self.inspector.hide()
             self.workspace_layout.removeWidget(self.inspector)
@@ -712,7 +703,7 @@ class Panels:
                 add(files, "Restore from backup", "backup", lambda: self.single_restore(n), True)
                 add(files, "Remove mod", "trash", lambda: self.remove([n]))
             body.addStretch()
-        self.place_inspector(first)
+        self.place_inspector()
         if self.page == "Installed":
             for c in self.cards:
                 c.update()
