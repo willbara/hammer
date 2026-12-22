@@ -231,9 +231,9 @@ class Pages:
             return
         self.pack_profile(self.profile_path(self.lib.config.get("profile", "Default")))
         storage.restore(self.lib, path)
+        # Before anything else can fail. Under the old name, the next sync would replace the wrong profile.
+        self.config("profile", path.stem)
         self.load_mod_settings(path)
-        self.lib.config["profile"] = path.stem
-        self.lib.save()
         self.show_page()
         self.notify("Switched to profile " + path.stem, "Backups")
 

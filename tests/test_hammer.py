@@ -3241,6 +3241,26 @@ class Fixture(unittest.TestCase):
             self.assertEqual(w.crash.kind, "mod")
             self.assertTrue(w.banners.isVisible())
 
+    def test_failed_switch_keeps_the_profiles_apart(self):
+        config = self.root / "user_settings.config"
+        w = self.window()
+        w.lib.settings = config
+        config.write_bytes(b'mods_settings = {\n\tx = "1"\n}\n')
+        other = w.profile_path("Other")
+        w.pack_profile(other)
+        extra = self.archive({"Extra/Extra.mod": "return {}"})
+        plan = storage.Plan()
+        plan.add(extra)
+        plan.install(w.lib)
+        config.write_bytes(b'name = "\xff"\n')
+        with patch.object(w, "confirm", return_value=True):
+            with self.assertRaises(UnicodeDecodeError):
+                w.switch(other)
+            self.assertEqual(Library(self.cfg).config["profile"], "Other")
+            w.sync_profile()
+        with zipfile.ZipFile(w.profile_path("Default")) as z:
+            self.assertIn("mods/Extra/Extra.mod", z.namelist())
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")
