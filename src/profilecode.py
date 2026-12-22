@@ -72,8 +72,9 @@ def decode(code):
 
 
 def mod_entry(lib, n, enabled, version):
-    item = lib.meta.get(n, {})
-    return n, nxid(lib.info(n).get("url")) or 0, version, enabled, item.get("file_id") or 0
+    # A saved profile can hold another version than the installed one, and that came from another file.
+    fid = lib.meta.get(n, {}).get("file_id") if version == lib.version(n) else 0
+    return n, nxid(lib.info(n).get("url")) or 0, version, enabled, fid or 0
 
 
 def from_library(lib):

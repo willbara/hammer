@@ -415,6 +415,7 @@ class Online(Account):
                     "version": info.get("version", ""),
                     "timestamp": info.get("uploaded_timestamp", 0),
                     "url": NEXUS + str(mid),
+                    "file_id": int(fid),
                 }
                 if fid not in archives and not self.lib.info(n).get("nexus_picture_url"):
                     try:

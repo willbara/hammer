@@ -22,7 +22,7 @@ ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
 ORDER = "mod_load_order.txt"
 CORE = {"base": ("Darktide Mod Loader", 19), "dmf": ("Darktide Mod Framework", 8)}
 SYSTEM = set(CORE)
-VERSION_FIELDS = ("version", "timestamp", "version_digest", "version_source")
+VERSION_FIELDS = ("version", "timestamp", "version_digest", "version_source", "file_id")
 RULES = "rules.json"
 SORT_FILE = "sort_order.txt"
 # Files Hammer 1.14 and earlier copied from Servo-Modquisitor. Read once by Library.adopt_legacy.
@@ -493,6 +493,7 @@ class Library:
             "version": version,
             "version_source": "Nexus filename and size",
             "timestamp": item.get("uploaded_timestamp", 0),
+            "file_id": item["file_id"],
         }
 
     def keep_version(self, n):

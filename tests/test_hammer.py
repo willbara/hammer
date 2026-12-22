@@ -3329,6 +3329,39 @@ class Fixture(unittest.TestCase):
         self.wait_request(w)
         self.assertIsNone(w.pending_code)
 
+    def nexus_items(self, *files):
+        """Items for a batch as (mod page, file), each with a mod folder named after its file."""
+        return [(f"Nexus {mid}", mid, fid, {}, {"name": f"File {fid}", "version": "1"}) for mid, fid in files]
+
+    def fake_download(self, broken):
+        def download(key, mid, fid, params, path, progress):
+            path.write_bytes(b"part")
+            if fid in broken:
+                raise broken[fid]
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(f"M{fid}/M{fid}.mod", "return {}")
+
+        return patch("online.download", side_effect=download)
+
+    def test_profile_code_names_the_installed_file(self):
+        import profilecode
+
+        w = self.window()
+        w.api_key, w.premium = "demo", True
+        with (
+            self.fake_download({}),
+            patch("online.api", side_effect=ValueError("Unavailable")),
+            patch.object(w, "review_install", return_value=True),
+        ):
+            w.batch(self.nexus_items((5, 55)))
+            self.wait_request(w)
+        mods = {m[0]: m for m in profilecode.from_library(w.lib)}
+        self.assertEqual(mods["M55"], ("M55", 5, "1", True, 55))
+        storage.pack(w.lib, w.profile_path("Old"))
+        w.lib.meta["M55"].update(version="2", file_id=56)
+        saved = {m[0]: m for m in profilecode.from_snapshot(w.lib, w.profile_path("Old"))}
+        self.assertEqual(saved["M55"][2:], ("1", True, 0))
+
     def test_overlap_follows_edited_scripts(self):
         for n in ("First", "Third"):
             (self.mods / n / "scripts").mkdir()
