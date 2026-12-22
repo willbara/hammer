@@ -336,6 +336,12 @@ class Health:
                 result.setdefault(b, []).append(a)
         return result
 
+    def finder_busy(self):
+        """Profiles save which mods are on, and a running search has turned some of them off."""
+        if self.finder:
+            self.fail("Finish or stop the problem finder in Issues first. It has turned some mods off.")
+        return bool(self.finder)
+
     def start_finder(self):
         if self.finder:
             return self.go("Issues")

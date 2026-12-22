@@ -202,13 +202,13 @@ class Pages:
             return path
 
     def create_profile(self):
-        if self.clean() and (p := self.name_dialog("Save a copy")):
+        if not self.finder_busy() and self.clean() and (p := self.name_dialog("Save a copy")):
             self.pack_profile(p)
             self.redraw()
             self.notify("Saved profile " + p.stem, "Backups")
 
     def sync_profile(self):
-        if not self.clean():
+        if self.finder_busy() or not self.clean():
             return
         p = self.profile_path(self.lib.config.get("profile", "Default"))
         if p.exists() and not self.confirm(
@@ -222,6 +222,8 @@ class Pages:
     def switch(self, path):
         if self.job:
             return self.fail("Finish the current download before switching profiles.")
+        if self.finder_busy():
+            return
         if not self.clean() or not self.confirm(
             "Switch profile",
             f"Save the active setup and replace managed mods with {path.stem}? Only switch to trusted profiles.",

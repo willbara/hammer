@@ -51,7 +51,7 @@ Collections install into the active setup. Switch to a separate profile first if
 
 ## Profiles
 
-The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** saves the outgoing setup and makes a backup before loading the selected profile. **Sync** updates the saved copy of your active profile. **Reset to last sync** restores it.
+The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** saves the outgoing setup and makes a backup before loading the selected profile. **Sync** updates the saved copy of your active profile. **Reset to last sync** restores it. Finish or stop the problem finder before you save or change profiles.
 
 By default, each profile keeps its own mod options. Graphics settings, other game settings and Hammer notes are shared.
 

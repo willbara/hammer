@@ -80,6 +80,8 @@ class ProfileShare:
         )
 
     def import_code(self, code=None):
+        if self.finder_busy():
+            return
         if code is None:
             code, ok = self.ask_text("Import profile code", "Paste a Hammer profile code")
             if not ok:

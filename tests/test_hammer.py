@@ -3287,6 +3287,24 @@ class Fixture(unittest.TestCase):
         (self.cfg / "metadata.json").unlink()
         self.assertEqual(Library(self.cfg).errors, [])
 
+    def test_profiles_wait_for_the_problem_finder(self):
+        w = self.window()
+        w.lib.rules = {}
+        other = w.profile_path("Other")
+        w.pack_profile(other)
+        with patch.object(w, "confirm", return_value=True), patch.object(w, "fail") as fail:
+            w.start_finder()
+            testing = w.lib.enabled.copy()
+            for action in (lambda: w.switch(other), w.sync_profile, w.create_profile, w.import_code):
+                fail.reset_mock()
+                action()
+                fail.assert_called_once()
+            self.assertEqual(w.lib.enabled, testing)
+            self.assertFalse(w.profile_path("Default").exists())
+            w.stop_finder()
+            w.switch(other)
+        self.assertEqual(w.lib.config["profile"], "Other")
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")
