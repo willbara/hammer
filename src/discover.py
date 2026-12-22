@@ -184,10 +184,6 @@ class Discover:
             if sum(c.sizeHint().width() + 7 for c in chips) <= room:
                 break
 
-    def clear_online(self):
-        self.forget_results()
-        self.reset_filters()
-
     def search_online(self):
         self.load_feed(self.feed or "Popular")
 

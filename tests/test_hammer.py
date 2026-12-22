@@ -217,8 +217,8 @@ class Fixture(unittest.TestCase):
             {"category_id": 1, "name": "Main", "file_name": "main.zip"},
             {"category_id": 1, "name": "Alternative", "file_name": "alt.zip"},
         ]
-        self.assertIsNone(choose_file(files, ""))
-        self.assertEqual(choose_file(files, "main"), files[0])
+        self.assertIsNone(choose_file(files))
+        self.assertEqual(choose_file(files[:1]), files[0])
         self.assertFalse(
             source({"url": "", "nexus_picture_url": "https://staticdelivery.nexusmods.com/mods/4943/foo.jpg"})
         )
@@ -1940,8 +1940,6 @@ class Fixture(unittest.TestCase):
             self.wait_request(w)
             self.assertIn("createdAt", query.call_args.args[1]["f"])
         self.assertEqual(w.feed, "Popular")
-        w.clear_online()
-        self.assertFalse(w.remote)
         self.assertEqual(
             [public.short(n) for n in (815, 1234, 11000, 1234567)], ["815", "1.2k", "11k", "1.2M"]
         )

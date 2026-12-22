@@ -173,7 +173,7 @@ class ProfileShare:
                     (f for f in files if f.get("file_id") == fid and f.get("category_id") != 7), None
                 )
                 current = ordered_files([f for f in files if f.get("category_id") != 7])
-                chosen = chosen or choose_file(files, "") or (current[0] if current else None)
+                chosen = chosen or choose_file(files) or (current[0] if current else None)
                 if chosen:
                     items.append((n, mid, chosen["file_id"], {}, chosen))
             return items

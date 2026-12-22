@@ -111,16 +111,10 @@ def download(key, mid, fid, params, path, progress):
             progress(f"{total / 1048576:.1f}{suffix}")
 
 
-def choose_file(files, pattern):
+def choose_file(files):
+    """The page's only main file, or None when there are several to choose from."""
     main = [i for i in files if i.get("category_name") == "MAIN" or i.get("category_id") == 1]
-    if len(main) == 1:
-        return main[0]
-    match = [
-        i
-        for i in main
-        if pattern and pattern.casefold() in (i.get("name", "") + " " + i.get("file_name", "")).casefold()
-    ]
-    return match[0] if len(match) == 1 else None
+    return main[0] if len(main) == 1 else None
 
 
 def ordered_files(files):
@@ -558,7 +552,7 @@ class Online(Account):
                 mid = nxid(info["url"])
                 try:
                     files = api(self.api_key, GAME + f"{mid}/files.json")["files"]
-                    f = choose_file(files, info.get("nexus_file_pattern", ""))
+                    f = choose_file(files)
                     if n in CORE and (not f or not f.get("version") or not f.get("file_id")):
                         # Multiple main files may refer to different installers. Show
                         # the advertised version but require an explicit file choice.
