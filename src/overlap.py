@@ -45,9 +45,12 @@ def hooks(folder):
             total += path.stat().st_size
             if total > MAX_TOTAL:
                 break
-            code = COMMENTS.sub("", path.read_text(encoding="utf-8", errors="replace"))
+            code = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        if "mod:hook" not in code:
+            continue  # Most scripts. Removing their comments would take nearly all of the time.
+        code = COMMENTS.sub("", code)
         for m in HOOK.finditer(code):
             target = f"{m[2] or m[3] or m[4] or m[5]}.{m[6]}"
             found[target] = strongest(found.get(target), m[1])

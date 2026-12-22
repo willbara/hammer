@@ -284,6 +284,7 @@ def code_clues(crash, folders):
     # ParticleSystem and similar names say which kind of engine call was running.
     topic = re.match(r"[A-Z][a-z]{4,}", crash.context)
     calls = re.compile(rf"(?i)\b\w*{topic[0]}\w*\s*\(") if topic else None
+    word = topic[0].lower() if topic else ""
     exact, hooks, users = [], [], []
     if not wanted and not steps and not calls:
         return exact, hooks, users
@@ -293,7 +294,10 @@ def code_clues(crash, folders):
             if wanted and not resource:
                 names_used = set(re.findall(r"[\"']([\w./-]+/[\w./-]+)[\"']", text))
                 resource = next((x for x in names_used if resource_hash(x) in wanted), None)
+            # Most scripts mention none of this, and a plain search says so much sooner than a pattern.
             for path, cls, fn in steps if not hooked else ():
+                if cls not in text and path not in text:
+                    continue
                 target = rf"(?:CLASS\.)?[\"']?{cls}[\"']?\s*,\s*[\"']{re.escape(fn)}[\"']"
                 if re.search(rf"hook\w*\(\s*{target}", text):
                     hooked = f"{cls}.{fn}"
@@ -301,7 +305,7 @@ def code_clues(crash, folders):
                     hooked = cls
                 if hooked:
                     break
-            used = used or bool(calls and calls.search(text))
+            used = used or bool(calls and word in text.lower() and calls.search(text))
         if resource:
             exact.append((n, resource))
         elif hooked:
