@@ -244,7 +244,6 @@ class Hammer(
             return event.ignore()
         if self.downloading and not self.confirm("Quit Hammer", "Cancel the active download and quit?"):
             return event.ignore()
-        self.cancel_sso()
         self.thumbs.pool.clear()
         if "--self-test" not in sys.argv:
             self.lib.config["maximized"] = self.isMaximized()

@@ -85,6 +85,6 @@ class BrowserLinks:
         if not self.incoming:
             self.link_timer.stop()
             return
-        if self.steps or self.job or self.socket or getattr(self, "pending_link", None):
+        if self.steps or self.job or getattr(self, "pending_link", None):
             return
         self.handle_link(self.incoming.pop(0))

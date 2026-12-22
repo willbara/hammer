@@ -848,23 +848,6 @@ class Fixture(unittest.TestCase):
         self.assertFalse(w.api_key)
         self.assertIn("Logged out", w.account_btn.toolTip())
 
-    def test_nexus_sso(self):
-        w = self.window()
-        with (
-            patch("account.SSO_APP", "hammer-test"),
-            patch("account.QWebSocket.open"),
-            patch("desktop.open_target", return_value=True) as web,
-            patch("online.api", return_value={"name": "Tester"}),
-        ):
-            w.account()
-            w.start_sso(False)
-            w.socket.textMessageReceived.emit('{"success":true,"data":{"connection_token":"sample"}}')
-            self.assertIn("application=hammer-test", web.call_args.args[1])
-            w.socket.textMessageReceived.emit('{"success":true,"data":{"api_key":"demo"}}')
-            self.wait_request(w)
-            self.assertEqual(w.auth_state, "Logged in")
-            self.assertIsNone(w.socket)
-
     def test_desktop_environment(self):
         import sys
 

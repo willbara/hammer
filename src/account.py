@@ -1,17 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Nexus login UI, validation and optional desktop keyring integration."""
 
-import json
-import os
-import re
 import shutil
 import subprocess
 import time
-import uuid
-from urllib.parse import urlencode
 
-from PySide6.QtCore import QTimer, QUrl
-from PySide6.QtWebSockets import QWebSocket
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
 
 import design as d
@@ -20,8 +14,6 @@ from desktop import host_env, nxm_handler
 from nexus_downloads import downloads_dir
 
 KEYS = "https://www.nexusmods.com/settings/api-keys"
-# Use an application reference issued to Hammer by Nexus, never another client's identity.
-SSO_APP = os.getenv("HAMMER_NEXUS_APP", "").strip()
 KEY_ATTR = ["application", "hammer-darktide"]
 
 
@@ -41,7 +33,6 @@ def keyring(operation, key=None):
 
 class Account:
     premium = None
-    socket = None
     pending_updates = None
     pending_action = None
     login_error = ""
@@ -168,61 +159,6 @@ class Account:
                 0, lambda: self.authenticate(restore=True) if not self.job and not self.closing else None
             )
 
-    def cancel_sso(self):
-        if self.socket:
-            sock = self.socket
-            self.socket = None
-            sock.abort()
-            sock.deleteLater()
-            self.auth_state = "Logged out"
-
-    def start_sso(self, remember):
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", SSO_APP):
-            return self.web(KEYS)
-        self.cancel_sso()
-        self.login_error = ""
-        self.auth_state = "Awaiting login"
-        sock = QWebSocket(parent=self)
-        self.socket = sock
-        request_id = str(uuid.uuid4())
-        timer = QTimer(sock)
-        timer.setSingleShot(True)
-
-        def stop():
-            if self.socket is sock:
-                self.cancel_sso()
-                self.session_error("The Nexus sign-in request ended. Retry or use your personal key.")
-
-        def receive(raw):
-            if self.socket is not sock:
-                return
-            try:
-                result = json.loads(raw)
-                if not result.get("success"):
-                    return stop()
-                data = result["data"]
-                if data.get("api_key"):
-                    self.cancel_sso()
-                    self.authenticate(data["api_key"], remember)
-                elif data.get("connection_token"):
-                    self.web(
-                        "https://www.nexusmods.com/sso?"
-                        + urlencode({"id": request_id, "application": SSO_APP})
-                    )
-            except (ValueError, TypeError, KeyError, AttributeError):
-                stop()
-
-        timer.timeout.connect(stop)
-        timer.start(120000)
-        sock.connected.connect(
-            lambda: sock.sendTextMessage(json.dumps({"id": request_id, "token": None, "protocol": 2}))
-        )
-        sock.textMessageReceived.connect(receive)
-        sock.disconnected.connect(stop)
-        sock.errorOccurred.connect(lambda _: stop())
-        sock.open(QUrl("wss://sso.nexusmods.com"))
-        self.redraw()
-
     def nexus_controls(self):
         self.section("Account")
         if self.pending_action:
@@ -248,13 +184,6 @@ class Account:
             self.panel(
                 "Verifying your Nexus account", "Waiting for Nexus Mods to confirm the login.", [], "refresh"
             )
-        elif self.socket:
-            self.panel(
-                "Finish signing in on Nexus Mods",
-                "After you approve access, Hammer will verify your account.",
-                [btn("Cancel", lambda: (self.cancel_sso(), self.redraw()))],
-                "login",
-            )
         else:
             frame = QWidget()
             frame.setObjectName("panel")
@@ -269,18 +198,6 @@ class Account:
             remember = QCheckBox("Remember me in the system keyring")
             remember.setEnabled(bool(shutil.which("secret-tool")))
             remember.setChecked(remember.isEnabled() and self.lib.config.get("remember_key", False))
-            if SSO_APP:
-                form.addLayout(
-                    row(
-                        btn(
-                            "Log in with Nexus Mods",
-                            lambda: self.start_sso(remember.isChecked()),
-                            "login",
-                            "primary",
-                        ),
-                        None,
-                    )
-                )
             self.key_hint = label(
                 "Sign in on Nexus in your browser. Request or copy your personal API key, then paste it below to verify your account.",
                 "muted",
