@@ -48,7 +48,7 @@ from library import (
 )
 from nexus_downloads import downloads_dir
 
-LOG_PAGE = 150
+LOG_PAGE = 50
 
 
 def entries(text, mod=None):
@@ -1106,13 +1106,17 @@ class Pages:
         chips.addStretch()
         self.head.addLayout(chips)
         self.fill_activity()
+        bar = self.area.verticalScrollBar()
+        bar.valueChanged.connect(
+            lambda value: self.older_activity() if self.log_rest and value > bar.maximum() - 500 else None
+        )
 
     def filter_activity(self, kind):
         self.log_kind, self.log_shown = kind, LOG_PAGE
         self.show_page()
 
     def fill_activity(self):
-        """One block per day, newest first."""
+        """One block per day, newest first. Older entries follow while scrolling."""
         words = self.queries.get("Activity", "").casefold().split()
         found = [
             e
@@ -1124,20 +1128,23 @@ class Pages:
             self.stack.addSpacing(36)
             narrowed = words or self.log_kind
             self.stack.addWidget(label("No matching activity" if narrowed else "No activity yet", "head"))
+        self.log_day = self.log_block = None
+        self.add_activity(found[: self.log_shown], found[self.log_shown :])
+
+    def add_activity(self, entries, rest):
         today = datetime.now().astimezone().date()
         relative = {str(today): "Today", str(today - timedelta(days=1)): "Yesterday"}
-        day = None
-        for date, clock, kind, text in found[: self.log_shown]:
-            if date != day:
-                day = date
+        for date, clock, kind, text in entries:
+            if date != self.log_day:
+                self.log_day = date
                 shown = datetime.fromisoformat(date).strftime(self.lib.pref("date"))
                 self.section(relative.get(date, shown))
                 frame = QWidget()
                 frame.setObjectName("panel")
-                block = box(QVBoxLayout, frame, (16, 5, 16, 5), 0)
+                self.log_block = box(QVBoxLayout, frame, (16, 5, 16, 5), 0)
                 self.stack.addWidget(frame)
             else:
-                block.addWidget(d.line())
+                self.log_block.addWidget(d.line())
             mark = d.glyph(KINDS[kind], d.BAD if kind == "Problems" else d.QUIET, 17)
             mark.setToolTip(kind)
             message = d.rich(*d.split(text.replace("/", "/\u200b")))
@@ -1146,13 +1153,19 @@ class Pages:
             line.addWidget(mark, 0, Qt.AlignTop)
             line.addWidget(message, 1)
             line.addWidget(label(clock, "muted"), 0, Qt.AlignTop)
-            block.addLayout(line)
-        if len(found) > self.log_shown:
-            self.stack.addLayout(row(None, btn("Show older", self.older_activity, "down"), None))
+            self.log_block.addLayout(line)
+        self.log_rest = rest
+        self.log_older = btn("Show older", self.older_activity, "down")
+        self.log_older.setVisible(bool(rest))
+        self.stack.addWidget(self.log_older, 0, Qt.AlignHCenter)
 
     def older_activity(self):
         self.log_shown += LOG_PAGE
-        self.redraw()
+        self.stack.takeAt(self.stack.count() - 1)  # The space that fills the page moves below the new rows.
+        self.stack.removeWidget(self.log_older)
+        self.log_older.deleteLater()
+        self.add_activity(self.log_rest[:LOG_PAGE], self.log_rest[LOG_PAGE:])
+        self.stack.addStretch()
 
     def choose_path(self, key):
         if self.job:

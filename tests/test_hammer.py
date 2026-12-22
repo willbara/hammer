@@ -2940,7 +2940,14 @@ class Fixture(unittest.TestCase):
         self.assertIn("Checked 199 items", texts())
         self.assertNotIn("Installed FpsDoctor", texts())
         self.click(w, "Show older")
+        self.assertIn("Checked 105 items", texts())
+        # Scrolling down brings in the rest.
+        bar = w.area.verticalScrollBar()
+        while w.log_rest:
+            bar.setValue(bar.maximum())
+            self.app.processEvents()
         self.assertIn("Installed FpsDoctor", texts())
+        self.assertEqual(len([x for x in texts() if x.startswith("Checked")]), 200)
         self.click(w, "Game")
         self.assertIn("Launch request sent to Steam", texts())
         self.assertNotIn("Checked 199 items", texts())
