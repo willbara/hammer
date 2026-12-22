@@ -7,6 +7,7 @@ import tempfile
 import time
 from datetime import datetime
 from html import unescape
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
@@ -128,6 +129,15 @@ def ordered_files(files):
     return sorted((f for f in files if f.get("category_name") not in ("ARCHIVED", "REMOVED")), key=rank)
 
 
+def explain(exc):
+    """What went wrong with a request, for people."""
+    if isinstance(exc, HTTPError):
+        return f"The download server returned error {exc.code}. Try again later."
+    if isinstance(exc, (URLError, TimeoutError)):
+        return "Could not reach Nexus Mods. Check your connection and try again."
+    return str(exc) or type(exc).__name__
+
+
 class Job(QThread):
     progress = Signal(str)
 
@@ -148,12 +158,7 @@ class Job(QThread):
         except Cancelled:
             self.cancelled = True
         except Exception as exc:  # noqa: BLE001 - forward worker errors to the main window
-            if isinstance(exc, HTTPError):
-                self.error = f"The download server returned error {exc.code}. Try again later."
-            elif isinstance(exc, (URLError, TimeoutError)):
-                self.error = "Could not reach Nexus Mods. Check your connection and try again."
-            else:
-                self.error = str(exc) or type(exc).__name__
+            self.error = explain(exc)
 
 
 class Thumb(QLabel):
@@ -359,9 +364,11 @@ class Online(Account):
             return
         self.batch([(self.by_id(mid), mid, fid, params, {})])
 
-    def batch(self, items, archives=None):
+    def batch(self, items, archives=None, tmp=None):
+        """Download files and review them together. Archives that are already here are used as they are. The
+        ones from an earlier try are in tmp."""
         if not items or not self.need_key(
-            lambda: self.batch(items, archives), "continue with the selected files"
+            lambda: self.batch(items, archives, tmp), "continue with the selected files"
         ):
             return
         if self.job:
@@ -371,38 +378,43 @@ class Online(Account):
             fid not in archives and not signed(params) and (self.premium is False or params)
             for _, _, fid, params, _ in items
         ):
-            return Approvals(self, items).run()
-        tmp = tempfile.TemporaryDirectory()
+            return Approvals(self, items, "", archives, tmp).run()
+        tmp = tmp or tempfile.TemporaryDirectory()
+        folder = Path(tmp.name)
         titles = [info.get("name") or self.lib.title(n) for n, _, _, _, info in items]
 
         def fetch(j, progress):
             """One file as (path, source). The source says what the file is, for the installation."""
             n, mid, fid, params, info = items[j]
             path = archives.get(fid)
-            if path is None:
-                path = Path(tmp.name) / f"{int(fid)}.archive"
-                if not info:
-                    info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
-                count = f" ({j + 1} of {len(items)})" if len(items) > 1 else ""
-                download(
-                    self.api_key,
-                    mid,
-                    fid,
-                    params,
-                    path,
-                    lambda s: progress(f"Downloading {titles[j]}{count}   ·   {s}"),
-                )
+            by_hand = path is not None and path.parent != folder
+            count = f" ({j + 1} of {len(items)})" if len(items) > 1 else ""
+            if not info and not by_hand:
+                info = api(self.api_key, GAME + f"{int(mid)}/files/{int(fid)}.json")
             size = info.get("size_in_bytes")
-            if not path.is_file() or path.is_symlink() or (size and path.stat().st_size != int(size)):
-                raise ValueError(
-                    f"The archive for {n} is incomplete or does not match the selected Nexus file."
-                )
+            fresh = path is None
+            if fresh:
+                path = folder / f"{int(fid)}.archive"
+            try:
+                if fresh:
+                    download(
+                        self.api_key,
+                        mid,
+                        fid,
+                        params,
+                        path,
+                        lambda s: progress(f"Downloading {titles[j]}{count}   ·   {s}"),
+                    )
+                if not path.is_file() or path.is_symlink() or (size and path.stat().st_size != int(size)):
+                    raise ValueError(
+                        f"The archive for {n} is incomplete or does not match the selected Nexus file."
+                    )
+            except Exception:
+                if fresh:
+                    path.unlink(missing_ok=True)
+                raise
             progress(f"Reading the release notes for {titles[j]}")
-            source = {
-                "name": n,
-                "changes": self.release_notes(n, mid, info, fid not in archives),
-                "requires": [],
-            }
+            source = {"name": n, "changes": self.release_notes(n, mid, info, not by_hand), "requires": []}
             try:
                 source["requires"] = public.requirements(public.details(mid))
             except (ValueError, OSError, KeyError):
@@ -413,7 +425,7 @@ class Online(Account):
                 "url": NEXUS + str(mid),
                 "file_id": int(fid),
             }
-            if fid not in archives and not self.lib.info(n).get("nexus_picture_url"):
+            if not by_hand and not self.lib.info(n).get("nexus_picture_url"):
                 try:
                     details = api(self.api_key, GAME + f"{int(mid)}.json")
                     record.update(
@@ -426,26 +438,44 @@ class Online(Account):
             return path, source
 
         def run(progress):
-            try:
-                return [fetch(j, progress) for j in range(len(items))]
-            except ApprovalRequired as error:
-                return error
+            """Each file on its own, so one that fails does not take the finished ones with it."""
+            ready, failed = {}, {}
+            for j in range(len(items)):
+                try:
+                    ready[j] = fetch(j, progress)
+                except ApprovalRequired as error:
+                    return ready, failed, (j, str(error))
+                except (ValueError, KeyError, OSError, HTTPException) as error:
+                    failed[j] = error
+                    if "Invalid or expired Nexus" in str(error) or "rate limit" in str(error):
+                        failed.update(dict.fromkeys(range(j + 1, len(items)), error))
+                        break
+            if not ready:
+                raise next(iter(failed.values()))
+            return ready, failed, None
 
         def done(result):
-            if isinstance(result, ApprovalRequired):
-                tmp.cleanup()
-                return Approvals(
-                    self, [(n, m, f, {}, info) for n, m, f, params, info in items], str(result)
-                ).run()
-            for title, (_, _, fid, _, _), (path, _) in zip(titles, items, result):
-                size = f"   ·   {path.stat().st_size / 1048576:.1f} MB"
-                if fid in archives:
-                    self.log("Nexus", f"Found the download for {title}   ·   {path.name}")
+            ready, failed, denied = result
+            if denied:
+                kept = archives | {items[j][2]: path for j, (path, _) in ready.items()}
+                again = [
+                    (n, mid, fid, {} if j == denied[0] else params, info)
+                    for j, (n, mid, fid, params, info) in enumerate(items)
+                ]
+                return Approvals(self, again, denied[1], kept, tmp).run()
+            for j, (path, _) in ready.items():
+                if path.parent == folder:
+                    size = f"   ·   {path.stat().st_size / 1048576:.1f} MB"
+                    self.log("Nexus", "Downloaded " + titles[j] + size)
                 else:
-                    self.log("Nexus", "Downloaded " + title + size)
+                    self.log("Nexus", f"Found the download for {titles[j]}   ·   {path.name}")
             self.alert("notify_downloads", "Downloads are ready", "Review the installation in Hammer.")
             try:
-                self.install([path for path, _ in result], [source for _, source in result])
+                self.install(
+                    [path for path, _ in ready.values()],
+                    [source for _, source in ready.values()],
+                    [(titles[j], explain(error)) for j, error in failed.items()],
+                )
             finally:
                 tmp.cleanup()
 

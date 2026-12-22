@@ -1288,7 +1288,7 @@ class Hammer(
         else:
             self.install([Path(u.toLocalFile()) for u in urls if u.isLocalFile()])
 
-    def review_install(self, plan, versions=None, changes=None, requires=None):
+    def review_install(self, plan, versions=None, changes=None, requires=None, failed=()):
         dlg, layout = self.dialog("Review installation", 630)
         layout.addWidget(
             label(
@@ -1341,6 +1341,13 @@ class Hammer(
             items.currentItemChanged.connect(show_changes)
             first = next((i for i in range(items.count()) if items.item(i).data(Qt.UserRole) in changes), 0)
             items.setCurrentRow(first)
+        if failed:
+            lines = [f"{title}: {reason}" for title, reason in failed[:4]]
+            if len(failed) > 4:
+                lines.append(f"{len(failed) - 4} more are in the activity log.")
+            hint = label("Left out, because these failed:\n" + "\n".join(lines), "", True)
+            hint.setStyleSheet("color:" + d.BAD)
+            layout.addWidget(hint)
         missing = self.missing_requirements(set(plan.mods), requires)
         if missing := [name for folder, (name, *_) in missing.items() if folder not in plan.mods]:
             hint = label("Also needed and not installed: " + ", ".join(missing), "", True)
@@ -1396,19 +1403,32 @@ class Hammer(
             return part, next(iter(part.mods))
         return part, expected if expected in part.mods else ""
 
-    def install(self, paths, sources=None):
+    def install(self, paths, sources=None, failed=()):
         """Review and install archives, folders and sort order files.
 
         sources describes each path that came from Nexus: the mod's name, the record to keep, its changes and
-        its requirements."""
+        its requirements. failed lists what could not be downloaded, as (title, reason)."""
         if not paths:
             return
+        failed = list(failed)
         with tempfile.TemporaryDirectory() as tmp:
             plan = storage.Plan()
-            known, changes, requires = {}, {}, {}
+            used, known, changes, requires = [], {}, {}, {}
             for i, (path, source) in enumerate(zip(paths, sources or [None] * len(paths), strict=True)):
-                part, name = self.read_archive(path, Path(tmp) / str(i), source)
-                plan.merge(part)
+                try:
+                    part, name = self.read_archive(path, Path(tmp) / str(i), source)
+                    plan.merge(part)
+                except (OSError, ValueError) as error:
+                    if len(paths) == 1 and not failed:
+                        raise
+                    title = (
+                        source["record"].get("name") or self.lib.title(source["name"])
+                        if source
+                        else path.name
+                    )
+                    failed.append((title, str(error)))
+                    continue
+                used.append(path)
                 if source and name:
                     known[name] = source["record"]
                     requires[name] = source["requires"]
@@ -1416,8 +1436,12 @@ class Hammer(
                         changes[name] = source["changes"]
                 elif name and path.is_file() and (record := self.lib.archive_version(name, path)):
                     known[name] = record
+            for title, reason in failed:
+                self.log("Problems", f"Left out {title}   ·   {reason}")
+            if not used:
+                raise ValueError("\n".join(f"{title}: {reason}" for title, reason in failed))
             offered = set(plan.mods)
-            activate = self.review_install(plan, known, changes, requires)
+            activate = self.review_install(plan, known, changes, requires, failed)
             if activate is None:
                 return
             if not self.clean() or not self.game_closed():
@@ -1437,7 +1461,7 @@ class Hammer(
                     entry.update(record)
             if known:
                 dump(self.lib.root / "metadata.json", self.lib.meta)
-        archives = [p for p in paths if p.suffix.lower() != ".txt"]
+        archives = [p for p in used if p.suffix.lower() != ".txt"]
         cleared = self.clear_archives(archives) if archives and offered == set(plan.mods) else 0
         self.reload()
         self.go("Installed")

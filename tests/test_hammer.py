@@ -1873,7 +1873,7 @@ class Fixture(unittest.TestCase):
             patch.object(w, "batch") as batch,
         ):
             Approvals(w, items).run()
-        batch.assert_called_once_with(items, {77: self.root / "First.zip"})
+        batch.assert_called_once_with(items, {77: self.root / "First.zip"}, None)
         self.assertFalse(w.steps)
 
     def test_requirements(self):
@@ -3333,6 +3333,19 @@ class Fixture(unittest.TestCase):
         """Items for a batch as (mod page, file), each with a mod folder named after its file."""
         return [(f"Nexus {mid}", mid, fid, {}, {"name": f"File {fid}", "version": "1"}) for mid, fid in files]
 
+    def once(self, ready, action):
+        """Run an action as soon as the window is ready for it, also while a panel is open."""
+        timer = QTimer()
+
+        def check():
+            if ready():
+                timer.stop()
+                action()
+
+        timer.timeout.connect(check)
+        timer.start(10)
+        self.addCleanup(timer.stop)
+
     def fake_download(self, broken):
         def download(key, mid, fid, params, path, progress):
             path.write_bytes(b"part")
@@ -3342,6 +3355,76 @@ class Fixture(unittest.TestCase):
                 z.writestr(f"M{fid}/M{fid}.mod", "return {}")
 
         return patch("online.download", side_effect=download)
+
+    def test_failed_download_keeps_the_others(self):
+        from http.client import IncompleteRead
+        from urllib.error import URLError
+
+        w = self.window()
+        w.api_key, w.premium = "demo", True
+        seen = []
+
+        def review():
+            seen.extend(x.text() for x in w.steps[-1].findChildren(QLabel))
+            w.steps[-1].accept()
+
+        broken = {2: URLError("reset"), 3: IncompleteRead(b"")}
+        with self.fake_download(broken), patch("online.api", side_effect=ValueError("Unavailable")):
+            self.once(lambda: w.steps, review)
+            w.batch(self.nexus_items((1, 1), (2, 2), (3, 3), (4, 4)))
+            self.wait_request(w)
+            self.assertTrue({"M1", "M4"} <= set(w.lib.folders))
+            self.assertFalse({"M2", "M3"} & set(w.lib.folders))
+            self.assertTrue(any("File 2: Could not reach Nexus Mods" in t for t in seen))
+            self.assertIn("Left out File 2", " ".join(t for _, t in self.activity()))
+            # With nothing to install, the reason is shown as before.
+            with patch.object(w, "fail") as fail:
+                w.batch(self.nexus_items((2, 2)))
+                self.wait_request(w)
+                self.assertIn("Could not reach Nexus Mods", fail.call_args.args[0])
+
+    def test_rate_limit_stops_the_remaining_downloads(self):
+        w = self.window()
+        w.api_key, w.premium = "demo", True
+        limit = {2: ValueError("Nexus rate limit reached. Try again later.")}
+        with (
+            self.fake_download(limit) as download,
+            patch("online.api", side_effect=ValueError("Unavailable")),
+            patch.object(w, "review_install", return_value=None) as review,
+        ):
+            w.batch(self.nexus_items((1, 1), (2, 2), (3, 3)))
+            self.wait_request(w)
+            self.assertEqual(download.call_count, 2)
+            self.assertEqual([title for title, _ in review.call_args.args[4]], ["File 2", "File 3"])
+
+    def test_new_approval_keeps_finished_downloads(self):
+        from online import ApprovalRequired
+
+        w = self.window()
+        w.api_key, w.premium = "demo", False
+        signed = {"key": "a", "expires": "4102444800"}
+        items = [(n, m, f, signed, i) for n, m, f, _, i in self.nexus_items((1, 1), (2, 2))]
+        broken = {2: ApprovalRequired("Request a fresh link")}
+        counts = []
+
+        def approve():
+            counts.append(w.download_panel.counter.text())
+            broken.clear()
+            w.receive_link("nxm://warhammer40kdarktide/mods/2/files/2?key=b&expires=4102444800")
+
+        with (
+            self.fake_download(broken) as download,
+            patch("online.api", side_effect=ValueError("Unavailable")),
+            patch("nexus_downloads.PAUSE", 0),
+            patch.object(w, "review_install", return_value=True),
+        ):
+            self.once(lambda: w.download_panel, approve)
+            w.batch(items)
+            for _ in range(2):  # The second request starts once the panel closes.
+                self.wait_request(w)
+            self.assertEqual([c.args[2] for c in download.call_args_list], [1, 2, 2])
+        self.assertEqual(counts, ["1 of 2 ready"])
+        self.assertTrue({"M1", "M2"} <= set(w.lib.folders))
 
     def test_files_from_one_page_keep_their_records(self):
         w = self.window()
@@ -3363,6 +3446,25 @@ class Fixture(unittest.TestCase):
             {n: (w.lib.info(n)["url"], w.lib.meta[n]["file_id"]) for n in ("M1", "M2", "M4")},
             {"M1": (NEXUS + "1", 1), "M2": (NEXUS + "2", 2), "M4": (NEXUS + "2", 4)},
         )
+
+    def test_unusable_archive_does_not_stop_the_others(self):
+        w = self.window()
+        w.config("clear_archives", True)
+        w.config("download_dir", str(self.root))
+        good, empty, twin = (self.root / n for n in ("good.zip", "empty.zip", "twin.zip"))
+        for path, name in ((good, "New/New.mod"), (empty, "readme.txt"), (twin, "x/New/New.mod")):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(name, "return {}")
+        with (
+            patch.object(w, "review_install", return_value=True) as review,
+            patch("app.QFile.moveToTrash", return_value=(True, "")) as trash,
+        ):
+            w.install([good, empty, twin])
+            self.assertEqual([title for title, _ in review.call_args.args[4]], ["empty.zip", "twin.zip"])
+            trash.assert_called_once_with(str(good))
+            self.assertIn("New", w.lib.enabled)
+            with self.assertRaisesRegex(ValueError, "(?s)empty.zip.*empty.zip"):
+                w.install([empty, empty])
 
     def test_profile_code_names_the_installed_file(self):
         import profilecode

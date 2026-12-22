@@ -39,7 +39,7 @@ Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://w
 
 1. Open [Updates](screenshots/updates.png) and select **Check updates**. Hammer also checks the [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8).
 2. Choose the mods you want and select **Update selected**. Premium accounts can download directly. With a free account, choose **Open Nexus** for each file in [Nexus downloads](screenshots/nexus-downloads.png) and approve it in your browser using the same account.
-3. Review the versions and requirements, then select **Install**. If a link expires, request another or choose **Manual** and save the archive to your download folder.
+3. Review the versions and requirements, then select **Install**. If some files fail, Hammer names them and offers the rest. If a link expires, request another or choose **Manual** and save the archive to your download folder.
 
 Use **Skip** to ignore one release or **Pin** to keep the current version until you unpin it. Find both under **Ignored updates**. If Hammer cannot identify a release, check [Files](screenshots/files.png) before choosing a download.
 

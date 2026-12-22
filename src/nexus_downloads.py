@@ -49,11 +49,12 @@ PAUSE = 900
 
 
 class Approvals:
-    def __init__(self, ui, items, reason=""):
+    def __init__(self, ui, items, reason="", archives=None, tmp=None):
         self.ui = ui
         self.items = list(items)
         self.folder = downloads_dir(ui.lib)
-        self.paths = {}
+        self.tmp = tmp  # Holds the files that an earlier try finished.
+        self.paths = {i: archives[item[2]] for i, item in enumerate(items) if item[2] in (archives or {})}
         self.status = []
         self.sheet, layout = ui.dialog("Nexus downloads", 600)
         if reason:
@@ -210,6 +211,8 @@ class Approvals:
         try:
             if not self.sheet.exec():
                 self.ui.pending_code = None
+                if self.tmp:
+                    self.tmp.cleanup()
                 return
         finally:
             self.timer.stop()
@@ -217,4 +220,4 @@ class Approvals:
             self.ui.download_panel = None
         selection = [self.items[i] for i, _ in self.ready]
         archives = {self.items[i][2]: path for i, path in self.ready if path}
-        self.ui.batch(selection, archives)
+        self.ui.batch(selection, archives, self.tmp)
