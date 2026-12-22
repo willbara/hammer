@@ -3329,6 +3329,16 @@ class Fixture(unittest.TestCase):
         self.wait_request(w)
         self.assertIsNone(w.pending_code)
 
+    def test_overlap_follows_edited_scripts(self):
+        for n in ("First", "Third"):
+            (self.mods / n / "scripts").mkdir()
+            (self.mods / n / "scripts/a.lua").write_text('mod:hook("Foo", "bar", x)')
+        w = self.window()
+        self.assertEqual(len(w.overlaps()), 1)
+        (self.mods / "Third/scripts/a.lua").write_text("-- fixed")
+        w.reload()
+        self.assertEqual(w.overlaps(), [])
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")

@@ -281,6 +281,7 @@ class Hammer(
         self.lib.errors[:0] = errors  # Shown until dismissed.
         self.lib.listener = self.logged
         self.cases.clear()
+        self.overlap_cache = (None, [])
         self.lib.remember()
         self.selection.clear()
         self.redraw()

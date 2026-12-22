@@ -26,6 +26,8 @@ RESTART = 30
 
 
 class Health:
+    overlap_cache = (None, [])
+
     def init_health(self):
         self.game_state = ""  # starting, running or empty
         self.game_since = 0
@@ -640,7 +642,7 @@ class Health:
                 (n, self.lib.folders[n].stat().st_mtime_ns) for n in self.lib.enabled if n in self.lib.folders
             )
         )
-        if getattr(self, "overlap_cache", (None,))[0] != key:
+        if self.overlap_cache[0] != key:
             folders = {
                 n: self.lib.folders[n]
                 for n in self.lib.order
