@@ -121,7 +121,8 @@ def extract(src, root):
     try:
         checked(api("read_support_filter_all")(obj))
         for fmt in ("zip", "7zip", "rar", "rar5", "tar"):
-            api("read_support_format_" + fmt)(obj)
+            if hasattr(lib, "archive_read_support_format_" + fmt):  # libarchive before 3.4 has no rar5.
+                api("read_support_format_" + fmt)(obj)
         checked(api("read_open_filename", num, string, ct.c_size_t)(obj, os.fsencode(src), 65536))
         head = api("read_next_header", num, ct.POINTER(ptr))
         entry = ptr()

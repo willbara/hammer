@@ -193,6 +193,22 @@ class Fixture(unittest.TestCase):
         storage.extract(file, self.root / "seven")
         self.assertTrue((self.root / "seven/First/First.mod").exists())
 
+    def test_archives_open_with_an_older_libarchive(self):
+        real = storage.ct.CDLL("libarchive.so.13")
+
+        class Old:
+            def __getattr__(self, name):
+                if "rar5" in name:
+                    raise AttributeError(name)
+                return getattr(real, name)
+
+        file = self.root / "mods.zip"
+        with zipfile.ZipFile(file, "w") as z:
+            z.writestr("First/First.mod", "return {}")
+        with patch.object(storage.ct, "CDLL", return_value=Old()):
+            storage.extract(file, self.root / "old")
+        self.assertTrue((self.root / "old/First/First.mod").exists())
+
     def test_settings(self):
         text = 'mods_settings = {\r\n First = {\r\n a = true\r\n b = "a"\r\n }\r\n Second = {\r\n a = true\r\n }\r\n}\r\n'
         self.assertEqual(len(list(entries(text, "First"))), 2)
