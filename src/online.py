@@ -592,7 +592,7 @@ class Online(Account):
             dump(self.lib.root / "metadata.json", self.lib.meta)
             self.lib.latest.update(results)
             dump(self.lib.root / "updates.json", self.lib.latest)
-            if not only and not errors:
+            if not only:  # One mod that Nexus no longer lists must not repeat the whole check every time.
                 self.config("last_check", time.time())
             if automatic:
                 self.redraw()

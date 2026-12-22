@@ -3305,6 +3305,26 @@ class Fixture(unittest.TestCase):
             w.switch(other)
         self.assertEqual(w.lib.config["profile"], "Other")
 
+    def test_one_missing_mod_does_not_repeat_the_update_check(self):
+        w = self.window()
+        w.api_key = "demo"
+        w.lib.config["check"] = "Weekly"
+        w.lib.meta["Third"] = {"url": NEXUS + "9"}
+
+        def api(key, path, body=None):
+            if "/9/" in path:
+                raise ValueError("Nexus error 404")
+            return {"files": [{"file_id": 1, "category_id": 1, "version": "1.0"}]}
+
+        with patch("online.api", side_effect=api) as request:
+            w.recheck()
+            self.wait_request(w)
+            self.assertTrue(w.lib.latest["Third"]["failed"])
+            request.reset_mock()
+            w.recheck()
+            self.assertIsNone(w.job)
+            request.assert_not_called()
+
     def test_version_sentences(self):
         say = self.window().version_status
         self.assertEqual(say("1.0", {"version": "1.0"}), "Version 1.0, up to date")
