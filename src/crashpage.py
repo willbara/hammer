@@ -114,8 +114,8 @@ class CrashPage:
 
     # The page
 
-    def crash_section(self):
-        sessions = self.sessions()
+    def crash_groups(self, sessions):
+        """Crashes still listed under Issues, the same crash together."""
         groups = {}
         dismissed = self.dismissed()
         for session in sessions:
@@ -123,6 +123,18 @@ class CrashPage:
             if (crash := session.crash) and crash.id not in dismissed and not self.stopped_by_hammer(crash):
                 place = crash.where or crash.fault[1:] or crash.error or crash.context
                 groups.setdefault((crash.kind, crash.suspect, place), []).append(crash)
+        return groups
+
+    def crash_count(self):
+        """For the sidebar: listed crashes, counted once per kind of crash."""
+        try:
+            return len(self.crash_groups(self.sessions()))
+        except (OSError, AttributeError):
+            return 0
+
+    def crash_section(self):
+        sessions = self.sessions()
+        groups = self.crash_groups(sessions)
         total = sum(map(len, groups.values()))
         played = f"{len(sessions)} session{'s' * (len(sessions) != 1)}"
         self.section("Crashes", f"{total} in your last {played}" if total else "")
@@ -149,13 +161,19 @@ class CrashPage:
         line = times + self.crash_when(crash) + "."
         if status := self.crash_status(crash):
             line += f" {status[0]}."
-        actions = [d.badge(verdict.level)]
+        actions = [d.badge(verdict.level, self.level_style(verdict.level))]
         if n in self.lib.enabled and verdict.level == "Likely cause" and not self.changed_after(n, crash):
             actions.append(btn("Disable", lambda: self.disable_now(n), "power"))
         actions.append(btn("Details", lambda: self.crash_report(crash)))
         ids = [c.id for c in group]
         actions.append(btn("", lambda: self.dismiss(ids), "close", "flat", "Dismiss"))
-        self.panel(verdict.title, verdict.text + "\n" + line, actions, "bug")
+        self.panel(
+            verdict.title,
+            verdict.text + "\n" + line,
+            actions,
+            "bug",
+            "bad" if verdict.level == "Likely cause" else "warn",
+        )
 
     def reported_section(self, sessions):
         """Errors that mods wrote to the log without stopping the game."""
@@ -190,13 +208,17 @@ class CrashPage:
             detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
             text.addWidget(detail)
             item = box(QHBoxLayout, margin=(0, 10, 0, 10), space=13)
-            item.addWidget(d.glyph(clue.icon, d.ACCENT, 17), 0, Qt.AlignTop)
+            item.addWidget(d.glyph(clue.icon, d.tone("", clue.icon), 17), 0, Qt.AlignTop)
             item.addLayout(text, 1)
             if clue.mod in self.lib.enabled and clue.mod != main:
                 off = btn("Disable", lambda n=clue.mod: choose(n), tip="Disable " + self.lib.title(clue.mod))
                 item.addWidget(off, 0, Qt.AlignVCenter)
             block.addLayout(item)
         return frame
+
+    @staticmethod
+    def level_style(level):
+        return {"Likely cause": "badgeBad", "Possible cause": "badge"}.get(level, "badgeQuiet")
 
     def crash_report(self, crash):
         session, verdict = self.case(crash)
@@ -211,7 +233,7 @@ class CrashPage:
 
         heading = box(QHBoxLayout, space=12)
         heading.addWidget(label(verdict.title, "sheetTitle", True), 1)
-        heading.addWidget(d.badge(verdict.level), 0, Qt.AlignTop)
+        heading.addWidget(d.badge(verdict.level, self.level_style(verdict.level)), 0, Qt.AlignVCenter)
         l.addLayout(heading)
         l.addWidget(label(verdict.text, "", True))
         l.addWidget(
@@ -261,7 +283,7 @@ class CrashPage:
             extra.insertWidget(0, toggle)
             l.addWidget(trail)
         likely = verdict.level == "Likely cause"
-        buttons = [btn("Close", dlg.reject)]
+        buttons = []
         if n in self.lib.enabled:
             main = likely and not self.changed_after(n, crash)
             buttons.append(btn("Disable " + title, lambda: choose(n), "power", "primary" if main else ""))
@@ -282,7 +304,7 @@ class CrashPage:
 
     def step_row(self, text):
         item = box(QHBoxLayout, space=11)
-        item.addWidget(d.glyph("right", d.ACCENT, 15), 0, Qt.AlignTop)
+        item.addWidget(d.glyph("right", d.QUIET, 15), 0, Qt.AlignTop)
         item.addWidget(label(text, "", True), 1)
         return item
 

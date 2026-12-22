@@ -73,7 +73,7 @@ class CommandBar(QWidget):
             value = (0 if first else None) if not text else score(text, title, keywords + " " + hint)
             if value is not None:
                 # A mod itself comes before its settings page.
-                ranked.append((value + (hint == "Mod" and bool(text)), i, command))
+                ranked.append((value + (hint == "Settings" and bool(text)), i, command))
         if any(r[0] < LOOSE for r in ranked):
             ranked = [r for r in ranked if r[0] < LOOSE]
         self.shown = [c for _, _, c in sorted(ranked, key=lambda r: r[:2])[:LIMIT]]
@@ -217,7 +217,7 @@ class Commands:
                     (verb + title, "Action", "power", lambda n=n, v=on: self.toggle([n], not v), n, False)
                 )
                 items.append(
-                    (title + " settings", "Mod", "settings", lambda n=n: self.mod_settings(n), n, False)
+                    (title + " settings", "Settings", "settings", lambda n=n: self.mod_settings(n), n, False)
                 )
         return items
 

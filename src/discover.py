@@ -148,6 +148,8 @@ class Discover:
     def init_discover(self):
         self.facts = Facts()
         self.feed = ""
+        self.pending_feed = ""  # The list being fetched, shown as chosen until it arrives.
+        self.empty_labels = ()
         self.searched = ""
         self.found = 0
 
@@ -159,7 +161,7 @@ class Discover:
     def feed_bar(self):
         bar = row(space=7)
         for name, (key, tip) in FEEDS.items():
-            on = self.feed == name
+            on = (self.pending_feed or self.feed) == name
             chip = btn(name, lambda n=name: self.load_feed(n), key, "chipOn" if on else "chip", tip)
             chip.setMinimumHeight(34)
             chip.setIconSize(d.QSize(16, 16))
@@ -203,6 +205,7 @@ class Discover:
         offset = len(self.remote) if more else 0
 
         def done(result):
+            self.pending_feed = ""
             total, nodes = result
             if not follow and self.page != "Browse":
                 return
@@ -233,10 +236,41 @@ class Discover:
                 self.page = "Browse"
                 self.go("Browse")
 
-        self.work(
-            lambda progress: public.search(feed, text, offset), done, lambda e: self.notify(e, "Problems")
-        )
-        self.status.setText("Loading from Nexus Mods…")
+        def failed(error):
+            self.show_loading("")
+            self.notify(error, "Problems")
+
+        self.work(lambda progress: public.search(feed, text, offset), done, failed)
+        if not more:
+            self.show_loading(feed)
+        what = f"“{text}”" if text else feed.lower() + " mods"
+        self.status.setText(f"Loading more {what}…" if more else f"Loading {what} from Nexus Mods…")
+
+    def browse_empty(self):
+        """What an empty Browse page says: the list on its way, or how to get one."""
+        if self.pending_feed:
+            return f"Loading {self.pending_feed.lower()} mods", "Nexus Mods usually answers in a few seconds."
+        return "Nothing loaded yet", "Pick a list above, or type a name and press Enter to search Nexus."
+
+    def show_loading(self, feed):
+        """Mark the list being fetched in place, without rebuilding the page under the person using it."""
+        self.pending_feed = feed
+        if self.page != "Browse":
+            return
+        try:
+            for i in range(self.feed_chips.count() - 1):
+                chip = self.feed_chips.itemAt(i).widget()
+                name = chip.accessibleName()
+                on = (feed or self.feed) == name
+                chip.setObjectName("chipOn" if on else "chip")
+                chip.setIcon(d.icon(FEEDS[name][0], d.ACCENT if on else "#d3d2d6"))
+                chip.style().unpolish(chip)
+                chip.style().polish(chip)
+            if self.empty_labels:
+                for w, text in zip(self.empty_labels, self.browse_empty()):
+                    w.setText(text)
+        except (AttributeError, RuntimeError):
+            pass  # The page was rebuilt in the meantime and draws the state itself.
 
     def online_stats(self, info):
         """Short popularity line for search results."""

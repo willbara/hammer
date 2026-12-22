@@ -47,6 +47,12 @@ MOD_MIME = "application/x-hammer-mod"
 INK = "#100e0c"
 MUTED = "#aba9a8"
 SURFACE = "#151518"
+# Status colours. Orange is kept for actions and for what needs a look, so the rest can stay quiet.
+QUIET = "#9c9ba3"
+GOOD = "#73d6a4"
+BAD = "#ff6f61"
+# Icons that carry a status on their own, wherever a row uses them.
+TONES = {"check": "good", "issues": "warn", "updates": "warn", "bug": "bad"}
 # Grey backgrounds and what they become on a true black theme.
 BLACK = {
     "#0b0b0d": "#000000",
@@ -79,6 +85,12 @@ def icon(key, color="#d6d4d3"):
         p.end()
         result.addPixmap(pm)
     return result
+
+
+def tone(name, key=""):
+    """The colour for a status: good, warn, bad, or quiet when the row has none."""
+    name = name or TONES.get(key, "")
+    return {"good": GOOD, "warn": ACCENT, "bad": BAD}.get(name, QUIET)
 
 
 def glyph(key, color="#d6d4d3", size=18):
@@ -114,6 +126,8 @@ def theme(accent, black=False):
     QLabel#muted {color:#aaa9ad;font-size:12px;}
     QLabel#label {color:#c9c8ce;font-weight:600;font-size:13px;}
     QLabel#badge {color:@;background:%;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
+    QLabel#badgeBad {color:#ff8a7e;background:#2eff6f61;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
+    QLabel#badgeQuiet {color:#c9c8ce;background:#222226;border-radius:6px;padding:2px 7px;font-size:12px;font-weight:600;}
     QLabel#brand {font-size:19px;font-weight:800;letter-spacing:-0.3px;}
     QPushButton,QToolButton,QComboBox,QSpinBox {background:#1b1b1f;border:1px solid #2b2b30;padding:7px 12px;border-radius:9px;font-weight:500;}
     QPushButton:hover,QComboBox:hover {background:#26262b;border-color:#404047;}
@@ -268,8 +282,8 @@ def split(text):
     return head, ". ".join(rest)
 
 
-def badge(text):
-    w = label(text, "badge")
+def badge(text, style="badge"):
+    w = label(text, style)
     w.setFixedHeight(24)
     w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
     return w
@@ -687,21 +701,25 @@ class Card(QPushButton):
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(QRectF(x, y, a, b), r, r)
 
-        pill(10, 10, 30, 22, ACCENT if picked else "#da0c0c0f")
-        text(
-            10,
-            10,
-            30,
-            22,
-            "✓" if picked else "□" if self.ui.selecting else f"{self.pos:02}",
-            11,
-            INK if picked else "#eee",
-            600,
-            Qt.AlignCenter,
-        )
+        # The position only means something while the cards follow the load order.
+        numbered = self.ui.selecting or self.ui.sort == "Load order"
+        if numbered:
+            pill(10, 10, 30, 22, ACCENT if picked else "#da0c0c0f")
+            text(
+                10,
+                10,
+                30,
+                22,
+                "✓" if picked else "□" if self.ui.selecting else f"{self.pos:02}",
+                11,
+                INK if picked else "#c9c8ce",
+                600,
+                Qt.AlignCenter,
+            )
         if self.mark:
-            pill(44, 10, 52, 22, "#ea141416")
-            text(44, 10, 52, 22, self.mark, 10, ACCENT, 600, Qt.AlignCenter)
+            mx = 44 if numbered else 10
+            pill(mx, 10, 52, 22, "#ea141416")
+            text(mx, 10, 52, 22, self.mark, 10, ACCENT, 600, Qt.AlignCenter)
         my = (h - 26) // 2 if self.compact else 9
         pill(w - 37, my, 27, 26, "#ce0c0c0e", 7)
         icon("more", "#fff").paint(p, w - 32, my + 4, 18, 18)
@@ -725,11 +743,12 @@ class Card(QPushButton):
         small = QFont("Noto Sans")
         small.setPixelSize(12)
         left = x
-        tag = QFontMetrics(small).horizontalAdvance(self.tag) + 34 if self.tag else 0
-        # The version matters more than the category on a narrow card.
-        if tag and (not v or tag + QFontMetrics(small).horizontalAdvance(v) <= room):
+        metrics = QFontMetrics(small)
+        # The version matters more than the category: a long version shortens the category, so both keep their place.
+        tag = min(metrics.horizontalAdvance(self.tag) + 34, room - (metrics.horizontalAdvance(v) if v else 0))
+        if self.tag and tag >= 60:
             icon("tag", MUTED).paint(p, x, h - 30, 14, 14)
-            text(left + 20, h - 35, room - 20, 24, self.tag, 12, MUTED, 400)
+            text(left + 20, h - 35, tag - 34, 24, self.tag, 12, MUTED, 400)
             left, room = left + tag, room - tag
         if v:
             text(left, h - 35, room, 24, v, 12, "#dedee2", 400)

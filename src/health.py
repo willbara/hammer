@@ -15,7 +15,7 @@ import overlap
 from design import box, btn, label, row
 from finder import Finder, valid
 from journal import names, span
-from library import IGNORABLE, dump, issue_key, load, nxid
+from library import CORE, IGNORABLE, dump, issue_key, load, nxid
 
 WATCH = 3000
 PATIENCE = 90  # Seconds for Steam to open and start the launcher.
@@ -234,6 +234,7 @@ class Health:
                     btn("", self.dismiss_crash, "close", "flat", "Dismiss"),
                     btn("See what happened", lambda: self.crash_report(self.crash), "", "primary"),
                 ],
+                "bad",
             )
         elif self.mods_lost and self.page != "Game tools":
             self.banner(
@@ -245,13 +246,27 @@ class Health:
                     btn("Turn mods on", lambda: self.change_patch(True), "", "primary"),
                 ],
             )
+        elif self.page not in ("Updates", "Game tools") and (missing := self.missing_core()):
+            name = CORE[missing][0]
+            self.banner(
+                "issues",
+                name + " is missing",
+                "Mods can't load without it",
+                [btn("Install", lambda: self.get_files(missing, CORE[missing][1]), "download", "primary")],
+            )
 
-    def banner(self, key, title, text, actions):
+    def missing_core(self):
+        """The first required component that is not installed, once the game folder is known."""
+        if not self.lib.ready:
+            return ""
+        return next((n for n in CORE if not self.lib.core_installed(n)), "")
+
+    def banner(self, key, title, text, actions, tone="warn"):
         frame = QWidget()
         frame.setObjectName("banner")
         frame.setAttribute(Qt.WA_StyledBackground)
         content = box(QHBoxLayout, frame, (14, 9, 10, 9), 11)
-        content.addWidget(d.glyph(key, d.ACCENT, 18))
+        content.addWidget(d.glyph(key, d.tone(tone), 18))
         content.addWidget(label(title, "head"))
         content.addWidget(d.Elided(text), 1)
         for w in actions:
@@ -514,7 +529,7 @@ class Health:
         ignored = [i for i in self.lib.issues() if self.lib.issue_ignored(i)]
         if not self.problems:
             self.panel(
-                "No issues detected",
+                "No setup problems",
                 f"Checked {len(self.lib.order)} mods against local rules. Runtime compatibility still depends on the game build."
                 + (f" {len(ignored)} ignored." if ignored else ""),
                 [],

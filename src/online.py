@@ -204,6 +204,8 @@ class Online(Account):
             if self.closing:
                 return QApplication.quit()
             if job.cancelled:
+                if getattr(self, "pending_feed", ""):
+                    self.show_loading("")
                 self.notify("Cancelled the Nexus request", "Nexus")
             elif job.error:
                 if failed:
@@ -732,9 +734,11 @@ class Online(Account):
         current = lib.version(n) if installed else ""
         f = lib.latest.get(n, {})
         version = f.get("version")
-        status = self.version_status(current, f) if installed else "Required, not installed"
+        status = (
+            self.version_status(current, f) if installed else "Not installed. Mods can't load without it."
+        )
         actions = []
-        glyph = "check" if installed else "box"
+        glyph = "check" if installed else "issues"
         if f.get("failed"):
             glyph = "issues"
         elif version and not f.get("ambiguous") and lib.newer(n):
@@ -761,11 +765,13 @@ class Online(Account):
                     "Set installed version",
                 )
             )
-        if choices is None:
+        if choices is None and installed:
             actions.append(btn("Check", lambda: self.check_updates([n]), "refresh", "", "Check for updates"))
         actions.extend(
             [
-                btn("Files", lambda: self.get_files(n), "download"),
+                btn("Files", lambda: self.get_files(n), "download")
+                if installed
+                else btn("Install", lambda: self.get_files(n, mid), "download", "primary"),
                 btn("", lambda: self.web(NEXUS + str(mid)), "link", "", "Open " + name + " on Nexus"),
             ]
         )
@@ -867,8 +873,30 @@ class Online(Account):
                     "pin" if lib.ignored(n) == "Pinned" else "skip",
                 )
         rest = [n for n in linked if n not in updates and n not in ignored]
+
+        def up_to_date(n):
+            f = lib.latest.get(n, {})
+            return not f.get("failed") and f.get("version") and lib.version(n) == f.get("version")
+
+        fine = [n for n in rest if up_to_date(n)]
+        # Mods that need a look come first. Up-to-date ones fold into one row until asked for.
+        shown = [n for n in rest if n not in fine] + (fine if self.show_current else [])
         self.section("Linked mods", str(len(rest)))
-        for n in rest:
+        if fine:
+            count = f"{len(fine)} mod{'s' * (len(fine) != 1)}"
+            self.panel(
+                f"{count} up to date",
+                "Nexus has no newer file for " + ("them." if len(fine) != 1 else "it."),
+                [
+                    btn(
+                        "Hide" if self.show_current else "Show",
+                        self.toggle_current,
+                        "up" if self.show_current else "down",
+                    )
+                ],
+                "check",
+            )
+        for n in shown:
             f = lib.latest.get(n, {})
             current = lib.version(n)
             listed = "" if f.get("failed") else f.get("version") or ""
@@ -889,6 +917,12 @@ class Online(Account):
                 ],
                 "check" if listed and current == listed else "issues" if f.get("failed") else "box",
             )
+
+    show_current = False
+
+    def toggle_current(self):
+        self.show_current = not self.show_current
+        self.redraw()
 
     def changelog(self, n):
         if self.need_key(lambda: self.changelog(n), "view changes for " + self.lib.title(n)):

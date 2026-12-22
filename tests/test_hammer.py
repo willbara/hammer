@@ -56,6 +56,7 @@ class Fixture(unittest.TestCase):
         self.cfg = self.root / "config"
         (self.game / "binaries").mkdir(parents=True)
         (self.game / "binaries/Darktide.exe").touch()
+        (self.game / "binaries/mod_loader").touch()  # A complete loader install, so no missing-loader banner.
         for n in ["base", "dmf", "First", "Second", "Third"]:
             (self.mods / n).mkdir(parents=True)
             (self.mods / n / (n + ".mod")).write_text('return {\n version = "1.0",\n}\n')
@@ -1723,6 +1724,43 @@ class Fixture(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(len(self.dismiss_buttons(later)), 1)
 
+    def test_crashes_count_in_the_sidebar(self):
+        w = self.crash_window()
+        (issues,) = [b for b in w.rail_buttons if b.accessibleName() == "Issues"]
+        counts = [x.text() for x in issues.findChildren(QLabel) if x.text().isdigit()]
+        self.assertEqual(counts, [str(len(w.problems) + 1)])
+
+    def test_missing_loader_is_flagged(self):
+        (self.game / "binaries/mod_loader").unlink()
+        w = self.window()
+        w.go("Installed")
+        self.app.processEvents()
+        heads = [x.text() for x in w.banners.findChildren(QLabel)]
+        self.assertTrue(w.banners.isVisible())
+        self.assertIn("Darktide Mod Loader is missing", heads)
+        w.go("Updates")
+        self.app.processEvents()
+        self.assertFalse(w.banners.isVisible(), "Updates shows the row itself")
+        install = [b for b in w.content.findChildren(QPushButton) if b.text().strip() == "Install"]
+        self.assertEqual([b.objectName() for b in install], ["primary"])
+
+    def test_up_to_date_mods_fold_into_one_row(self):
+        w = self.window()
+        w.lib.meta["First"] = {"version": "1.0", "url": NEXUS + "123"}
+        w.lib.latest["First"] = {"version": "1.0", "file_id": 5}
+        w.go("Updates")
+
+        def shown():
+            self.app.processEvents()
+            return [x.text() for x in w.content.findChildren(QLabel) if not x.isHidden()]
+
+        self.assertIn("1 mod up to date", shown())
+        self.assertNotIn("Version 1.0, up to date", shown())
+        self.click(w, "Show")
+        self.assertIn("Version 1.0, up to date", shown())
+        self.click(w, "Hide")
+        self.assertNotIn("Version 1.0, up to date", shown())
+
     def test_dismissing_a_listed_crash(self):
         w = self.crash_window()
         crash_id = w.crash.id
@@ -2181,10 +2219,10 @@ class Fixture(unittest.TestCase):
         self.assertEqual(len(list(folder.glob("*.zip"))), 6, "nothing goes while the limit is off")
         w.go("Backups")
         field = w.content.findChild(design.Number)
-        self.assertEqual((field.value(), field.isEnabled()), (2, False))
+        self.assertEqual((field.value(), field.isHidden()), (2, True))
         self.click(w, "Limit automatic backups", design.Switch)
         self.app.processEvents()
-        self.assertTrue(w.content.findChild(design.Number).isEnabled())
+        self.assertFalse(w.content.findChild(design.Number).isHidden())
         self.assertEqual(len(list(folder.glob("*.zip"))), 6, "turning it on waits for the next backup")
         storage.prune(w.lib)
         self.assertEqual(

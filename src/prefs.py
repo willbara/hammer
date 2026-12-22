@@ -170,7 +170,7 @@ class Preferences:
         text.addWidget(label(title, "head", True))
         text.addWidget(label(description, "muted", True))
         head = box(QHBoxLayout, space=13)
-        head.addWidget(d.glyph(glyph, d.ACCENT, 20))
+        head.addWidget(d.glyph(glyph, d.QUIET, 20))
         head.addLayout(text, 1)
         if main:
             head.addWidget(self.pref_switch(main, title, self.redraw))
@@ -289,7 +289,7 @@ class Preferences:
         body = box(QVBoxLayout, group, (16, 13, 14, 16), 14)
         body.addLayout(
             row(
-                d.glyph("palette", d.ACCENT, 20),
+                d.glyph("palette", d.QUIET, 20),
                 label("Accent colour", "head"),
                 None,
                 btn("Reset", lambda: self.change_accent("#ff8138"), "undo", "flat"),
@@ -357,7 +357,8 @@ class Preferences:
         field.setValue(self.lib.pref("limit"))
         field.setFixedWidth(100)
         field.setAccessibleName("Automatic backups to keep")
-        field.setEnabled(self.lib.pref("limit_backups"))
+        # A greyed number beside a switch that is off reads like a setting in use, so it only shows when on.
+        field.setVisible(self.lib.pref("limit_backups"))
         field.valueChanged.connect(lambda v: self.config("limit", v))
         # Holding an arrow passes many values. Only the one it stops at is worth a line in the log.
         if not self.limit_timer:

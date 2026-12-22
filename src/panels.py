@@ -105,7 +105,9 @@ class Sheet(QWidget):
         self.raise_()
         if ui.summon:
             ui.show_window()
-        focus = self.inner.findChild(QLineEdit) or self.inner.findChild(QPushButton)
+        # Start on the field to fill in, or on the main action, so the focus ring marks what Enter would do.
+        focus = self.inner.findChild(QLineEdit) or self.inner.findChild(QPushButton, "primary")
+        focus = focus or self.inner.findChild(QPushButton)
         if focus:
             focus.setFocus()
         self.loop.exec()

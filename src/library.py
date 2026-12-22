@@ -14,7 +14,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.16.4"
+VERSION = "1.17.0"
 HOME = Path.home()
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
@@ -450,7 +450,7 @@ class Library:
             "universal_ambience": "Visuals",
             "DragonVox": "Audio",
             "ShockTrooperAllWeapons": "Gameplay",
-        }.get(n, "Local")
+        }.get(n, "Other")
 
     def core_installed(self, n):
         return n in self.folders and (n != "base" or (self.game / "binaries/mod_loader").is_file())

@@ -99,12 +99,13 @@ def edited(text, changes, mod=None):
 class Pages:
     section_note = ""
 
-    def panel(self, title, desc, actions, key=""):
+    def panel(self, title, desc, actions, key="", tone=""):
+        """A row with a title, a description and its actions. The icon is coloured only when it carries a status."""
         frame = QWidget()
         frame.setObjectName("panel")
         l = box(QHBoxLayout, frame, (16, 13, 14, 13), 13)
         if key:
-            l.addWidget(d.glyph(key, d.ACCENT, 20))
+            l.addWidget(d.glyph(key, d.tone(tone, key), 20))
         text = box(QVBoxLayout, space=4)
         text.addWidget(label(title, "head", True))
         if desc:
@@ -284,7 +285,8 @@ class Pages:
 
     def backups_page(self):
         self.title.addWidget(btn("Open folder", lambda: self.open_dir(self.lib.root / "backups"), "folder"))
-        self.title.addWidget(btn("Back up now", self.manual_backup, "plus", "primary"))
+        self.title.addWidget(btn("Back up mods", self.manual_backup, "plus", "primary"))
+        self.section("Game files")
         self.panel(
             "Game settings",
             "Back up or restore user_settings.config, including DMF preferences.",
@@ -981,7 +983,7 @@ class Pages:
         self.section("Mod loader")
         self.panel(
             "Mods " + ("enabled" if patched else "disabled"),
-            "Uses the installed Linux dtkit-patch. Launch buttons set the corresponding mode.",
+            "Launch modded turns mods on. Launch vanilla turns them off.",
             [btn("Disable" if patched else "Enable", lambda: self.change_patch(not patched), "bolt")],
             "bolt",
         )
@@ -1019,9 +1021,11 @@ class Pages:
         )
         self.section("Configuration")
         self.launch_options_panel()
-        self.panel(
+        # The full Proton path takes two lines and says little. It stays in the tooltip.
+        where = "Darktide's Proton folder" if "compatdata" in l.settings.parts else str(l.settings.parent)
+        place = self.panel(
             "Game settings",
-            str(l.settings),
+            f"{l.settings.name} in {where}",
             [
                 btn("Edit", self.mod_settings, "settings"),
                 btn(
@@ -1037,6 +1041,7 @@ class Pages:
             ],
             "settings",
         )
+        place.setToolTip(str(l.settings))
         self.panel(
             "Clear shader caches",
             "Move generated .pso_lib files to a dated backup with the game closed.",
@@ -1131,7 +1136,7 @@ class Pages:
                 self.stack.addWidget(frame)
             else:
                 block.addWidget(d.line())
-            mark = d.glyph(KINDS[kind], "#ff9485" if kind == "Problems" else d.ACCENT, 17)
+            mark = d.glyph(KINDS[kind], d.BAD if kind == "Problems" else d.QUIET, 17)
             mark.setToolTip(kind)
             message = d.rich(*d.split(text.replace("/", "/\u200b")))
             message.setTextInteractionFlags(Qt.TextSelectableByMouse)

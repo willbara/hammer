@@ -382,7 +382,7 @@ class Hammer(
 
         counts = {
             "Installed": len(self.lib.order),
-            "Issues": len(self.problems),
+            "Issues": len(self.problems) + self.crash_count(),
             "Updates": sum(self.lib.update(n) for n in self.lib.folders),
         }
         for i, (name, key) in enumerate(NAVIGATION):
@@ -398,9 +398,12 @@ class Hammer(
             extra = None
             if counts.get(name):
                 extra = label(counts[name])
+                # Issues and Updates ask for a look; the Installed count is only a number.
+                attention = name != "Installed"
                 extra.setStyleSheet(
                     "border-radius:6px;padding:1px 7px;font-size:12px;background:"
-                    + ("#24" + d.ACCENT[1:] if on else "#222226")
+                    + ("#24" + d.ACCENT[1:] if on or attention else "#222226")
+                    + (";font-weight:600;color:" + d.ACCENT if attention else "")
                 )
                 extra.setFixedHeight(20)
                 extra.setAlignment(Qt.AlignCenter)
@@ -544,6 +547,7 @@ class Hammer(
     def show_page(self, scroll=0, focus=False):
         lib = self.lib
         self.dismiss_menu()
+        self.empty_labels = ()
         if self.page_layout.count():
             old = self.page_layout.takeAt(0).widget()
             old.hide()
@@ -642,12 +646,10 @@ class Hammer(
     def library_page(self):
         lib = self.lib
         installed = self.page == "Installed"
-        self.title.insertWidget(
-            1,
-            label(len(lib.order) if installed else len(self.remote), "badge"),
-            0,
-            Qt.AlignVCenter,
-        )
+        # The sidebar already counts installed mods. Browse counts its results once there are some.
+        count = d.badge(len(self.remote), "badgeQuiet")
+        count.setProperty("wanted", not installed and bool(self.remote))
+        self.title.insertWidget(1, count, 0, Qt.AlignVCenter)
         self.title.takeAt(self.title.count() - 1)  # The search field takes the free space instead.
         self.search = d.Search(self.queries.get(self.page, ""))
         self.search.textChanged.connect(self.search_changed)
@@ -670,11 +672,10 @@ class Hammer(
                 btn("Filters" + dot, self.filters, "filter"),
                 btn(self.sort, self.sorts, "sort"),
             ]
-            optional += [
-                btn("", self.select_mode, "select", "selected" if self.selecting else "", "Select mods"),
-                btn("", lambda: self.open_path(lib.mods), "folder", "", "Open mods folder"),
-                btn("", self.reload, "refresh", "", "Refresh library"),
-            ]
+            # The folder and refresh live in the More menu, so the header keeps its labels longer.
+            optional.append(
+                btn("", self.select_mode, "select", "selected" if self.selecting else "", "Select mods")
+            )
             action = btn("Add mods", self.add_menu, "plus", "primary")
         else:
             self.search.returnPressed.connect(self.search_online)
@@ -727,12 +728,19 @@ class Hammer(
                     ("Open Nexus Mods", lambda: self.web(NEXUS[:-1]), "link"),
                 ]
             )
-        self.menu(
-            [
+        folded = (
+            []
+            if self.header_optional[0].isVisible()
+            else [
                 ("Grid view", lambda: self.set_layout("grid"), "grid"),
                 ("List view", lambda: self.set_layout("list"), "list"),
                 None,
                 ("Select mods", self.select_mode, "select"),
+            ]
+        )
+        self.menu(
+            [
+                *folded,
                 ("Open mods folder", lambda: self.open_path(self.lib.mods), "folder"),
                 ("Refresh library", self.reload, "refresh"),
             ]
@@ -754,8 +762,8 @@ class Hammer(
                 b.setMaximumWidth(36 if icons else 16777215)
             for w in self.header_optional:
                 w.setVisible(step < 3)
-            self.header_overflow.setVisible(step >= 3)
-            badge.setVisible(step < 3)
+            self.header_overflow.setVisible(step >= 3 or self.page == "Installed")
+            badge.setVisible(step < 3 and bool(badge.property("wanted")))
             name.setVisible(step < 4)
             self.title_gap.changeSize(6 if step < 4 else 0, 0)
             items = [self.title.itemAt(i).widget() for i in range(self.title.count())]
@@ -872,8 +880,10 @@ class Hammer(
             )
         if not names and not installed and not self.remote:
             self.stack.addSpacing(36)
-            self.stack.addWidget(label("Browse Nexus Mods", "head"))
-            self.stack.addWidget(label("Choose a list above or search Nexus.", "muted", True))
+            head, note = self.browse_empty()
+            self.empty_labels = (label(head, "head"), label(note, "muted", True))
+            for w in self.empty_labels:
+                self.stack.addWidget(w)
         elif not names:
             self.stack.addSpacing(36)
             self.stack.addWidget(
