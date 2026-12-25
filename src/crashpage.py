@@ -2,17 +2,19 @@
 """Crashes on the Issues page: the list, the report and what mods reported."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
 import crashes
 import design as d
 import evidence
+import problems
 import storage
 from design import box, btn, label, line, row
 from journal import entries, read_log, span
-from library import VERSION, nxid
+from library import NEXUS, VERSION, nxid
 
 SHOWN = 3
+HISTORY = 120  # Sessions to compare a crash with.
 KEPT = 200  # Dismissed crash ids to remember. Older ones are forgotten, and their logs are old by then.
 
 
@@ -22,6 +24,7 @@ class CrashPage:
         self.cases = {}
         crashes.recall(self.lib.root / "sessions.json")
         self.all_crashes = False
+        self.silent = None  # The last session, when the game closed without writing a log.
 
     def dismissed(self):
         """Crashes removed from the Issues list with its dismiss button."""
@@ -52,8 +55,8 @@ class CrashPage:
             self.crash = None
             self.show_banner()
 
-    def sessions(self):
-        found = crashes.sessions(self.lib.settings.parent, live=self.game_state == "running")
+    def sessions(self, limit=40):
+        found = crashes.sessions(self.lib.settings.parent, limit, live=self.game_state == "running")
         crashes.remember(self.lib.root / "sessions.json")
         return found
 
@@ -69,7 +72,7 @@ class CrashPage:
                 session,
                 evidence.investigate(
                     session,
-                    self.sessions(),
+                    self.sessions(HISTORY),
                     {n: p for n, p in self.lib.folders.items() if n.casefold() not in crashes.CORE},
                     self.lib.title,
                     entries(read_log(self.lib.root)),
@@ -88,6 +91,14 @@ class CrashPage:
         if verdict.level == "Possible cause":
             return "A possible cause is " + verdict.title
         return "Hammer could not name a cause"
+
+    def known(self, name):
+        """The installed mod that a name from a log belongs to."""
+        return crashes.resolve(name, self.lib.folders) or name
+
+    def outcome(self, group, sessions):
+        """What happened since the newest crash of a group."""
+        return problems.outcome(group, sessions, self.suspect(group[0]), self.lib.title, self.known)
 
     def changed_after(self, n, crash):
         """Whether any file of the mod is newer than the crash."""
@@ -113,42 +124,60 @@ class CrashPage:
         return None if n in self.lib.enabled else ("The mod is turned off now", "Enable it again to test it.")
 
     def crash_when(self, crash):
-        return crash.when.strftime(self.lib.pref("date") + " at %H:%M")
+        return self.crash_when_at(crash.when)
+
+    def crash_when_at(self, when):
+        return when.strftime(self.lib.pref("date") + " at %H:%M")
 
     # The page
 
     def crash_groups(self, sessions):
-        """Crashes still listed under Issues, the same crash together."""
+        """Crashes still listed under Issues, those with the same problem together."""
         groups = {}
         dismissed = self.dismissed()
         for session in sessions:
             # A game stopped from Hammer has no ending in its log, and that is not a crash.
             if (crash := session.crash) and crash.id not in dismissed and not self.stopped_by_hammer(crash):
-                place = crash.where or crash.fault[1:] or crash.error or crash.context
-                groups.setdefault((crash.kind, crash.suspect, place), []).append(crash)
+                groups.setdefault(problems.key(crash), []).append(crash)
         return groups
 
+    def calm(self, group, sessions):
+        """Whether a problem stayed away long enough to stop asking for attention."""
+        return problems.outcome(group, sessions).state == "over"
+
     def crash_count(self):
-        """For the sidebar: listed crashes, counted once per kind of crash."""
+        """For the sidebar: problems that crashed the game and may do so again."""
         try:
-            return len(self.crash_groups(self.sessions()))
+            sessions = self.sessions()
+            return sum(not self.calm(g, sessions) for g in self.crash_groups(sessions).values())
         except (OSError, AttributeError):
             return 0
 
     def crash_section(self):
         sessions = self.sessions()
-        groups = self.crash_groups(sessions)
-        total = sum(map(len, groups.values()))
+        groups = list(self.crash_groups(sessions).values())
+        total = sum(map(len, groups))
         played = f"{len(sessions)} session{'s' * (len(sessions) != 1)}"
         self.section("Crashes", f"{total} in your last {played}" if total else "")
-        if not groups:
+        if len(groups) > 1:
+            heading = self.stack.takeAt(self.stack.count() - 1).widget()
+            ids = [c.id for group in groups for c in group]
+            clear = btn("Dismiss all", lambda: self.dismiss_all(ids), "", "flat")
+            heading.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            line_ = row(heading, clear)
+            line_.setAlignment(clear, Qt.AlignBottom)
+            self.stack.addLayout(line_)
+        if self.silent:
+            self.silent_panel()
+        elif not groups:
             text = f"Checked your last {played}." if sessions else "Darktide has not written any logs yet."
             self.panel("No crashes found", text, [], "check")
-        shown = list(groups.values())[: None if self.all_crashes else SHOWN]
+        groups.sort(key=lambda g: self.calm(g, sessions))  # What may happen again comes first.
+        shown = groups[: None if self.all_crashes else SHOWN]
         for group in shown:
-            self.crash_panel(group)
+            self.crash_panel(group, sessions)
         if hidden := len(groups) - len(shown):
-            more = btn(f"Show {hidden} older", self.show_crashes, "down")
+            more = btn(f"Show {hidden} more", self.show_crashes, "down")
             self.stack.addLayout(row(None, more, None))
         self.reported_section(sessions)
 
@@ -156,27 +185,79 @@ class CrashPage:
         self.all_crashes = True
         self.redraw()
 
-    def crash_panel(self, group):
+    def dismiss_all(self, ids):
+        text = "Remove every crash from this list? The game's logs stay, and new crashes still show up."
+        if self.confirm("Dismiss all crashes", text, "Dismiss all"):
+            self.dismiss(ids)
+
+    def crash_panel(self, group, sessions):
+        """One problem: what broke, what probably causes it, and whether it came back."""
         crash = group[0]
         verdict = self.case(crash)[1]
         n = verdict.mod
+        name, plain = problems.describe(crash)
+        if crash.kind in ("mod", "hint"):
+            name, plain = verdict.title, ""
+        elif crash.kind == "frozen" and not n:
+            plain = ""
+        cause = verdict.text
+        if n and crash.kind not in ("mod", "hint"):
+            sure = "is the likely cause" if verdict.level == "Likely cause" else "may be the cause"
+            cause = f"{verdict.title} {sure}. {verdict.text}"
         times = f"{len(group)} crashes, last on " if len(group) > 1 else "On "
         line = times + self.crash_when(crash) + "."
+        since = self.outcome(group, sessions)
+        line += f" {since.text}" if since.text else ""
         if status := self.crash_status(crash):
             line += f" {status[0]}."
-        actions = [d.badge(verdict.level, self.level_style(verdict.level))]
-        if n in self.lib.enabled and verdict.level == "Likely cause" and not self.changed_after(n, crash):
+        over = since.state == "over"
+        if over:
+            actions = [d.badge("Not seen lately", "badgeQuiet")]
+        else:
+            actions = [d.badge(verdict.level, self.level_style(verdict.level))]
+        likely = verdict.level == "Likely cause" and not over
+        if n in self.lib.enabled and likely and not self.changed_after(n, crash):
             actions.append(btn("Disable", lambda: self.disable_now(n), "power"))
         actions.append(btn("Details", lambda: self.crash_report(crash)))
         ids = [c.id for c in group]
         actions.append(btn("", lambda: self.dismiss(ids), "close", "flat", "Dismiss"))
         self.panel(
-            verdict.title,
-            verdict.text + "\n" + line,
+            name,
+            "\n".join(filter(None, [plain, cause, line])),
             actions,
             "bug",
-            "bad" if verdict.level == "Likely cause" else "warn",
+            "quiet" if over else "bad" if likely else "warn",
         )
+
+    # The game closed and left no log
+
+    def silent_line(self):
+        found = self.silent["clues"]
+        if found:
+            return found[0].title + ". " + found[0].text
+        return f"It ran for {span(self.silent['played'])} and wrote no log, so the cause is not known"
+
+    def silent_panel(self):
+        steps = " ".join(dict.fromkeys(self.silent["steps"])) or (
+            "If it keeps happening, launch vanilla once. If that works, a mod or the mod loader is involved. "
+            "If it does not, verify the game files in Steam or try another Proton version."
+        )
+        self.panel(
+            "Darktide closed without a log",
+            self.silent_line().rstrip(".") + f".\n{steps}\nOn {self.crash_when_at(self.silent['when'])}.",
+            [
+                btn("Launch vanilla", lambda: self.launch(False), "gamepad"),
+                btn("", self.dismiss_silent, "close", "flat", "Dismiss"),
+            ],
+            "bug",
+            "warn",
+        )
+
+    def dismiss_silent(self):
+        self.silent = None
+        self.show_banner()
+        if self.page == "Issues" and not self.steps:
+            self.redraw()
 
     def reported_section(self, sessions):
         """Errors that mods wrote to the log without stopping the game."""
@@ -239,6 +320,9 @@ class CrashPage:
         heading.addWidget(d.badge(verdict.level, self.level_style(verdict.level)), 0, Qt.AlignVCenter)
         l.addLayout(heading)
         l.addWidget(label(verdict.text, "", True))
+        broke, plain = problems.describe(crash)
+        if crash.kind not in problems.OTHER:
+            l.addWidget(label(f"What broke: {broke}. {plain}", "muted", True))
         l.addWidget(
             d.facts(
                 [
@@ -265,6 +349,10 @@ class CrashPage:
         if n in self.lib.folders and nxid(self.lib.info(n).get("url")):
             extra.insertWidget(
                 2, btn("Check for updates", lambda: (dlg.accept(), self.check_updates([n])), "refresh")
+            )
+            tip = "Copies the report and opens the mod's bug page on Nexus, where you can paste it"
+            extra.insertWidget(
+                1, btn("Report to author", lambda: self.report_to_author(crash), "bug", tip=tip)
             )
         l.addLayout(extra)
         details = "\n\n".join(f"{name}\n{text}" for name, text in evidence.technical(session))
@@ -311,7 +399,18 @@ class CrashPage:
         item.addWidget(label(text, "", True), 1)
         return item
 
+    def report_to_author(self, crash):
+        """Put the report on the clipboard and open the bug page. Posting it stays with the person."""
+        n = self.suspect(crash)
+        QApplication.clipboard().setText(self.report_text(crash))
+        self.web(NEXUS + f"{nxid(self.lib.info(n).get('url'))}?tab=bugs")
+        self.hint(f"Copied the report. Paste it on the bug page of {self.lib.title(n)}.")
+
     def copy_report(self, crash, button):
+        QApplication.clipboard().setText(self.report_text(crash))
+        button.setText("  Copied")
+
+    def report_text(self, crash):
         lib = self.lib
         session, verdict = self.case(crash)
         loaded = [n for n in lib.order if (n in session.loaded if session.loaded else n in lib.enabled)]
@@ -324,6 +423,7 @@ class CrashPage:
             "Game version: " + (session.version or "unknown"),
             f"{verdict.level}: {verdict.title}" + (f" ({crash.where})" if crash.where else ""),
             verdict.text,
+            "What broke: " + " ".join(problems.describe(crash)),
         ]
         for clue in verdict.clues:
             parts.append(f"- {clue.title}: " + clue.text.replace("\n", "; "))
@@ -331,5 +431,4 @@ class CrashPage:
             parts += ["", name + ":", text]
         when = "loaded in that session" if session.loaded else "enabled now"
         parts += ["", f"Mods {when} with their current versions ({len(mods)}): " + ", ".join(mods)]
-        QApplication.clipboard().setText("\n".join(parts))
-        button.setText("  Copied")
+        return "\n".join(parts)

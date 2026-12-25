@@ -4,6 +4,7 @@
 import shutil
 import sys
 import time
+from datetime import datetime
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QListWidget, QListWidge
 import crashes
 import design as d
 import desktop
+import evidence
 import overlap
 from design import box, btn, label, row
 from finder import Finder, valid
@@ -154,7 +156,26 @@ class Health:
             self.config("modded", True)
         return not patched and bool(self.lib.config.get("modded"))
 
+    def left_no_log(self):
+        """Whether the session that just ended wrote nothing. Without older logs Hammer may look in the wrong
+        place, so that says nothing."""
+        found = crashes.logs(self.lib.settings.parent)
+        if not found or not self.game_since:
+            return False
+        try:
+            return all(p.stat().st_mtime < self.game_since for p in found[:3])
+        except OSError:
+            return False
+
     def after_game(self):
+        self.cases.clear()  # The session that just ended can change what older crashes look like.
+        self.silent = None
+        stopped = any(t >= self.game_since for t in self.lib.config.get("stops", []) if isinstance(t, float))
+        if not stopped and self.left_no_log():
+            now = datetime.now().astimezone()
+            clues, steps = evidence.system_clues(evidence.system_lines(now))
+            played = max(0, time.time() - self.game_since)
+            self.silent = {"when": now, "played": played, "clues": clues, "steps": steps}
         self.find_crash()
         self.show_banner()
         # A session that ended before writing a log leaves an older crash as the newest one.
@@ -169,6 +190,9 @@ class Health:
             and not self.stopped_by_hammer(last)
         ):
             self.log("Problems", "Darktide stopped without an ending   ·   Details are in Issues")
+        elif self.silent:
+            self.log("Problems", "Darktide closed without a log   ·   " + self.silent_line())
+            self.alert("notify_game", "Darktide closed without a log", self.silent_line() + ".")
         if self.page == "Issues" and not self.steps:
             self.redraw()
 
@@ -247,6 +271,16 @@ class Health:
                     btn("See what happened", lambda: self.crash_report(self.crash), "", "primary"),
                 ],
                 "bad",
+            )
+        elif self.silent:
+            self.banner(
+                "bug",
+                "Darktide closed without a log",
+                self.silent_line(),
+                [
+                    btn("", self.dismiss_silent, "close", "flat", "Dismiss"),
+                    btn("What to try", lambda: self.go("Issues"), "", "primary"),
+                ],
             )
         elif self.mods_lost and self.page != "Game tools":
             self.banner(
@@ -547,6 +581,9 @@ class Health:
         self.title.addWidget(btn("Auto-sort", self.autosort, "order", "primary"))
         if self.finder:
             self.finder_section()
+        first = bool(self.crash_count() or self.silent)  # Setup checks and overlap are usually fine.
+        if first:
+            self.crash_section()
         self.section("Setup checks")
         ignored = [i for i in self.lib.issues() if self.lib.issue_ignored(i)]
         if not self.problems:
@@ -587,7 +624,8 @@ class Health:
                 actions.insert(0, d.badge(k))
             self.panel(self.lib.title(n) if n else k, issue.message, actions, key="issues")
         self.overlap_section()
-        self.crash_section()
+        if not first:
+            self.crash_section()
         if not self.finder:
             self.finder_section()
         if ignored:

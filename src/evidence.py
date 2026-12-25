@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 import desktop
+import problems
 from crashes import CORE, FILE, resolve
 from journal import names, span
 
@@ -47,6 +48,35 @@ XID = {
     "119": "The graphics card's own controller stopped responding",
 }
 
+# Missions by the id in the log, with the names the game shows in English.
+MISSIONS = {
+    "cm_archives": "Archivum Sycorax",
+    "cm_habs": "Hab Dreyko",
+    "cm_raid": "Warren 6-19",
+    "core_research": "Clandestium Gloriana",
+    "dm_forge": "Smelter Complex HL-17-36",
+    "dm_propaganda": "Relay Station TRS-150",
+    "dm_rise": "Ascension Riser 31",
+    "dm_stockpile": "Silo Cluster 18-66/a",
+    "fm_armoury": "Mercantile HL-70-04",
+    "fm_cargo": "Consignment Yard HL-17-36",
+    "fm_resurgence": "Enclavum Baross",
+    "hm_cartel": "Vigil Station Oblivium",
+    "hm_complex": "Comms-Plex 154/2f",
+    "hm_strain": "Refinery Delta-17",
+    "km_enforcer": "Magistrati Oubliette TM8-707",
+    "km_enforcer_twins": "The Orthus Offensive",
+    "km_heresy": "Dark Communion",
+    "km_station": "Chasm Station HL-16-11",
+    "lm_cooling": "Power Matrix HL-17-36",
+    "lm_rails": "Chasm Logistratum",
+    "lm_scavenge": "Excise Vault Spireside-13",
+    "op_no_mans_land": "No Man's Land",
+    "op_train": "Rolling Steel",
+    "psykhanium": "Mortis Trials",
+    "spillway": "Spillway",
+}
+
 
 @dataclass
 class Clue:
@@ -81,6 +111,8 @@ def explain(error):
         return "It expected a value that was empty."
     if found := re.search(r"module '([^']+)' not found", error):
         return f"It needs the file {found[1]}, which this version of the game does not have."
+    if found := re.search(r"loop or previous error loading module '([^']+)'", error):
+        return f"It could not load the game script {found[1]}. A mod that changes that script can cause this."
     if found := re.search(r"attempt to (?:perform arithmetic on|compare|concatenate)", error):
         return "It calculated with a value that was missing or of the wrong kind."
     if found := re.search(r"bad argument #(\d+) to '([^']+)'", error):
@@ -117,6 +149,9 @@ def place(session):
             return "On the Mourningstar"
         if session.mission.startswith("tg_"):
             return "In the Psykhanium"
+        if name := MISSIONS.get(session.mission):
+            return "In " + name
+        # A mission that is newer than the list above.
         return f"In a mission ({session.mission.replace('_', ' ')})" if session.mission else "In the game"
     return {
         "StateLoading": "On a loading screen",
@@ -343,6 +378,10 @@ def changes(session, sessions, activity=()):
     return added, lines[:5]
 
 
+def verb(difference):
+    return "was" if len(difference.mods) == 1 else "were"
+
+
 def investigate(session, sessions, folders, title, activity=(), system=None):
     """Every clue about the crash of one session, and the best explanation for it.
 
@@ -356,6 +395,7 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
 
     clues, steps = [], []
     likely = possible = None  # (title, text, mod)
+    reasons = {}  # What speaks against each mod when the trail names none, as {mod: [(weight, sentence)]}.
     suspect = known(crash.suspect)
 
     # The script trail
@@ -439,22 +479,44 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
         likely = likely or (title(n), f"The engine failed on {resource}, which {title(n)} uses.", n)
     for n, target in hooks[:4]:
         clues.append(Clue("code", f"{title(n)} changes the code that failed", target, n))
-    if hooks:
-        n, target = hooks[0]
-        possible = possible or (title(n), f"The error is in {target}, which {title(n)} changes.", n)
+        reasons.setdefault(n, []).append((2, f"It changes {target}, where the error is."))
+
+    # What sets the sessions that crashed like this apart from the others
+    difference = None
+    if crash.kind in ("engine", "script"):
+        difference, missing = problems.compare(crash, session, sessions, known)
+        if difference:
+            who = names((title(n) for n in difference.mods), 3)
+            one = difference.mods[0] if len(difference.mods) == 1 else ""
+            clues.insert(
+                0, Clue("target", f"{who} {verb(difference)} on {difference.short}", difference.text, one)
+            )
+            for n in difference.mods:
+                together = f" So were {names((title(m) for m in difference.mods if m != n), 3)}."
+                reasons.setdefault(n, []).insert(
+                    0, (3, f"It was {difference.sentence}." + (together if not one else ""))
+                )
+        if missing:
+            who = names((title(n) for n in missing.mods), 3)
+            clues.append(Clue("info", f"{who} {verb(missing)} off {missing.short}", missing.text))
+        for n, when in problems.named(crash, sessions).items():
+            n = known(n)
+            clues.append(
+                Clue("bug", f"{title(n)} is named in a similar crash", when.strftime("%Y-%m-%d at %H:%M"), n)
+            )
+            reasons.setdefault(n, []).append((2, "The error trail of a similar crash names it."))
 
     # What mods did, and what was new
-    for n, ago, message in crash.nearby if crash.kind in ("engine", "script", "frozen") else ():
-        n = known(n)
-        ago = f"{ago} second{'s' * (ago != 1)}"
-        clues.append(Clue("clock", f"{title(n)} was active {ago} before", message[:300], n))
-        # It counts for more when that mod also uses the part of the engine that failed.
-        if n in users or not possible:
-            extra = f" It also uses the {area} that failed." if crash.context and n in users else ""
-            possible = (title(n), f"{title(n)} was active {ago} before the crash.{extra}", n)
-    if not possible and len(users) == 1:
-        n = users[0]
-        possible = (title(n), f"It is the only mod that uses the {area} that failed.", n)
+    nearby = crash.nearby if crash.kind in ("engine", "script", "frozen") else ()
+    for n in users:
+        ago = next((ago for name, ago, _ in nearby if known(name) == n), None)
+        if ago is not None:
+            text = (
+                f"It was active {ago} second{'s' * (ago != 1)} before and also uses the {area} that failed."
+            )
+            reasons.setdefault(n, []).append((1, text))
+        elif len(users) == 1:
+            reasons.setdefault(n, []).append((1, f"It is the only mod that uses the {area} that failed."))
     added, lines = changes(session, sessions, activity)
     added = {known(n) for n in added}
     if added:
@@ -466,11 +528,29 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
                 next(iter(added)) if len(added) == 1 else "",
             )
         )
-        if not possible and len(added) == 1:
-            n = next(iter(added))
-            possible = (title(n), "It was not enabled in the last session that ended normally.", n)
+        if len(added) == 1:
+            text = "It was not enabled in the last session that ended normally."
+            reasons.setdefault(next(iter(added)), []).append((1, text))
     if lines:
         clues.append(Clue("updates", "Changed since the last good session", "\n".join(lines)))
+    if nearby:
+        # Some mods write to the log all the time, so on its own this says nothing about the cause.
+        lines = [
+            f"{title(known(n))}, {ago} second{'s' * (ago != 1)} before: {m[:160]}" for n, ago, m in nearby
+        ]
+        clues.append(Clue("clock", "Last messages from mods", "\n".join(lines)))
+    if reasons and not likely:
+        n = max(reasons, key=lambda n: sum(weight for weight, _ in reasons[n]))
+        case = sorted(reasons[n], key=lambda r: -r[0])
+        found = (title(n), " ".join(text for _, text in case[:2]), n)
+        # Sessions that differ and a second, separate reason to look at the same mod.
+        if difference and n in difference.mods and len(difference.mods) == 1 and sum(w for w, _ in case) >= 5:
+            likely = found
+        elif not possible or case[0][0] >= 3:
+            possible = found
+            steps.append(
+                f"Turn {title(n)} off and play as before. Hammer keeps track of whether the crash returns."
+            )
     if suspect and crash.kind in ("mod", "hint"):
         fine = sum(
             s.closed and s.when > session.when and s.played >= 60 and suspect in map(known, s.loaded)

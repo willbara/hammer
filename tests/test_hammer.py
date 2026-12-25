@@ -1812,7 +1812,7 @@ class Fixture(unittest.TestCase):
             alert.reset_mock()
             w.game_since = time.time() + 60
             w.after_game()
-            alert.assert_not_called()
+            self.assertEqual(alert.call_args.args[1], "Darktide closed without a log")
         self.session.return_value = ("", 0)
         w.watch_game()
         self.assertIn("Launch modded", [x.text() for x in w.play.findChildren(QLabel)])
@@ -3038,6 +3038,177 @@ class Fixture(unittest.TestCase):
         self.assertEqual((found.level, found.mod), ("Likely cause", "Third"))
         self.assertNotIn("somebody", str(evidence.technical(session)))
 
+    def past(self, hours, loaded, stack=(), closed=False, played=600, visited=("cm_raid",), **crash):
+        """A session from some hours ago, for the comparison of many."""
+        from datetime import datetime, timedelta
+
+        when = datetime(2026, 12, 20, 12).astimezone() - timedelta(hours=hours)
+        found = None
+        if not closed:
+            kind = crash.pop("kind", "script")
+            found = crashes.Crash(f"s{hours}", Path("x.log"), when, kind, stack=tuple(stack), **crash)
+        return crashes.Session(
+            f"s{hours}",
+            Path("x.log"),
+            when,
+            played,
+            closed,
+            "1.14",
+            loaded=frozenset(loaded),
+            crash=found,
+            visited=visited,
+        )
+
+    WEAPON = ("[1] @scripts/extension_systems/weapon/weapon_system.lua:5: in function update",)
+
+    def judged(self, sessions):
+        folders = {n: self.mods / n for n in ("First", "Second", "Third")}
+        return evidence.investigate(sessions[0], sessions, folders, str, (), [])
+
+    def test_writing_to_the_log_is_not_a_cause(self):
+        chatty = self.past(0, ["First", "Third"], self.WEAPON, nearby=(("First", 2, "all is well"),))
+        found = self.judged([chatty])
+        self.assertEqual((found.level, found.mod), ("No clear cause", ""))
+        self.assertIn("First, 2 seconds before: all is well", found.clues[-1].text)
+        self.assertEqual(found.clues[-1].mod, "", "a message alone offers no button to disable the mod")
+
+    def test_crashed_sessions_are_compared_with_normal_ones(self):
+        bad = [self.past(i, ["First", "Third"], self.WEAPON) for i in range(5)]
+        fine = [self.past(i, ["First"], closed=True) for i in range(10, 16)]
+        found = self.judged(bad + fine)
+        self.assertEqual((found.level, found.mod), ("Possible cause", "Third"))
+        self.assertIn("all 5 similar crashes, but in only 0 of 6 normal sessions", found.text)
+        # A mod that is always on says nothing, however often it crashes.
+        everywhere = [self.past(i, ["First", "Third"], closed=True) for i in range(10, 16)]
+        self.assertEqual(self.judged(bad + everywhere).mod, "")
+        # Too few sessions, sessions of another game version and visits to the hub are no comparison.
+        from dataclasses import replace
+
+        for others in (
+            bad[:2] + fine,
+            bad + [replace(s, version="1.13") for s in fine],
+            bad + [replace(s, visited=("hub_ship",)) for s in fine],
+        ):
+            self.assertNotIn("similar crashes", self.judged(others).text)
+        # The same mod named in the trail of a similar crash settles it.
+        named = self.past(6, ["First", "Third"], self.WEAPON, kind="mod", mods=("Third",))
+        self.assertEqual(self.judged([*bad, named, *fine]).level, "Likely cause")
+
+    def test_a_missing_mod_can_stand_out(self):
+        bad = [self.past(i, ["First"], self.WEAPON) for i in range(5)]
+        fine = [self.past(i, ["First", "Second"], closed=True) for i in range(10, 16)]
+        found = self.judged(bad + fine)
+        self.assertEqual(found.mod, "")
+        self.assertIn("Second was off in all 5 similar crashes", [c.title for c in found.clues])
+
+    def test_crashes_with_the_same_problem_share_a_card(self):
+        import problems
+
+        recoil = ("[1] @scripts/extension_systems/recoil/recoil_extension.lua:7: in function update",)
+        weapon, other = self.past(1, ["First"], self.WEAPON).crash, self.past(2, ["First"], recoil).crash
+        self.assertEqual(problems.key(weapon), problems.key(other))
+        replayed = (*recoil, "[2] @scripts/x.lua:1: in function server_correction_occurred")
+        self.assertEqual(problems.key(self.past(3, ["First"], replayed).crash), ("area", "sync"))
+        self.assertEqual(problems.describe(weapon)[0], "Weapon handling")
+        # The runners of every extension and a mod's own files do not name an area.
+        runner = ("[1] @scripts/foundation/managers/extension/extension_system_base.lua:3: in function a",)
+        self.assertIsNone(problems.area(self.past(4, ["First"], runner).crash))
+        for crash in (weapon, self.past(5, [], kind="frozen").crash, self.past(6, [], kind="engine").crash):
+            self.assertTrue(all(problems.describe(crash)))
+
+    def test_what_came_after_a_crash(self):
+        import problems
+
+        def after(*sessions, mod=""):
+            sessions = sorted(sessions, key=lambda s: s.when, reverse=True)
+            return problems.outcome([s.crash for s in sessions if s.crash], sessions, mod)
+
+        crash = self.past(20, ["First", "Third"], self.WEAPON)
+        self.assertEqual(after(crash).state, "waiting")
+        short = after(crash, self.past(10, ["First"], closed=True), mod="Third")
+        self.assertEqual(short.state, "quiet")
+        self.assertEqual(
+            short.text,
+            "No crash like this in 1 session with a mission since, 10 min in total, all without Third.",
+        )
+        later = [self.past(i, ["First", "Third"], closed=True, played=1500) for i in range(1, 6)]
+        self.assertEqual(after(crash, *later, mod="Third").state, "over")
+        hub = [self.past(i, ["First"], closed=True, visited=("hub_ship",)) for i in range(1, 6)]
+        self.assertEqual(after(crash, *hub).state, "waiting", "the crash happens in missions")
+        again = after(crash, self.past(10, ["First"], self.WEAPON))
+        self.assertEqual((again.state, again.text), ("back", "It happened again without Third."))
+
+    def test_missions_have_their_names(self):
+        log = (
+            "<<crashify-property>>mission = hub_ship<</crashify-property>>\n"
+            "<<crashify-property>>mission = cm_raid<</crashify-property>>\n"
+            "23:30:41.000 [Lua] <<value>>Entering Game State StateGameplay<</value>>"
+        )
+        session = crashes.session(self.log(log))
+        self.assertEqual(session.visited, ("hub_ship", "cm_raid"))
+        self.assertEqual(evidence.place(session), "In Warren 6-19")
+        crashes.cached.cache_clear()
+        new = crashes.session(self.log(log.replace("cm_raid", "zz_new_one")))
+        self.assertEqual(evidence.place(new), "In a mission (zz new one)")
+
+    def test_issues_lead_with_crashes(self):
+        def headings(w):
+            return [x.property("plain") for x in w.content.findChildren(QLabel) if x.objectName() == "label"]
+
+        w = self.crash_window()
+        w.go("Issues")
+        self.assertTrue(headings(w)[0].startswith("Crashes"))
+        w.dismiss([w.crash.id])
+        self.assertTrue(headings(w)[0].startswith("Setup checks"))
+
+    def test_dismiss_all_crashes(self):
+        self.log(self.MOD_CRASH, "console-2026-12-18-20.00.00-b.log")
+        w = self.crash_window()
+        with patch.object(crashes, "resolve", side_effect=lambda n, _: n):
+            w.go("Issues")
+        names = [b.text().strip() for b in w.content.findChildren(QPushButton)]
+        self.assertNotIn("Dismiss all", names, "one problem has its own button")
+        self.log(self.ENGINE_CRASH, "console-2026-12-17-20.00.00-c.log")
+        w.redraw()
+        with patch.object(w, "confirm", return_value=True):
+            self.click(w, "Dismiss all")
+        self.assertEqual(w.crash_count(), 0)
+        self.assertIn("No crashes found", [x.text() for x in w.content.findChildren(QLabel)])
+
+    def test_report_goes_to_the_authors_bug_page(self):
+        w = self.crash_window()
+        with patch.object(w, "web") as web:
+            w.report_to_author(w.crash)
+        web.assert_called_once_with(NEXUS + "123?tab=bugs")
+        report = QApplication.clipboard().text()
+        self.assertIn("First.lua:88", report)
+        self.assertNotIn(str(Path.home()), report)
+
+    def test_closing_without_a_log_is_reported(self):
+        path = self.log("fine")
+        config = Library(self.cfg).config
+        dump(self.cfg / "settings.json", {**config, "settings_path": str(path.parent.parent / "u.config")})
+        w = self.window()
+        w.game_since = time.time() + 5
+        with patch("evidence.system_lines", return_value=["Killed /x/Darktide.exe due to memory"]):
+            w.after_game()
+        self.assertIn("ran out of memory", w.silent_line())
+        self.assertTrue(w.banners.isVisible())
+        w.go("Issues")
+        shown = [x.text() for x in w.content.findChildren(QLabel)]
+        self.assertIn("Darktide closed without a log", shown)
+        self.assertNotIn("No crashes found", shown)
+        w.dismiss_silent()
+        self.assertIn("No crashes found", [x.text() for x in w.content.findChildren(QLabel)])
+        # Stopping the game from Hammer is no mystery, and a session with a log has its own ending.
+        w.config("stops", [time.time() + 6])
+        w.after_game()
+        self.assertIsNone(w.silent)
+        w.config("stops", [])
+        w.game_since = path.stat().st_mtime - 60
+        w.after_game()
+        self.assertIsNone(w.silent)
+
     def test_resource_hash_matches_the_engine(self):
         # A pair that the game itself logged.
         self.assertEqual(
@@ -3057,7 +3228,7 @@ class Fixture(unittest.TestCase):
             self.investigated(self.ENGINE_CRASH, [killed])[1].title, "The computer ran out of memory"
         )
         other = "Memory cgroup out of memory: Killed process 4 (python) total-vm:1kB"
-        self.assertEqual(self.investigated(self.ENGINE_CRASH, [other])[1].level, "Possible cause")
+        self.assertEqual(self.investigated(self.ENGINE_CRASH, [other])[1].level, "No clear cause")
         lost = "23:34:39.000 DXGI_ERROR_DEVICE_REMOVED: GetDeviceRemovedReason() = DXGI_ERROR_DEVICE_HUNG\n"
         body = self.ENGINE_CRASH.replace("23:34:40.000 <<Crash>>", lost + "23:34:40.000 <<Crash>>")
         self.assertEqual(self.investigated(body)[1].title, "The game lost the graphics card")

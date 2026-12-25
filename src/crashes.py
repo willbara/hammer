@@ -17,7 +17,7 @@ START_LIMIT = 256 * 1024
 READ_LIMIT = 3 * 1024 * 1024
 RECENT = 30  # Seconds before a crash in which a reported mod error counts.
 NEARBY = 15  # Seconds before a crash in which other mod messages count.
-KEEP = 60  # Sessions remembered between starts.
+KEEP = 150  # Sessions remembered between starts.
 
 FILE = re.compile(r'mods/([^/"\]]+)/([^\s":]+):(\d+)')
 CHUNK = re.compile(r'\[string "[./]*mods/([^/"]+)')
@@ -79,6 +79,7 @@ class Session:
     loaded: frozenset = frozenset()
     errors: tuple = field(default=(), repr=False)  # (mod, times, last message), most frequent first.
     crash: Crash | None = None
+    visited: tuple = ()  # Every mission of the session in order, the Mourningstar and Psykhanium included.
 
 
 def block(text, name):
@@ -216,7 +217,8 @@ def read_crash(text, session, log, when):
 
 
 def read_session(text, name, log, when):
-    values = dict(PROPERTY.findall(text))
+    properties = PROPERTY.findall(text)
+    values = dict(properties)
     times = CLOCK.findall(text[:20000])[:1] + CLOCK.findall(text[-60000:])[-1:]
     state = STATE.match(text, max(0, text.rfind("Entering Game State ")))
     crash = read_crash(text, name, log, when)
@@ -244,6 +246,7 @@ def read_session(text, name, log, when):
         - set(CORE),
         errors=tuple((n, count, last[n]) for n, count in found.most_common()),
         crash=crash,
+        visited=tuple(dict.fromkeys(v for k, v in properties if k == "mission" and v)),
     )
 
 
