@@ -741,6 +741,16 @@ class Library:
         self.log("Mods", self.describe_changes())
         self.scan()
 
+    def pending(self):
+        """What is not applied yet, in a few words."""
+        order, enabled = self.initial
+        counts = [
+            (len(self.enabled - enabled), "turned on"),
+            (len(enabled - self.enabled), "turned off"),
+            (len(displaced(order, self.order)), "moved"),
+        ]
+        return ", ".join(f"{n} {what}" for n, what in counts if n)
+
     def describe_changes(self):
         """What saving the load order changes."""
         order, enabled = self.initial

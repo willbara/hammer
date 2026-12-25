@@ -366,7 +366,7 @@ class Health:
                 )
             )
         else:
-            self.undo()
+            self.discard()
 
     # Problem finder
 
@@ -473,7 +473,7 @@ class Health:
             return
         self.lib.enabled = set(finder.testing) & set(self.lib.order)
         if not self.apply():
-            return self.undo()
+            return self.discard()
         finder.state["since"] = time.time()
         self.finder = finder
         dump(self.lib.root / "finder.json", finder.state)
@@ -511,7 +511,7 @@ class Health:
         added = self.lib.enabled - original
         self.lib.enabled = (original | added) & set(self.lib.order) - set(keep_off)
         if not self.apply():
-            return self.undo()
+            return self.discard()
         self.finder = None
         (self.lib.root / "finder.json").unlink(missing_ok=True)
         self.redraw()

@@ -72,6 +72,8 @@ NAVIGATION = [
 ]
 PAGES = [*NAVIGATION, ("Play history", "clock"), ("Activity", "history"), ("Settings", "gear")]
 
+SEARCHABLE = ("Installed", "Browse", "Load order", "Settings", "Activity")
+
 
 class Hammer(
     BrowserLinks,
@@ -122,6 +124,8 @@ class Hammer(
                 first = self.lib.config.get("last_page")
             self.page = first if first in dict(PAGES) else "Installed"
         self.queries = {}
+        self.steps_back, self.steps_ahead = [], []
+        self.tracked = self.base = None
         self.category = ""
         self.filter = ""
         self.sort = self.lib.pref("sort")
@@ -153,6 +157,7 @@ class Hammer(
             ("F5", self.reload),
             ("Ctrl+O", self.files),
             ("Ctrl+Z", self.undo),
+            ("Ctrl+Shift+Z", self.redo),
             ("Escape", self.escape),
             ("Ctrl+K", self.command_bar),
         ]:
@@ -164,7 +169,7 @@ class Hammer(
             self.start_watching()
 
     def focus_search(self):
-        if self.page in ("Installed", "Browse", "Settings", "Activity"):
+        if self.page in SEARCHABLE:
             self.search.setFocus()
             self.search.selectAll()
 
@@ -175,7 +180,7 @@ class Hammer(
             return self.close_inspector()
         if self.selecting:
             self.select_mode()
-        elif self.page in ("Installed", "Browse", "Settings", "Activity"):
+        elif self.page in SEARCHABLE:
             self.search.clear()
 
     def log(self, kind, text):
@@ -235,7 +240,7 @@ class Hammer(
         if answer == 1:
             return self.apply()
         if answer == 2:
-            self.undo()
+            self.discard()
             return True
         return False
 
@@ -305,6 +310,7 @@ class Hammer(
                 self.pending_action = None
                 self.pending_updates = None
                 self.queries.pop("Settings", None)
+            self.queries.pop("Load order", None)
             if self.page == "Activity":
                 self.queries.pop("Activity", None)
                 self.log_kind, self.log_shown = "", LOG_PAGE
@@ -624,14 +630,14 @@ class Hammer(
         bottom = box(QHBoxLayout, self.bar, (24, 10, 24, 10))
         bottom.addLayout(
             row(
-                label("Unsaved load order", "head"),
+                label("", "head"),
                 None,
-                btn("Discard", self.undo),
+                btn("Discard", self.discard),
                 btn("Apply changes", self.apply, "check", "primary"),
             )
         )
         self.unsaved = bottom.itemAt(0).layout().itemAt(0).widget()
-        self.bar.setVisible(lib.dirty)
+        self.track()
         body.addWidget(self.bar)
         if self.page in ("Installed", "Browse"):
             self.library_page()
@@ -1088,7 +1094,39 @@ class Hammer(
         self.redraw()
         self.hint(f"Moved {self.lib.title(n)} to position {order.index(n) + 1}")
 
+    def track(self):
+        """Note each pending change for undo and redo, and say in the bar what is not applied yet."""
+        lib = self.lib
+        now = lib.order.copy(), lib.enabled.copy()
+        if self.base is not lib.initial:  # The files were read again, so earlier steps mean nothing now.
+            self.base = lib.initial
+            self.tracked = tuple(v.copy() for v in lib.initial)
+            self.steps_back, self.steps_ahead = [], []
+        if now != self.tracked:
+            self.steps_back.append(self.tracked)
+            self.steps_ahead.clear()
+            self.tracked = now
+        self.unsaved.setText(lib.pending())
+        self.unsaved.setToolTip(d.split(lib.describe_changes())[1] if lib.dirty else "")
+        self.bar.setVisible(lib.dirty)
+
+    def step(self, source, target, nothing):
+        if not source:
+            return self.hint(nothing)
+        target.append(self.tracked)
+        self.tracked = source.pop()
+        self.lib.order, self.lib.enabled = (v.copy() for v in self.tracked)
+        self.redraw()
+
     def undo(self):
+        """Take back the last pending change."""
+        self.step(self.steps_back, self.steps_ahead, "No pending change to undo")
+
+    def redo(self):
+        self.step(self.steps_ahead, self.steps_back, "Nothing to redo")
+
+    def discard(self):
+        """Take back every pending change. Undo brings them back one by one."""
         if self.lib.dirty:
             self.lib.order, self.lib.enabled = (v.copy() for v in self.lib.initial)
             self.redraw()
@@ -1115,6 +1153,12 @@ class Hammer(
 
     def order_page(self):
         l = self.lib
+        self.search = d.Search(self.queries.get("Load order", ""), "Find a mod")
+        self.search.setMinimumWidth(130)
+        self.search.setMaximumWidth(230)
+        self.search.textChanged.connect(self.find_in_order)
+        self.search.returnPressed.connect(self.next_in_order)
+        self.title.addWidget(self.search, 1)
         self.title.addWidget(btn("Sorting rules", self.rules_editor, "settings"))
         self.title.addWidget(btn("Auto-sort", self.autosort, "order", "primary"))
         self.head.addWidget(
@@ -1163,6 +1207,33 @@ class Hammer(
         w.itemSelectionChanged.connect(selected)
         selected()
         self.stack.addLayout(row(*moves, None, *states))
+        if self.queries.get("Load order"):
+            QTimer.singleShot(0, self.next_in_order)
+
+    def matches_order(self, n):
+        q = self.queries.get("Load order", "").casefold().split()
+        text = f"{self.lib.title(n)} {n}".casefold()
+        return all(word in text for word in q)
+
+    def find_in_order(self, text):
+        """Jump to the first match and dim the rest. Every row stays, so dragging works as always."""
+        self.queries["Load order"] = text
+        self.renumber()
+        if text.strip():
+            self.orderlist.setCurrentRow(-1)
+            self.next_in_order()
+        else:
+            self.orderlist.clearSelection()
+
+    def next_in_order(self):
+        """Select the next match, starting over after the last one."""
+        w = self.orderlist
+        found = [i for i in range(w.count()) if self.matches_order(w.item(i).data(Qt.UserRole))]
+        if not found or not self.queries.get("Load order", "").strip():
+            return w.clearSelection()
+        target = next((i for i in found if i > w.currentRow()), found[0])
+        w.setCurrentRow(target)
+        w.scrollToItem(w.item(target), QAbstractItemView.PositionAtCenter)
 
     def renumber(self):
         w = self.orderlist
@@ -1172,7 +1243,8 @@ class Hammer(
             n = i.data(Qt.UserRole)
             i.setText(f"{j + 1:02}       {self.lib.title(n)}")
             i.setData(d.Columns.ROLE, n)
-            i.setForeground(d.QColor("#f2f2f3" if n in self.lib.enabled else "#87878c"))
+            shown = "#f2f2f3" if n in self.lib.enabled else "#87878c"
+            i.setForeground(d.QColor(shown if self.matches_order(n) else "#4d4d53"))
         w.blockSignals(False)
 
     def order_toggle(self, i):
@@ -1181,7 +1253,7 @@ class Hammer(
             self.lib.enabled.add(n)
         else:
             self.lib.enabled.discard(n)
-        self.bar.setVisible(self.lib.dirty)
+        self.track()
         self.renumber()
 
     def order_enable(self, state):
@@ -1192,7 +1264,7 @@ class Hammer(
         w = self.orderlist
         self.lib.order = [w.item(i).data(Qt.UserRole) for i in range(w.count())]
         self.renumber()
-        self.bar.setVisible(self.lib.dirty)
+        self.track()
 
     def move_selected(self, v):
         w = self.orderlist

@@ -274,6 +274,6 @@ class HistoryPage:
         else:
             self.lib.order, self.lib.enabled = way.order, way.enabled
             if not self.apply():
-                return self.undo()
+                return self.discard()
         self.redraw()
         self.notify(f"Went back to the setup of {self.crash_when_at(session.when)}", "Mods")
