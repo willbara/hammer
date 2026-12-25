@@ -175,10 +175,15 @@ def saved_order(src):
         return z.read("mods/" + ORDER)
 
 
+def listed_in(src):
+    """The load order of a snapshot as {mod: whether it was on}. Comments can look like mods that were off."""
+    lines = (s.strip() for s in saved_order(src).decode("utf-8-sig", "replace").splitlines())
+    return {s.removeprefix("--").split("--")[0].strip(): not s.startswith("--") for s in lines if s}
+
+
 def enabled_in(src):
     """The mods that were on in a snapshot."""
-    lines = (s.strip() for s in saved_order(src).decode("utf-8-sig", "replace").splitlines())
-    return {s.split("--")[0].strip() for s in lines if s and not s.startswith("--")}
+    return {n for n, on in listed_in(src).items() if on}
 
 
 def take(src, name, root):

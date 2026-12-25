@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 import design as d
 import desktop
+import history
 import storage
 from design import box, btn, label, row
 from journal import KINDS, names, read_log
@@ -226,12 +227,7 @@ class Pages:
             return self.fail("Finish the current download before switching profiles.")
         if self.finder_busy():
             return
-        if not self.clean() or not self.confirm(
-            "Switch profile",
-            f"Save the active setup and replace managed mods with {path.stem}? Only switch to trusted profiles.",
-        ):
-            return
-        if not self.game_closed():
+        if not self.clean() or not self.approve_switch(path) or not self.game_closed():
             return
         self.pack_profile(self.profile_path(self.lib.config.get("profile", "Default")))
         storage.restore(self.lib, path)
@@ -240,6 +236,60 @@ class Pages:
         self.load_mod_settings(path)
         self.show_page()
         self.notify("Switched to profile " + path.stem, "Backups")
+
+    def profile_changes(self, path):
+        """What switching to a profile changes, as (heading, lines)."""
+        lib = self.lib
+        order = storage.listed_in(path)
+        versions = storage.contents(path)
+        now = history.current(lib)
+        on = {n for n in versions if order.get(n)}
+        then = history.Setup(
+            frozenset(on), tuple(n for n in order if n in versions), {n: v for n, v in versions.items() if v}
+        )
+        gone = {n for n in lib.order if n not in versions}
+
+        def title(n):
+            return CORE[n][0] if n in CORE else lib.title(n)
+
+        def listing(mods):
+            return [names(sorted(map(title, mods), key=str.casefold), 40)] if mods else []
+
+        changed = [f"{title(n)}: {a} to {b}" for n, (a, b) in history.version_changes(now, then).items()]
+        return [
+            ("Turns on", listing(on - now.mods)),
+            ("Turns off", listing(now.mods - on - gone)),
+            ("Not in this profile", listing(gone)),
+            ("Other versions", sorted(changed, key=str.casefold)),
+            ("Moves", listing(history.moved(now, then))),
+        ]
+
+    def list_changes(self, layout, parts):
+        """Headings with what changes below each. Empty ones are left out."""
+        for heading, lines in parts:
+            if lines:
+                part = box(QVBoxLayout, space=4)
+                part.addWidget(label(heading, "label"))
+                part.addWidget(label("\n".join(lines), "", True))
+                layout.addLayout(part)
+
+    def approve_switch(self, path):
+        """Show what a profile changes before switching to it."""
+        dlg, l = self.dialog("Switch to " + path.stem, 560)
+        active = self.lib.config.get("profile", "Default")
+        l.addWidget(
+            label(f"Saves your setup as {active} first. Only switch to profiles you trust.", "muted", True)
+        )
+        try:
+            parts = self.profile_changes(path)
+        except KeyError:  # A ZIP from elsewhere can keep its mods in another place.
+            l.addWidget(label("Hammer can't tell what this one changes.", "", True))
+        else:
+            self.list_changes(l, parts)
+            if not any(lines for _, lines in parts):
+                l.addWidget(label("It has the same mods as your setup now.", "", True))
+        l.addLayout(row(None, btn("Cancel", dlg.reject), btn("Switch", dlg.accept, "layers", "primary")))
+        return bool(dlg.exec())
 
     def rename(self, p, active):
         if dest := self.name_dialog("Rename profile", p.stem):

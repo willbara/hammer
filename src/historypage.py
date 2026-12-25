@@ -223,9 +223,7 @@ class HistoryPage:
         l.addWidget(label(f"From {self.crash_when_at(session.when)}. No mod is removed.", "muted", True))
 
         def part(heading, lines):
-            if lines:
-                l.addWidget(label(heading, "label"))
-                l.addWidget(label("\n".join(lines), "", True))
+            self.list_changes(l, [(heading, lines)])
 
         new = [n for n in way.restore if n not in way.older]
         part(

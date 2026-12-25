@@ -320,10 +320,49 @@ class Fixture(unittest.TestCase):
         p = w.profile_path("Other")
         storage.pack(w.lib, p)
         storage.Plan().install(w.lib, remove={"First"})
-        with patch.object(w, "confirm", return_value=True):
+        with patch("panels.Sheet.exec", return_value=1):
             w.switch(p)
         self.assertIn("First", w.lib.folders)
         self.assertTrue(w.profile_path("Default").exists())
+
+    def test_switching_shows_what_changes(self):
+        w = self.window()
+        other = w.profile_path("Other")
+        w.pack_profile(other)  # First and Third on, all at 1.0.
+        self.assertFalse(any(lines for _, lines in w.profile_changes(other)))
+        self.update_first(w, "2.0")
+        for n in ("Fourth", "Fifth"):
+            (self.mods / n).mkdir()
+            (self.mods / n / (n + ".mod")).write_text("return {}")
+        shutil.rmtree(self.mods / "Third")
+        self.order.write_bytes(b"Fourth\r\nSecond\r\nFirst\r\nFifth\r\n")
+        w.lib.scan()
+        self.assertEqual(
+            [(heading, lines) for heading, lines in w.profile_changes(other) if lines],
+            [
+                ("Turns on", ["Third"]),
+                ("Turns off", ["Second"]),
+                ("Not in this profile", ["Fifth, Fourth"]),
+                ("Other versions", ["First Mod: 2.0 to 1.0"]),
+            ],
+        )
+        shown = []
+
+        def cancel():
+            shown.extend(x.text() for x in w.steps[-1].findChildren(QLabel))
+            w.steps[-1].reject()
+
+        QTimer.singleShot(40, cancel)
+        w.switch(other)
+        self.assertIn("First Mod: 2.0 to 1.0", shown)
+        self.assertEqual(w.lib.config.get("profile", "Default"), "Default", "nothing happens on Cancel")
+        elsewhere = w.profile_path("Elsewhere")
+        with zipfile.ZipFile(elsewhere, "w") as z:
+            z.writestr("pack/mods/First/First.mod", "return {}")
+            z.writestr("pack/mods/" + ORDER, "First")
+        with patch("panels.Sheet.exec", return_value=1):
+            w.switch(elsewhere)
+        self.assertEqual(w.lib.order, ["First"])
 
     def test_mod_settings_follow_profiles(self):
         config = self.root / "user_settings.config"
@@ -335,14 +374,14 @@ class Fixture(unittest.TestCase):
         other = w.profile_path("Other")
         w.pack_profile(other)
         config.write_text('fullscreen = false\nmods_settings = {\n\tFirst = {\n\t\ttext = "b"\n\t}\n}\n')
-        with patch.object(w, "confirm", return_value=True):
+        with patch("panels.Sheet.exec", return_value=1):
             w.switch(other)
         self.assertEqual(config.read_text(), "fullscreen = false\n" + first)
         self.assertEqual(storage.saved_mod_settings(w.profile_path("Default")).count('"b"'), 1)
         self.assertTrue(list((self.cfg / "settings-backups").glob("*.config")))
         w.config("profile_settings", False)
         config.write_text("fullscreen = false\n")
-        with patch.object(w, "confirm", return_value=True):
+        with patch("panels.Sheet.exec", return_value=1):
             w.switch(w.profile_path("Default"))
         self.assertEqual(config.read_text(), "fullscreen = false\n")
 
@@ -4130,7 +4169,7 @@ class Fixture(unittest.TestCase):
         plan.add(extra)
         plan.install(w.lib)
         config.write_bytes(b'name = "\xff"\n')
-        with patch.object(w, "confirm", return_value=True):
+        with patch("panels.Sheet.exec", return_value=1):
             with self.assertRaises(UnicodeDecodeError):
                 w.switch(other)
             self.assertEqual(Library(self.cfg).config["profile"], "Other")
@@ -4179,6 +4218,7 @@ class Fixture(unittest.TestCase):
             self.assertEqual(w.lib.enabled, testing)
             self.assertFalse(w.profile_path("Default").exists())
             w.stop_finder()
+        with patch("panels.Sheet.exec", return_value=1):
             w.switch(other)
         self.assertEqual(w.lib.config["profile"], "Other")
 
