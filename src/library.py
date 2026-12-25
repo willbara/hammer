@@ -15,7 +15,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 HOME = Path.home()
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
