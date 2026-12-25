@@ -8,12 +8,14 @@ while Hammer was open, which it writes down itself.
 import json
 import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from journal import names
 from library import displaced, dump, load
 
 KEEP = 200  # Different setups to remember.
 FILE = "setups.json"
+STAMP = "%Y-%m-%d %H.%M.%S"  # How the name of a backup starts.
 
 
 @dataclass(frozen=True)
@@ -128,11 +130,13 @@ class Way:
         return bool(self.on or self.off or self.moved or self.restore)
 
 
-def snapshots(root):
-    """Every backup with the mod versions inside, newest first."""
+def snapshots(root, since=None, until=None):
+    """Backups with the mod versions inside, newest first. Only those between two moments when given."""
     found = []
     for path in sorted((root / "backups").glob("*.zip"), reverse=True):
         try:
+            if since and not since <= datetime.strptime(path.stem[:19], STAMP).astimezone() <= until:
+                continue
             with zipfile.ZipFile(path) as z:
                 versions = json.loads(z.read("hammer-versions.json"))
         except (OSError, ValueError, KeyError, zipfile.BadZipFile):

@@ -1,20 +1,33 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Crashes on the Issues page: the list, the report and what mods reported."""
 
+import tempfile
+from dataclasses import replace
+from datetime import timedelta
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
 import crashes
 import design as d
 import evidence
+import history
 import problems
 import storage
 from design import box, btn, label, line, row
 from journal import entries, read_log, span
-from library import NEXUS, VERSION, nxid
+from library import NEXUS, VERSION, dump, nxid, release_order
 
 SHOWN = 3
+# How long before a crash an update still counts, without a good session to go by.
+RECENT = timedelta(days=14)
 KEPT = 200  # Dismissed crash ids to remember. Older ones are forgotten, and their logs are old by then.
+
+
+def released(version):
+    """The version, or nothing for a mod without releases. Those say nothing about what came first."""
+    return "" if version.startswith("Local ") else version
 
 
 class CrashPage:
@@ -127,6 +140,60 @@ class CrashPage:
 
     def crash_when_at(self, when):
         return when.strftime(self.lib.pref("date") + " at %H:%M")
+
+    # Back to the version from before an update
+
+    def updated_before(self, crash):
+        """Mods that were updated between the last good session and a crash, as clues with a way back."""
+        session, verdict = self.case(crash)
+        lib = self.lib
+        good = evidence.last_good(session, self.sessions(crashes.KEEP))
+        since = good.when if good else crash.when - RECENT
+        loaded = set(map(self.known, session.loaded)) or lib.enabled
+        names = (
+            [verdict.mod]
+            if verdict.level == "Likely cause" and verdict.mod
+            else [*verdict.suspects, *lib.order]
+        )
+        names = [n for n in dict.fromkeys(names) if n in loaded and released(lib.version(n))]
+        found = {}
+        # Newest first, so this goes back one update.
+        for path, versions in history.snapshots(lib.root, since, crash.when):
+            for n in names:
+                old, now = released(str(versions.get(n) or "")), lib.version(n)
+                if n not in found and old and release_order(old) < release_order(now):
+                    found[n] = path, old
+        # Files that are newer than the crash are not what crashed.
+        return [
+            evidence.Clue(
+                "updates",
+                f"{lib.title(n)} was updated before this crash",
+                f"From {found[n][1]} to {lib.version(n)}"
+                + (", after the last session that ended normally." if good else "."),
+                back=(n, *found[n]),
+            )
+            for n in names
+            if n in found and not self.changed_after(n, crash)
+        ][:3]
+
+    def return_version(self, n, backup, version):
+        """Put back the version of a mod from before its update, and stop offering that update."""
+        if not self.clean() or not self.game_closed():
+            return
+        lib, now = self.lib, self.lib.version(n)
+        before = {n: dict(lib.meta.get(n, {}))}
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = storage.Plan()
+            plan.mods[n] = storage.take(backup, n, Path(tmp))
+            saved = plan.install(lib, reason="Go back", versions={n: version})
+        lib.meta[n]["skipped"] = now
+        dump(lib.root / "metadata.json", lib.meta)
+        title = lib.title(n)
+        self.log("Mods", f"Went back to {title} {version}   ·   Skipped {now}")
+        self.reload()
+        self.hint(
+            f"{title} is back at {version}. Updates will skip {now}.", lambda: self.take_back(saved, before)
+        )
 
     # The page
 
@@ -292,7 +359,15 @@ class CrashPage:
             item = box(QHBoxLayout, margin=(0, 10, 0, 10), space=13)
             item.addWidget(d.glyph(clue.icon, d.tone("", clue.icon), 17), 0, Qt.AlignTop)
             item.addLayout(text, 1)
-            if clue.mod in self.lib.enabled and clue.mod != main:
+            if clue.back:
+                version = clue.back[2]
+                caption = f"Go back to {version}" if len(version) < 12 else "Go back"
+                item.addWidget(
+                    btn(caption, lambda b=clue.back: choose(b), "undo", tip="Restores it from your backups"),
+                    0,
+                    Qt.AlignVCenter,
+                )
+            elif clue.mod in self.lib.enabled and clue.mod != main:
                 off = btn("Disable", lambda n=clue.mod: choose(n), tip="Disable " + self.lib.title(clue.mod))
                 item.addWidget(off, 0, Qt.AlignVCenter)
             block.addLayout(item)
@@ -309,8 +384,9 @@ class CrashPage:
         chosen = []
         dlg, l = self.dialog("Crash details", 700)
 
-        def choose(name):
-            chosen.append(name)
+        def choose(what):
+            """Turn off a mod, or go back to an earlier version of one."""
+            chosen.append(what)
             dlg.finish(1)
 
         heading = box(QHBoxLayout, space=12)
@@ -331,6 +407,13 @@ class CrashPage:
         l.addSpacing(4)
         # What mods wrote last says little about the cause, so it goes with the technical details.
         clues = [c for c in verdict.clues if c.title != evidence.LAST_MESSAGES]
+        if updated := self.updated_before(crash):
+            told = tuple(f"Updated {self.lib.title(c.back[0])}," for c in updated)
+            for i, clue in enumerate(clues):
+                if clue.title == evidence.CHANGED:
+                    rest = [s for s in clue.text.splitlines() if not s.startswith(told)]
+                    clues[i] = replace(clue, text="\n".join(rest))
+            clues = [*updated, *(c for c in clues if c.text)]
         if found := problems.area(crash):
             clues.insert(0, evidence.Clue("gamepad", *found[1:]))
         same = [
@@ -390,7 +473,9 @@ class CrashPage:
         result = dlg.exec()
         if self.crash and crash.id == self.crash.id:
             self.dismiss_crash()
-        if chosen:
+        if chosen and isinstance(chosen[0], tuple):
+            self.return_version(*chosen[0])
+        elif chosen:
             self.disable_now(chosen[0])
         elif result == 2:
             self.start_finder(crash)

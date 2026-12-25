@@ -49,6 +49,7 @@ XID = {
 }
 
 LAST_MESSAGES = "Last messages from mods"
+CHANGED = "Changed since the last good session"
 
 # Missions by the id in the log, with the names the game shows in English.
 MISSIONS = {
@@ -86,6 +87,7 @@ class Clue:
     title: str
     text: str
     mod: str = ""
+    back: tuple = ()  # The mod, the backup and the version to go back to, when an update may be the cause.
 
 
 @dataclass
@@ -535,7 +537,7 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
             text = "It was not enabled in the last session that ended normally."
             reasons.setdefault(next(iter(added)), []).append((1, text))
     if lines:
-        clues.append(Clue("updates", "Changed since the last good session", "\n".join(lines)))
+        clues.append(Clue("updates", CHANGED, "\n".join(lines)))
     if nearby:
         # Some mods write to the log all the time, so on its own this says nothing about the cause.
         lines = [

@@ -3813,6 +3813,47 @@ class Fixture(unittest.TestCase):
 
         self.assertAlmostEqual(width(2), width(8), delta=1)
 
+    def update_first(self, w, version):
+        """Install another version of First, as an update does."""
+        folder = self.root / ("update " + version) / "First"
+        folder.mkdir(parents=True)
+        (folder / "First.mod").write_text(f'return {{\n version = "{version}",\n}}\n')
+        plan = storage.Plan()
+        plan.add(folder)
+        plan.install(w.lib)
+
+    def test_crash_offers_the_version_from_before_an_update(self):
+        w = self.crash_window()
+        path = w.crash.log
+        dump(self.cfg / "updates.json", {"First": {"version": "3.0"}})
+        self.assertEqual(w.updated_before(w.crash), [], "no backup holds another version")
+        self.update_first(w, "2.0")
+        self.update_first(w, "3.0")
+        crashes.cached.cache_clear()
+        os.utime(path, (time.time() + 60, time.time() + 60))
+        w.reload()
+        w.find_crash()
+        (clue,) = w.updated_before(w.crash)
+        self.assertEqual((clue.back[0], clue.back[2]), ("First", "2.0"), "one update back, not two")
+        self.assertIn("From 2.0 to 3.0", clue.text)
+
+        def press():
+            next(b for b in w.steps[-1].findChildren(QPushButton) if "Go back to 2.0" in b.text()).click()
+
+        QTimer.singleShot(40, press)
+        w.crash_report(w.crash)
+        self.assertEqual((w.lib.version("First"), w.lib.enabled), ("2.0", {"First", "Third"}))
+        self.assertEqual(
+            (w.lib.newer("First"), w.lib.update("First")), (True, False), "3.0 is not offered again"
+        )
+        w.status.answer()
+        self.assertEqual((w.lib.version("First"), w.lib.ignored("First")), ("3.0", ""))
+        # Files that changed after the crash did not cause it.
+        os.utime(path, (time.time() - 60, time.time() - 60))
+        crashes.cached.cache_clear()
+        w.reload()
+        self.assertEqual(w.updated_before(crashes.latest(w.lib.settings.parent)), [])
+
     def test_dismiss_all_crashes(self):
         self.log(self.MOD_CRASH, "console-2026-12-18-20.00.00-b.log")
         w = self.crash_window()
