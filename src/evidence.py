@@ -94,6 +94,7 @@ class Verdict:
     mod: str = ""
     clues: list = field(default_factory=list)
     steps: list = field(default_factory=list)
+    suspects: list = field(default_factory=list)  # Mods with something against them, the likeliest first.
 
 
 # Plain words
@@ -539,8 +540,9 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
             f"{title(known(n))}, {ago} second{'s' * (ago != 1)} before: {m[:160]}" for n, ago, m in nearby
         ]
         clues.append(Clue("clock", "Last messages from mods", "\n".join(lines)))
+    ranked = sorted(reasons, key=lambda n: -sum(weight for weight, _ in reasons[n]))
     if reasons and not likely:
-        n = max(reasons, key=lambda n: sum(weight for weight, _ in reasons[n]))
+        n = ranked[0]
         case = sorted(reasons[n], key=lambda r: -r[0])
         found = (title(n), " ".join(text for _, text in case[:2]), n)
         # Sessions that differ and a second, separate reason to look at the same mod.
@@ -562,20 +564,23 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
                 Clue("check", "The mod has worked since", f"{count} with it enabled ended normally.")
             )
 
+    ranked = list(dict.fromkeys(n for n in (likely and likely[2], possible and possible[2], *ranked) if n))
     if crash.kind == "frozen" and not likely:
         text = (
             "The log stops without an ending. The game froze and was closed by force, the system closed it, "
             "or the computer lost power."
         )
         if possible:
-            return Verdict("Possible cause", possible[0], text + " " + possible[1], possible[2], clues, steps)
-        return Verdict("No clear cause", "Darktide stopped without an ending", text, "", clues, steps)
+            return Verdict(
+                "Possible cause", possible[0], text + " " + possible[1], possible[2], clues, steps, ranked
+            )
+        return Verdict("No clear cause", "Darktide stopped without an ending", text, "", clues, steps, ranked)
     if likely:
-        return Verdict("Likely cause", likely[0], likely[1].strip(), likely[2], clues, steps)
+        return Verdict("Likely cause", likely[0], likely[1].strip(), likely[2], clues, steps, ranked)
     if not possible and crash.kind in ("engine", "script"):
         steps.append("Use the problem finder. It turns mods off in steps until the crash is gone.")
     if possible:
-        return Verdict("Possible cause", possible[0], possible[1], possible[2], clues, steps)
+        return Verdict("Possible cause", possible[0], possible[1], possible[2], clues, steps, ranked)
     text = (
         "A game script failed and nothing points to one mod. " + explain(crash.error)
         if crash.kind == "script"
@@ -588,6 +593,7 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
         "",
         clues,
         steps,
+        ranked,
     )
 
 

@@ -1839,6 +1839,75 @@ class Fixture(unittest.TestCase):
             finder.answer(True)
         self.assertEqual(finder.phase, "unclear")
 
+    def test_finder_starts_with_the_likeliest_mods(self):
+        import random
+
+        from finder import Finder, closure
+
+        random.seed(11)
+        for _ in range(400):
+            mods = [f"m{i}" for i in range(random.randint(2, 30))]
+            needs = {m: random.sample(mods[:i], 1) for i, m in enumerate(mods) if i and random.random() < 0.3}
+            bad = random.choice(mods)
+            likely = random.sample(mods, min(len(mods), random.randint(1, 3)))
+            finder = Finder.start(mods, set(mods), needs, likely)
+            limit = finder.steps + 1
+            while finder.phase in ("split", "confirm"):
+                tested = set(finder.testing)
+                self.assertEqual(closure(tested, needs), tested)
+                finder.answer(bad in tested)
+            self.assertEqual((finder.phase, finder.suspects), ("found", [bad]))
+            self.assertLessEqual(finder.step, limit)
+        # A good first guess needs a single test, without a second one that would be the same.
+        finder = Finder.start(mods, set(mods), {}, [mods[1]])
+        self.assertEqual(set(mods) - set(finder.testing), {mods[1]})
+        finder.answer(False)
+        self.assertEqual((finder.phase, finder.suspects, finder.step), ("found", [mods[1]], 1))
+
+    def test_finder_reads_the_log_after_a_test(self):
+        self.MOD_CRASH = "23:33:40.000 [Lua] playing\n" + self.MOD_CRASH
+        w = self.crash_window()
+        w.lib.rules["dependencies"] = []
+        crash = w.crash
+        self.assertEqual(w.case(crash)[1].suspects, ["First"])
+        with patch.object(w, "confirm", return_value=True) as ask:
+            w.start_finder(crash)
+        self.assertIn("First Mod, the likeliest", ask.call_args.args[1])
+        self.assertEqual(w.finder.testing, ["Third"])
+        self.assertEqual(w.test_result(), (None, ""))
+
+        def play(body, minutes=9):
+            path = self.log(
+                f"23:30:41.000 <<crashify-property>>Mod:Third = true<</crashify-property>>\n{body}\n"
+                f"23:{30 + minutes}:41.000 [Lua] x",
+                "console-2030-01-01-10.00.00-t.log",
+            )
+            crashes.cached.cache_clear()
+            os.utime(path, (time.time() + 60, time.time() + 60))
+            w.redraw()
+            primary = [
+                b.text().strip() for b in w.content.findChildren(QPushButton) if b.objectName() == "primary"
+            ]
+            return w.test_result()[0], primary
+
+        self.assertEqual(play(self.MOD_CRASH), (True, ["Still broken"]))
+        self.assertEqual(
+            play(self.ENGINE_CRASH.replace("Mod:First = true", "x = 1")), (None, ["Launch again"])
+        )
+        self.assertEqual(play("fine"), (False, ["Problem gone"]))
+        self.assertEqual(play("fine", 0)[0], None, "too short to say anything")
+        play("fine")
+        w.finder_answer(False)
+        self.assertEqual((w.finder.phase, w.finder.suspects), ("found", ["First"]))
+        with patch.object(w, "confirm", return_value=True):
+            w.stop_finder()
+
+    def test_finder_asks_which_problem(self):
+        w = self.crash_window()
+        with patch.object(w, "decision", return_value=1), patch.object(w, "confirm", return_value=True):
+            w.start_finder()
+        self.assertIsNone(w.finder.state["target"])
+
     def test_finder_survives_restart_and_restores(self):
         w = self.window()
         w.lib.rules["dependencies"] = []

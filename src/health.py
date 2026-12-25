@@ -14,6 +14,7 @@ import design as d
 import desktop
 import evidence
 import overlap
+import problems
 from design import box, btn, label, row
 from finder import Finder, valid
 from journal import names, span
@@ -258,6 +259,8 @@ class Health:
         elif self.finder:
             found = self.finder.phase in ("found", "unclear")
             text = "Ready with a result" if found else f"Test {self.finder.step} of about {self.finder.steps}"
+            if not found and self.test_result()[1]:
+                text += ", played and ready for your answer"
             self.banner(
                 "target", "Problem finder", text, [btn("Continue", lambda: self.go("Issues"), "", "primary")]
             )
@@ -378,7 +381,7 @@ class Health:
             self.fail("Finish or stop the problem finder in Issues first. It has turned some mods off.")
         return bool(self.finder)
 
-    def start_finder(self):
+    def start_finder(self, crash=None):
         if self.finder:
             return self.go("Issues")
         if not self.clean():
@@ -386,15 +389,81 @@ class Health:
         count = len(self.lib.enabled)
         if count < 2:
             return self.hint("Enable at least two mods first")
-        finder = Finder.start(self.lib.order, self.lib.enabled, self.needs())
-        if self.confirm(
-            "Problem finder",
+        text = (
             f"Hammer turns off part of your {count} enabled mods, and you check in the game whether the problem is "
-            f"still there. About {finder.steps} tests find the mod.\n\nYour current setup is saved and comes back "
-            "when you finish or stop.",
-            "Start",
-        ):
+            "still there.{}\n\nYour current setup is saved and comes back when you finish or stop."
+        )
+        if not crash and (crash := self.open_crash()):
+            answer = self.decision(
+                "Problem finder",
+                f"Look for the cause of this crash, or of another problem?\n\n{self.problem_name(crash)}, last on "
+                f"{self.crash_when(crash)}.",
+                [(1, "Another problem", ""), (2, "This crash", "primary")],
+            )
+            if not answer:
+                return
+            crash = crash if answer == 2 else None
+        likely = self.case(crash)[1].suspects if crash else []
+        target = str(problems.key(crash)) if crash else None
+        finder = Finder.start(self.lib.order, self.lib.enabled, self.needs(), likely, target)
+        more = f" About {finder.steps} tests find the mod."
+        if first := next((n for n in likely if n in self.lib.enabled), ""):
+            more += f" The first one checks {self.lib.title(first)}, the likeliest."
+        if crash:
+            more += " After each test Hammer reads the game's log, so you only have to confirm the answer."
+        if self.confirm("Problem finder", text.format(more), "Start"):
             self.run_test(finder)
+
+    def open_crash(self):
+        """The newest crash that is still a problem."""
+        sessions = self.sessions()
+        groups = self.crash_groups(sessions).values()
+        return next((g[0] for g in groups if g[0].kind != "loader" and not self.calm(g, sessions)), None)
+
+    def problem_name(self, crash):
+        if crash.kind in ("mod", "hint"):
+            return "A crash in " + self.lib.title(self.known(crash.suspect))
+        return problems.describe(crash)[0]
+
+    def test_result(self):
+        """What the game's log says about the current test, as (answer, sentence). The answer is None when the
+        log does not settle it, and the sentence is empty before the game was started."""
+        finder = self.finder
+        since = finder.state.get("since") or 0
+        found = next(
+            (
+                s
+                for s in self.sessions()
+                if s.when.timestamp() > since
+                and s.loaded
+                and set(map(self.known, s.loaded)) <= set(finder.testing)
+            ),
+            None,
+        )
+        if not found:
+            return None, ""
+        target, crash = finder.state.get("target"), found.crash
+        where = evidence.place(found)
+        where, played = where[0].lower() + where[1:], span(found.played)
+        if crash and self.stopped_by_hammer(crash):
+            return None, f"You stopped the game after {played}, so its log does not say how the test went."
+        if crash and target and str(problems.key(crash)) == target:
+            return True, f"Darktide crashed the same way again, {where} after {played}."
+        if crash:
+            name = self.problem_name(crash)
+            return None, f"Darktide crashed after {played}, {where}. The crash was: {name}."
+        ended = f"Darktide closed normally after {played}"
+        if not target:
+            return None, ended + "."
+        # Without the crash, the test only counts when the game got as far as it did before.
+        before = [s for s in self.sessions(120) if s.crash and str(problems.key(s.crash)) == target]
+        if any(map(problems.in_mission, before)) and not problems.in_mission(found):
+            return None, ended + ", but without a mission. The crash happens in missions."
+        times = sorted(s.played for s in before)
+        usual = times[len(times) * 3 // 4] if times else 0
+        if found.played <= usual:
+            return None, f"{ended}. Most of these crashes came within {span(usual)}, so play a little longer."
+        return False, f"{ended}, and most of these crashes came within {span(usual)}."
 
     def run_test(self, finder):
         """Write the mods for the current test, then remember the progress."""
@@ -403,6 +472,7 @@ class Health:
         self.lib.enabled = set(finder.testing) & set(self.lib.order)
         if not self.apply():
             return self.undo()
+        finder.state["since"] = time.time()
         self.finder = finder
         dump(self.lib.root / "finder.json", finder.state)
         suspects = names(self.lib.title(n) for n in finder.suspects)
@@ -491,6 +561,7 @@ class Health:
             )
             content.addLayout(row(btn("Restore my setup", self.stop_finder, "undo", "primary"), None))
         else:
+            answer, read = self.test_result()
             heading = row(label(f"Test {finder.step} of about {finder.steps}", "sheetTitle"), None, stop)
             content.addLayout(heading)
             content.addWidget(
@@ -506,19 +577,28 @@ class Health:
                     True,
                 )
             )
-            content.addWidget(
-                label(
-                    "Launch the game, do what caused the problem, close the game and answer here.",
-                    "muted",
-                    True,
-                )
-            )
+            if answer is None:
+                advice = "Launch the game, do what caused the problem, close the game and answer here."
+            else:
+                advice = f"Hammer suggests “{'Still broken' if answer else 'Problem gone'}”. Press it if you agree."
+            if read:
+                content.addWidget(label(read, "", True))
+            content.addWidget(label(advice, "muted", True))
+
+            def style(value):
+                return "primary" if answer is value else ""
+
             content.addLayout(
                 row(
-                    btn("Launch test", lambda: self.launch(True), "play", "primary"),
+                    btn(
+                        "Launch again" if read else "Launch test",
+                        lambda: self.launch(True),
+                        "play",
+                        style(None),
+                    ),
                     None,
-                    btn("Still broken", lambda: self.finder_answer(True), "bug"),
-                    btn("Problem gone", lambda: self.finder_answer(False), "check"),
+                    btn("Still broken", lambda: self.finder_answer(True), "bug", style(True)),
+                    btn("Problem gone", lambda: self.finder_answer(False), "check", style(False)),
                 )
             )
         self.stack.addWidget(frame)

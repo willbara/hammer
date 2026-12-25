@@ -389,7 +389,7 @@ class CrashPage:
         if chosen:
             self.disable_now(chosen[0])
         elif result == 2:
-            self.start_finder()
+            self.start_finder(crash)
         elif result == 3:
             self.go("Updates")
 

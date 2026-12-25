@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Find a troublesome mod by testing half of the remaining suspects at a time."""
+"""Find a troublesome mod by testing the likeliest ones first, then half of the remaining suspects at a time."""
 
 from math import ceil, log2
 
@@ -35,7 +35,8 @@ class Finder:
         self.state = state
 
     @classmethod
-    def start(cls, order, enabled, needs):
+    def start(cls, order, enabled, needs, likely=(), target=None):
+        """likely names mods to test on their own first. target is the crash to look for in the game's logs."""
         mods = [n for n in order if n in enabled]
         if len(mods) < 2:
             raise ValueError("Enable at least two mods to compare.")
@@ -46,6 +47,8 @@ class Finder:
                 "suspects": mods,
                 "step": 0,
                 "phase": "split",
+                "likely": [n for n in likely if n in mods][:2],
+                "target": target,
             }
         )
         finder.plan()
@@ -62,16 +65,27 @@ class Finder:
         """Tests run so far plus the most that can remain."""
         if self.phase != "split":
             return self.step
-        return self.step + ceil(log2(len(self.suspects)))
+        return self.step + len(self.state.get("likely", ())) + ceil(log2(len(self.suspects)))
 
     def dependents(self, name):
         needs = self.state["needs"]
         return {n for n in self.original if n == name or name in closure([n], needs)}
 
-    def plan(self):
-        """Choose the mods for the next test."""
+    def without(self, name):
+        """Every mod except one and those that need it."""
+        off = self.dependents(name)
+        return [n for n in self.original if n not in off]
+
+    def plan(self, gone=()):
+        """Choose the mods for the next test. gone holds the last ones when the problem was gone with them."""
         s = self.state
         s["step"] += 1
+        while likely := s.get("likely"):
+            n = likely.pop(0)
+            rest = self.without(n)
+            if n in self.suspects and set(rest) & set(self.suspects):
+                s["testing"] = rest
+                return
         if len(self.suspects) > 1 and (group := self.half()):
             s["testing"] = [n for n in self.original if n in group]
             return
@@ -79,6 +93,9 @@ class Finder:
         off = set().union(*(self.dependents(n) for n in self.suspects))
         s["phase"] = "confirm"
         s["testing"] = [n for n in self.original if n not in off]
+        if s["testing"] == list(gone):  # The last test was this one.
+            s["step"] -= 1
+            s["phase"] = "found"
 
     def half(self):
         needs, suspects = self.state["needs"], set(self.suspects)
@@ -102,4 +119,4 @@ class Finder:
             return
         tested = set(self.testing)
         s["suspects"] = [n for n in self.suspects if (n in tested) == broken]
-        self.plan()
+        self.plan(() if broken else self.testing)
