@@ -211,6 +211,10 @@ class Commands:
                 ("Collapse or expand sidebar", "panelLeft", self.compact_rail, "menu"),
             ]
         ]
+        for g in self.group_names():
+            for verb, state in (("Enable", True), ("Disable", False)):
+                fn = lambda g=g, s=state: self.toggle(self.group_members(g), s)
+                items.append((f"{verb} the group {g}", "Group", "layers", fn, "turn on off switch", False))
         for n in [*lib.order, *(n for n in lib.folders if n not in lib.order)]:
             title, info = lib.title(n), lib.info(n)
             on = n in lib.enabled
@@ -232,6 +236,6 @@ class Commands:
             return self.go("Game tools")
         self.queries["Installed"] = ""
         self.category = self.filter = ""
-        self.collapsed.discard("Enabled" if n in self.lib.enabled else "Disabled")
+        self.collapsed.discard(self.section_of(n))
         self.go("Installed")
         self.details(n)

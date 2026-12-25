@@ -1288,13 +1288,13 @@ class Fixture(unittest.TestCase):
         w = self.window()
         w.select_mode()
         self.assertTrue(all(not b.isEnabled() for b in w.selection_buttons))
-        w.collapse("Disabled")
+        w.collapse(("state", "Disabled"))
         w.select_all()
         self.assertEqual(w.selection, {"First", "Third"})
         w.search.setText("first")
         QTest.qWait(155)
         self.assertEqual(w.selection, {"First"})
-        w.collapse("Enabled")
+        w.collapse(("state", "Enabled"))
         self.assertFalse(w.selection)
         self.assertTrue(all(not b.isEnabled() for b in w.selection_buttons))
 
@@ -3233,9 +3233,7 @@ class Fixture(unittest.TestCase):
         w = self.played(crash, good)
         w.lib.log("Mods", "Updated Third   ·   1.0   →   1.1")
         w.go("Play history")
-        shown = (
-            " ".join(self.texts(w))
-        )
+        shown = " ".join(self.texts(w))
         self.assertIn("Last session that went well", shown)
         self.assertIn("Since then: Turned on Third.", shown)
         self.assertIn("Crash: ", shown)
@@ -3257,6 +3255,45 @@ class Fixture(unittest.TestCase):
         with patch.object(Library, "patched", False):
             w.follow_game("running", time.time() - 50)
         self.assertEqual(len(history.recorded(self.cfg)[0]["starts"]), 1, "a vanilla session has no mods")
+
+    def test_groups(self):
+        w = self.window()
+        files = {p: p.read_bytes() for p in self.mods.rglob("*") if p.is_file()}
+        with patch.object(w, "ask_text", return_value=("  Solo   testing ", True)):
+            w.new_group(["First", "Second"])
+        self.assertEqual(w.group_members("Solo testing"), ["First", "Second"])
+        shown = self.texts(w)
+        self.assertIn("1 of 2 on", shown)
+        self.assertIn("1 not in a group", shown)
+        self.assertFalse(w.lib.dirty)
+        self.click(w, "Enable all")
+        self.assertEqual(w.lib.enabled, {"First", "Second", "Third"}, "only the group was switched")
+        w.toggle(w.group_members("Solo testing"), False)
+        self.assertEqual(w.lib.enabled, {"Third"})
+        w.undo()
+        # Another spelling of the same name is the same group, and a restart keeps it.
+        with patch.object(w, "ask_text", return_value=("solo testing", True)):
+            w.new_group(["Third"])
+        self.assertEqual(Library(self.cfg).group("Third"), "Solo testing")
+        with patch.object(w, "ask_text", return_value=("Visuals", True)):
+            w.rename_group("Solo testing")
+        self.assertEqual(w.group_names(), ["Visuals"])
+        w.set_group(["Third"], "")
+        w.select_group("Visuals")
+        self.assertEqual(w.selection, {"First", "Second"})
+        w.drop_group("Visuals")
+        self.assertEqual((w.group_names(), w.selecting), ([], False))
+        self.assertEqual({p: p.read_bytes() for p in self.mods.rglob("*") if p.is_file()}, files)
+
+    def test_selection_row_fits_the_smallest_window(self):
+        w = self.window()
+        w.resize(930, 610)
+        w.go("Installed")
+        w.select_mode()
+        w.select_all()
+        self.app.processEvents()
+        self.assertLessEqual(w.minimumSizeHint().width(), 930)
+        self.assertEqual(w.width(), 930)
 
     def test_writing_to_the_log_is_not_a_cause(self):
         chatty = self.past(0, ["First", "Third"], self.WEAPON, nearby=(("First", 2, "all is well"),))

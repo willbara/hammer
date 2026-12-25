@@ -476,6 +476,11 @@ class Library:
             "ShockTrooperAllWeapons": "Gameplay",
         }.get(n, "Other")
 
+    def group(self, n):
+        """The person's own group for a mod, or nothing."""
+        name = self.meta.get(n, {}).get("group")
+        return name if isinstance(name, str) else ""
+
     def core_installed(self, n):
         return n in self.folders and (n != "base" or (self.game / "binaries/mod_loader").is_file())
 

@@ -32,6 +32,7 @@ from crashpage import CrashPage
 from design import box, btn, icon, label, line, row
 from discover import Discover
 from gamecontrol import GameControl
+from groups import Groups
 from handoff import BrowserLinks, LinkRouter
 from health import Health
 from historypage import PAGE as HISTORY_PAGE
@@ -84,6 +85,7 @@ class Hammer(
     Health,
     CrashPage,
     HistoryPage,
+    Groups,
     Commands,
     GameControl,
     ProfileShare,
@@ -712,6 +714,7 @@ class Hammer(
                 btn("Clear", lambda: self.pick(None)),
                 btn("Enable", lambda: self.toggle(self.selection, True)),
                 btn("Disable", lambda: self.toggle(self.selection, False)),
+                btn("Group", lambda: self.choose_group(self.selection)),
                 btn("Remove", lambda: self.remove(self.selection), "trash", "danger"),
             ]
             self.picklabel = label(f"{len(self.selection)} selected", "head")
@@ -873,9 +876,7 @@ class Hammer(
         names = [n for n in names if match(n)]
         self.visible = names
         if installed:
-            self.visible = [
-                n for n in names if ("Enabled" if n in l.enabled else "Disabled") not in self.collapsed
-            ]
+            self.visible = [n for n in names if self.section_of(n) not in self.collapsed]
             if self.selecting:
                 self.selection.intersection_update(self.visible)
         self.cards = []
@@ -912,27 +913,40 @@ class Hammer(
         else:
             compact = l.pref("layout") == "list"
             positions = {name: i for i, name in enumerate(l.order, 1)}
-            for title, state in [("Enabled", True), ("Disabled", False)]:
-                group = [n for n in names if (n in l.enabled) == state]
+            sections = [("group", g) for g in self.group_names()]
+            loose = "not in a group" if sections else ""
+            for section in [*sections, ("state", "Enabled"), ("state", "Disabled")]:
+                kind, title = section
+                group = [n for n in names if self.section_of(n) == section]
                 if not group:
                     continue
-                collapsed = title in self.collapsed
+                collapsed = section in self.collapsed
+                on = sum(n in l.enabled for n in group)
+                own = kind == "group"
+                count = f"{on} of {len(group)} on" if own else f"{len(group)} {loose}".strip()
+                actions = [
+                    btn(text, lambda ns=group, s=state: self.toggle(ns, s), "", "flat")
+                    for text, state, wanted in [
+                        ("Enable all", True, on < len(group)),
+                        ("Disable all", False, on),
+                    ]
+                    if wanted
+                ]
+                if own:
+                    actions.append(
+                        btn("", lambda g=title: self.group_menu(g), "more", "flat", "Actions for " + title)
+                    )
                 self.stack.addLayout(
                     row(
                         btn(
                             title,
-                            lambda t=title: self.collapse(t),
+                            lambda s=section: self.collapse(s),
                             "right" if collapsed else "down",
                             "section",
                         ),
-                        label(str(len(group)), "muted"),
+                        label(count, "muted"),
                         None,
-                        btn(
-                            "Disable all" if state else "Enable all",
-                            lambda ns=group, s=state: self.toggle(ns, not s),
-                            "",
-                            "flat",
-                        ),
+                        *actions,
                     )
                 )
                 if not collapsed:
@@ -944,8 +958,14 @@ class Hammer(
         if installed and self.selecting:
             self.update_selection()
 
-    def collapse(self, title):
-        self.collapsed.symmetric_difference_update({title})
+    def section_of(self, n):
+        """The heading a mod is listed under on Installed: its own group first, then its state."""
+        if group := self.lib.group(n):
+            return "group", group
+        return "state", "Enabled" if n in self.lib.enabled else "Disabled"
+
+    def collapse(self, section):
+        self.collapsed.symmetric_difference_update({section})
         self.redraw()
 
     def redraw(self):

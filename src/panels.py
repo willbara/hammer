@@ -585,6 +585,7 @@ class Panels:
             for key, value in [
                 ("Version", lib.version(n) if installed else info.get("version")),
                 ("Category", info.get("category") or lib.category(n)),
+                ("Group", lib.group(n)),
                 ("Author", info.get("author")),
                 (
                     "Status",
@@ -682,6 +683,14 @@ class Panels:
                 "star",
                 lambda: self.favorite(n),
             )
+            if n in lib.order:
+                mine = lib.group(n)
+                add(
+                    main,
+                    "Group: " + mine if mine else "Add to a group",
+                    "layers",
+                    lambda: self.choose_group([n]),
+                )
             if info.get("url") or info.get("source_code_url"):
                 links = group("Online")
                 if info.get("url"):
