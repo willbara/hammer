@@ -3573,6 +3573,28 @@ class Fixture(unittest.TestCase):
         )
         self.assertEqual(self.window().keys_for("undo"), "Ctrl+Z")
 
+    def test_pages_open_no_window_of_their_own(self):
+        from PySide6.QtCore import QEvent, QObject
+
+        w = self.window()
+        w.lib.log("Mods", "Something")
+        stray = []
+
+        class Watch(QObject):
+            def eventFilter(self, target, event):
+                if event.type() == QEvent.Show and isinstance(target, QWidget) and target.isWindow():
+                    stray.append((w.page, type(target).__name__))
+                return False
+
+        watch = Watch()
+        self.app.installEventFilter(watch)
+        self.addCleanup(self.app.removeEventFilter, watch)
+        for page, _ in PAGES:
+            w.go(page)
+        w.toggle(["Second"], True)
+        w.discard()
+        self.assertEqual(stray, [], "a widget was shown before it had a parent")
+
     def test_command_bar_shows_shortcuts(self):
         w = self.window()
         w.lib.config["shortcuts"] = {"updates": "F9"}

@@ -359,7 +359,8 @@ class Preferences:
         field.setFixedWidth(100)
         field.setAccessibleName("Automatic backups to keep")
         # A greyed number beside a switch that is off reads like a setting in use, so it only shows when on.
-        field.setVisible(self.lib.pref("limit_backups"))
+        if not self.lib.pref("limit_backups"):
+            field.hide()
         field.valueChanged.connect(lambda v: self.config("limit", v))
         # Holding an arrow passes many values. Only the one it stops at is worth a line in the log.
         if not self.limit_timer:

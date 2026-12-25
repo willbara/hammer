@@ -1222,8 +1222,8 @@ class Pages:
             self.log_block.addLayout(line)
         self.log_rest = rest
         self.log_older = btn("Show older", self.older_activity, "down")
-        self.log_older.setVisible(bool(rest))
         self.stack.addWidget(self.log_older, 0, Qt.AlignHCenter)
+        self.log_older.setVisible(bool(rest))
 
     def older_activity(self):
         self.log_shown += LOG_PAGE

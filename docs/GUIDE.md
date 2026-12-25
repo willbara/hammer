@@ -6,14 +6,15 @@
 
 [Installed](screenshots/installed.png) shows enabled and disabled mods. Select a card to open [Details](screenshots/details.png), or use its three-dot menu for [Actions](screenshots/actions.png). From there you can edit [mod settings](screenshots/mod-settings.png), add notes, change artwork or restore a mod.
 
-- **Install** by dropping folders, archives or a Vortex staging directory onto Hammer. Vortex imports copy the mods and leave the original deployment, rules and profiles alone. Review replacements carefully. Installing a replacement overwrites the whole mod folder.
-- **Enable or disable** several mods, then select **Apply changes** to save them together. Press **Ctrl+Z** to discard pending switches and order changes. This shortcut cannot undo an installation.
+- **Install** by dropping folders, archives or a Vortex staging directory onto Hammer. Vortex imports copy the mods and leave the original deployment, rules and profiles alone. Review replacements carefully. Installing a replacement overwrites the whole mod folder. Hammer names any mod whose files changed since it installed them, because those changes would be lost.
+- **Enable or disable** several mods, then select **Apply changes** to save them together. Until then, **Ctrl+Z** takes back one change at a time and **Ctrl+Shift+Z** repeats it. After you install, update or remove a mod, the notice at the bottom has its own **Undo** button for a few seconds if Hammer made a backup.
+- **Group** mods under a name of your own, such as "Solo testing" or "Visuals". Select several mods and choose **Group**, or use **Add to a group** in a mod's Actions. Each group gets its own heading on Installed, where you can enable or disable all of it. Groups never change any files.
 - **Find a mod** by name, folder or author. Switch to [list view](screenshots/list.png) for a denser layout. Sorting this view leaves the game's load order alone.
 - **Moving from Servo?** Hammer doesn't need it. Hammer 1.15 copies the Nexus links of your installed mods and Servo's conflict rules about them into its own files once, then moves the old copies to `servo-legacy` in Hammer's data folder.
 
 ### Load order
 
-In [Load order](screenshots/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. You can also drag cards on **Installed** when it is sorted by load order. Each card stays in its Enabled or Disabled group. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
+In [Load order](screenshots/load-order.png), drag entries into place, enter an exact position or select **Auto-sort**. Search jumps to a mod, and Enter goes to the next match. You can also drag cards on **Installed** when it is sorted by load order. Each card stays under its own heading. Review the result and select **Apply changes**. Later entries have higher priority. The loader and framework stay out of the list.
 
 Auto-sort keeps your order and moves only the mods that your rules or their .mod files place elsewhere. Select **Sorting rules** on this page, or **Rules for this mod** in a mod's Actions, to add or remove rules: one mod loads before another, requires another, conflicts with another or is obsolete. Issues warns about broken rules.
 
@@ -25,7 +26,7 @@ A **sort order file** such as `english_sort_order.txt` ranks mods by folder name
 
 - If a game update disabled mods, select **Turn mods on** or revisit [Game tools → Set up](screenshots/setup.png).
 - Quit Steam before saving [Steam launch options](screenshots/launch-options.png). Steam rewrites its settings on exit. Hammer keeps a copy of the previous file in `steam-backups`.
-- **Stop Darktide** asks the game to close. Forcing it to stop can lose unsaved progress.
+- **Restart Darktide** and **Stop Darktide** appear beside the game's status while it runs. Both ask the game to close, and unsaved progress is lost. Restart then starts it again the same way, which loads your mod changes.
 
 ## Nexus Mods
 
@@ -61,9 +62,15 @@ By default, each profile keeps its own mod options. Graphics settings, other gam
 
 ## Backups
 
-Use [Backups](screenshots/backups.png) to recover a single mod, a full snapshot, game settings or an earlier load order. Restoring creates a recovery backup first. Hammer asks before restoring game settings included in a snapshot.
+Use [Backups](screenshots/backups.png) to recover a single mod, a full snapshot, game settings or an earlier load order. **Mods inside** lists the mods and versions in a snapshot and restores a single one. Restoring creates a recovery backup first. Hammer asks before restoring game settings included in a snapshot.
 
-[Settings → Library](screenshots/library-settings.png) controls automatic backups and storage limits. Hammer keeps 15 automatic snapshots by default. Manual snapshots are separate.
+[Settings → Library](screenshots/library-settings.png) controls automatic backups and storage limits. Hammer keeps 15 automatic snapshots by default. Snapshots you make or name yourself are marked **Kept** and never deleted automatically. Use **Name and keep** in a snapshot's menu to keep an automatic one.
+
+### Play history
+
+**Game tools → Play history** lists your sessions: where you played, how long, how each one ended and what changed since the one before. **Go back to this setup** turns the same mods on again. It shows every change first and never removes a mod.
+
+Hammer writes down the load order and versions when the game starts while Hammer is open. For those sessions it also restores the order, and older versions if a backup has them. For other sessions it only knows which mods were on.
 
 ## Troubleshooting
 
@@ -71,8 +78,10 @@ Use [Backups](screenshots/backups.png) to recover a single mod, a full snapshot,
 | --- | --- |
 | A mod is missing or loads too early | Check [Issues](screenshots/issues.png) for missing requirements, duplicate entries and ordering problems. |
 | Two mods change the same behaviour | Open [Mod overlap](screenshots/overlap.png). Shared hooks are common. **May conflict** flags a mod that replaces a function outright. |
-| Darktide crashed | Open [Issues → Crashes](screenshots/crash.png). Review the evidence, recent changes and suggested checks before disabling a suspected mod. |
-| A bug has no obvious cause | Start **Problem finder** in Issues. Test each group in-game and answer **Still broken** or **Problem gone**. **Stop and restore** brings back your setup. |
+| Darktide crashed | Open [Issues → Crashes](screenshots/crash.png). Crashes with the same problem share one entry, which also says whether it came back. Review the evidence and suggested checks before disabling a suspected mod. **Report to author** in the details copies a report and opens the mod's bug page. |
+| It worked before | Open **Game tools → Play history** and go back to the last setup that went well. |
+| Darktide closed without a crash report | Issues says so when the game wrote no log, with what the system recorded if anything. |
+| A bug has no obvious cause | Start **Problem finder** in Issues. It tests the likeliest mods first. Play, then answer **Still broken** or **Problem gone**. When you look for a crash, Hammer reads the game's log and suggests the answer. **Stop and restore** brings back your setup. |
 | Something changed unexpectedly | Search [Game tools → Hammer activity](screenshots/activity.png) for installs, updates, launches and errors. |
 
 Ignoring an issue suppresses its launch warning. Restore it from **Issues → Ignored**. Crash reports and overlap checks offer clues, and some problems involve several mods.
@@ -85,13 +94,24 @@ Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/sh
 
 ## Keyboard shortcuts
 
+Change any of these in **Settings → Shortcuts**, where more actions can get one. The command bar shows the keys beside each action.
+
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+K` | Open the [command bar](screenshots/command-bar.png) |
-| `Ctrl+F` | Focus search |
+| `Ctrl+F` | Search the current page |
 | `Ctrl+O` | Choose archives |
 | `Ctrl+S` | Apply pending switches and load order |
-| `Ctrl+Z` | Discard pending switches and load order |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo or redo one pending change |
+| `Ctrl+M` | Select several mods |
+| `Ctrl+U` | Check for updates |
+| `Ctrl+B` | Back up mods |
+| `Ctrl+Shift+V` | Paste an NXM link |
+| `Ctrl+Enter` | Launch modded |
+| `Ctrl+1` to `Ctrl+8` | Open a page from the sidebar |
+| `Ctrl+H` | Open Play history |
+| `Ctrl+,` | Open Settings |
+| `Ctrl+\` | Collapse or expand the sidebar |
 | `F5` | Refresh |
 | `Esc` | Close a panel or menu, leave multi-selection or clear search |
 
