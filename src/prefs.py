@@ -545,5 +545,6 @@ class Preferences:
         self.sort = self.lib.pref("sort")
         self.small = self.lib.pref("collapsed")
         self.set_tray()
+        self.watch_downloads()
         self.bind_shortcuts()
         self.reload()

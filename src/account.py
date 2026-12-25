@@ -254,6 +254,9 @@ class Account:
             "folder",
         )
         self.pref_toggle(
+            "watch_downloads", "Offer to install new downloads", "", "download", self.watch_downloads
+        )
+        self.pref_toggle(
             "clear_archives",
             "Clear installed archives",
             "Archives go to the trash once everything in them is installed.",

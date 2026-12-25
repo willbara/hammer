@@ -62,6 +62,7 @@ PREFS = {
     # Nexus Mods
     "thumbnails": (True, SWITCH),
     "check": ("Manual", CHECKS),
+    "watch_downloads": (True, SWITCH),
     "clear_archives": (False, SWITCH),
 }
 

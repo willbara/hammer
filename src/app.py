@@ -27,6 +27,7 @@ import design as d
 import desktop
 import journal
 import storage
+from arrivals import Arrivals
 from commandbar import Commands
 from crashpage import CrashPage
 from design import box, btn, icon, label, line, row
@@ -90,6 +91,7 @@ class Hammer(
     CrashPage,
     HistoryPage,
     Groups,
+    Arrivals,
     Shortcuts,
     Commands,
     GameControl,
@@ -153,6 +155,7 @@ class Hammer(
         self.browse_offset = 0
         self.init_discover()
         self.init_health()
+        self.init_arrivals()
         self.shortcuts = []
         self.show_page()
         self.bind_shortcuts()
@@ -259,6 +262,8 @@ class Hammer(
             if not self.isMaximized():
                 self.lib.config["window"] = [self.width(), self.height()]
             self.lib.config["last_page"] = self.page
+            if self.folder_watch:
+                self.lib.config["downloads_seen"] = self.seen_until()
             self.lib.save()
             self.log("Hammer", "Hammer closed")
         if self.job:
@@ -1639,6 +1644,7 @@ class Hammer(
         archives = [p for p in used if p.suffix.lower() != ".txt"]
         cleared = self.clear_archives(archives) if archives and offered == set(plan.mods) else 0
         self.reload()
+        self.drop_arrivals([p for p in used if p.parent == downloads_dir(self.lib)])
         self.go("Installed")
         if cleared:
             self.log("Mods", f"Moved {cleared} installed archive{'s' * (cleared > 1)} to the trash")

@@ -1346,6 +1346,7 @@ class Pages:
         if path or reset:
             self.config("download_dir", path)
             self.log("Settings", f"Download folder: {path or 'Default'}")
+            self.watch_downloads()
             self.redraw()
 
     def shortcut(self, nxm=False):

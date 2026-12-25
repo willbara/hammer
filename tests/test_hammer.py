@@ -72,7 +72,11 @@ class Fixture(unittest.TestCase):
             (self.mods / n / (n + ".mod")).write_text('return {\n version = "1.0",\n}\n')
         self.order = self.mods / ORDER
         self.order.write_bytes(b"-- my order\r\nFirst\r\n-- Second\r\nThird\r\n")
-        dump(self.cfg / "settings.json", {"game": str(self.game), "thumbnails": False})
+        (self.root / "downloads").mkdir()  # Never the real one.
+        dump(
+            self.cfg / "settings.json",
+            {"game": str(self.game), "thumbnails": False, "download_dir": str(self.root / "downloads")},
+        )
         dump(self.cfg / "metadata.json", {"First": {"name": "First Mod", "url": NEXUS + "123"}})
         dump(
             self.cfg / RULES,
@@ -3444,6 +3448,63 @@ class Fixture(unittest.TestCase):
             "2 Darktide mods in load order:\n1. Third 1.0\n2. First Mod 1.0\n\nTurned off: Second\n\n"
             "With Darktide Mod Loader 1.0 and Darktide Mod Framework 1.0",
         )
+
+    def test_new_downloads_are_offered(self):
+        folder = self.root / "downloads"
+
+        def add(name, files):
+            with zipfile.ZipFile(folder / name, "w") as z:
+                for f in files:
+                    z.writestr(f, "return {}")
+            return folder / name
+
+        def titles(w):
+            return [w.archive_title(p) for p in w.arrivals]
+
+        add("before.zip", ["Old/Old.mod"])
+        time.sleep(0.02)
+        with patch("arrivals.SETTLE", 60):
+            w = self.window()
+            QTest.qWait(200)
+            self.assertFalse(w.arrivals, "archives from before Hammer watched the folder")
+            new = add("New-12-1-0.zip", ["New/New.mod", "New/a.lua"])
+            add("song.zip", ["music/tune.mod"])
+            add("other-game.zip", ["pack.mod", "pack/x.txt"])
+            (folder / "broken.7z").write_text("not an archive")
+            (folder / "loading.zip").write_bytes(new.read_bytes())
+            (folder / "loading.zip.part").write_text("x")
+            for _ in range(40):
+                QTest.qWait(50)
+                if w.arrivals:
+                    break
+            self.assertEqual(titles(w), ["New"])
+            self.assertIn("New mod download", [x.text() for x in w.banners.findChildren(QLabel)])
+            w.drop_arrivals()
+            self.assertFalse(w.banners.isVisible())
+            QTest.qWait(150)
+            self.assertFalse(w.arrivals)
+            w.close()
+            pack = add("pack.zip", ["A/A.mod", "B/B.mod"])  # Hammer is closed now.
+            w = self.window()
+            QTest.qWait(300)
+            self.assertEqual(titles(w), ["pack"])
+            self.assertEqual(titles(w), ["pack"], "dismissed ones do not come back")
+            with patch("panels.Sheet.exec", return_value=1):
+                self.click(w, "Install")
+            self.assertIn("A", w.lib.folders)
+            self.assertFalse(w.arrivals)
+            third = add("third.zip", ["C/C.mod"])
+            with patch("panels.Sheet.exec", return_value=1):
+                w.install([third])  # Before Hammer had a look at it.
+            QTest.qWait(300)
+            self.assertFalse(w.arrivals)
+            again = add("again.zip", ["D/D.mod"])
+            w.config("watch_downloads", False)
+            w.watch_downloads()
+            self.assertFalse(w.folder_watch)
+            QTest.qWait(200)
+            self.assertFalse(w.arrivals)
+        self.assertTrue(pack.is_file() and again.is_file(), "nothing in the folder is touched")
 
     def test_groups(self):
         w = self.window()

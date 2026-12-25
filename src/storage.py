@@ -114,8 +114,9 @@ def portable(name):
         return raw.decode("cp437")
 
 
-def extract(src, root):
-    """Read ZIP, RAR, 7z via libarchive. Never invoke archive-supplied paths."""
+@contextmanager
+def opened(src):
+    """A ZIP, RAR or 7z in libarchive, as (the archive, its functions, a check for their results)."""
     lib = ct.CDLL("libarchive.so.13")
     ptr, num, string = ct.c_void_p, ct.c_int, ct.c_char_p
 
@@ -142,6 +143,27 @@ def extract(src, root):
             if hasattr(lib, "archive_read_support_format_" + fmt):  # libarchive before 3.4 has no rar5.
                 api("read_support_format_" + fmt)(obj)
         checked(api("read_open_filename", num, string, ct.c_size_t)(obj, os.fsencode(src), 65536))
+        yield obj, api, checked
+    finally:
+        api("read_free")(obj)
+
+
+def names_in(src):
+    """The file names in an archive, without unpacking it."""
+    ptr = ct.c_void_p
+    with opened(src) as (obj, api, checked):
+        head, entry = api("read_next_header", ct.c_int, ct.POINTER(ptr)), ptr()
+        path = api("entry_pathname", ct.c_char_p)
+        for _ in range(MAX_FILES):
+            if checked(head(obj, ct.byref(entry))) == 1:
+                return
+            yield portable(path(entry) or b"").replace("\\", "/")
+
+
+def extract(src, root):
+    """Unpack an archive. Never invoke archive-supplied paths."""
+    ptr, num, string = ct.c_void_p, ct.c_int, ct.c_char_p
+    with opened(src) as (obj, api, checked):
         head = api("read_next_header", num, ct.POINTER(ptr))
         entry = ptr()
         total = 0
@@ -165,8 +187,6 @@ def extract(src, root):
                         raise ValueError("Archive exceeds 2 GiB.")
                     out.write(buf.raw[:size])
         raise ValueError("Too many files in archive")
-    finally:
-        api("read_free")(obj)
 
 
 def contents(src):

@@ -52,7 +52,7 @@ class Health:
         self.watch_game()
         self.watched = True
         self.find_crash()
-        self.show_banner()
+        self.watch_downloads()  # Shows the banner as well.
         self.watcher.start()
 
     # Game status
@@ -313,6 +313,8 @@ class Health:
                 "Mods can't load without it",
                 [btn("Install", lambda: self.get_files(missing, CORE[missing][1]), "download", "primary")],
             )
+        elif self.arrivals:
+            self.arrival_banner()
 
     def dismiss_errors(self):
         self.lib.errors.clear()
