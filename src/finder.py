@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Find a troublesome mod by testing the likeliest ones first, then half of the remaining suspects at a time."""
 
+import time
 from math import ceil, log2
+
+# What an answer changes, and so what taking it back restores.
+STEP = ("suspects", "testing", "step", "phase", "likely", "since")
 
 
 def closure(names, needs):
@@ -25,6 +29,8 @@ def valid(state):
         and isinstance(state.get("needs"), dict)
         and isinstance(state.get("step"), int)
         and state.get("phase") in ("split", "confirm", "found", "unclear")
+        and isinstance(state.get("past", []), list)
+        and all(isinstance(old, dict) for old in state.get("past", []))
     )
 
 
@@ -114,9 +120,19 @@ class Finder:
     def answer(self, broken):
         """Record whether the problem still happens with the current test."""
         s = self.state
+        before = {k: list(s[k]) if isinstance(s[k], list) else s[k] for k in STEP if k in s}
+        s.setdefault("past", []).append({**before, "until": time.time()})
+        s.pop("played", None)
         if self.phase == "confirm":
             s["phase"] = "unclear" if broken else "found"
             return
         tested = set(self.testing)
         s["suspects"] = [n for n in self.suspects if (n in tested) == broken]
         self.plan(() if broken else self.testing)
+
+    def take_back(self):
+        """Return to the test before the last answer. played keeps when it ran, so its log still counts."""
+        s = self.state
+        old = s["past"].pop()
+        s["played"] = [old.pop("since", 0), old.pop("until", 0)]
+        s.update(old)

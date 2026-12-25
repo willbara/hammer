@@ -438,11 +438,13 @@ class Health:
         log does not settle it, and the sentence is empty before the game was started."""
         finder = self.finder
         since = finder.state.get("since") or 0
+        # When this test ran before, if its answer was taken back.
+        start, end = finder.state.get("played") or (0, 0)
         found = next(
             (
                 s
                 for s in self.sessions()
-                if s.when.timestamp() > since
+                if (s.when.timestamp() > since or start < s.when.timestamp() <= end)
                 and s.loaded
                 and set(map(self.known, s.loaded)) <= set(finder.testing)
             ),
@@ -509,6 +511,17 @@ class Health:
         self.log("Mods", "Problem finder   ·   Answered " + ("still broken" if broken else "problem gone"))
         self.run_test(finder)
 
+    def take_back_answer(self):
+        """Set up the test before the last answer again."""
+        import copy
+
+        if not self.clean():
+            return
+        finder = Finder(copy.deepcopy(self.finder.state))
+        finder.take_back()
+        self.log("Mods", "Problem finder   ·   Took back the last answer")
+        self.run_test(finder)
+
     def stop_finder(self, keep_off=()):
         """Bring back the original setup, optionally without the mods that were found."""
         if not self.clean() or not self.game_closed():
@@ -541,10 +554,13 @@ class Health:
         frame.setAttribute(Qt.WA_StyledBackground)
         content = box(QVBoxLayout, frame, 18, 12)
         names = [self.lib.title(n) for n in finder.suspects]
-        stop = btn("Stop and restore", self.stop_finder, "undo")
+        past = finder.state.get("past")
+        again = [btn("Take back answer", self.take_back_answer, "undo", "flat")] if past else []
         if finder.phase == "found":
             off = set().union(*(finder.dependents(n) for n in finder.suspects))
-            content.addWidget(label("Found: " + ", ".join(names), "sheetTitle", True))
+            heading = row(label("Found: " + ", ".join(names), "sheetTitle", True), *again)
+            heading.setStretch(0, 1)
+            content.addLayout(heading)
             text = "The problem went away without it."
             if len(off) > len(names):
                 text += " Mods that need it will stay off too."
@@ -552,13 +568,13 @@ class Health:
             content.addLayout(
                 row(
                     btn("Keep it off, restore the rest", lambda: self.stop_finder(off), "check", "primary"),
-                    btn("Restore everything", self.stop_finder, "undo"),
+                    btn("Restore everything", self.stop_finder, "backup"),
                     btn("Details", lambda: self.show_mod(finder.suspects[0])),
                     None,
                 )
             )
         elif finder.phase == "unclear":
-            content.addWidget(label("No single mod explains it", "sheetTitle", True))
+            content.addLayout(row(label("No single mod explains it", "sheetTitle"), None, *again))
             content.addWidget(
                 label(
                     f"The problem stayed with {', '.join(names)} off. Launch vanilla to check the game without mods.",
@@ -566,10 +582,13 @@ class Health:
                     True,
                 )
             )
-            content.addLayout(row(btn("Restore my setup", self.stop_finder, "undo", "primary"), None))
+            content.addLayout(row(btn("Restore my setup", self.stop_finder, "backup", "primary"), None))
         else:
             answer, read = self.test_result()
-            heading = row(label(f"Test {finder.step} of about {finder.steps}", "sheetTitle"), None, stop)
+            stop = btn("Stop and restore", self.stop_finder, "backup")
+            heading = row(
+                label(f"Test {finder.step} of about {finder.steps}", "sheetTitle"), None, *again, stop
+            )
             content.addLayout(heading)
             content.addWidget(
                 label(

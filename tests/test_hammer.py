@@ -1912,6 +1912,51 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "confirm", return_value=True):
             w.stop_finder()
 
+    def test_finder_takes_back_answers(self):
+        w = self.window()
+        w.lib.rules["dependencies"] = []
+        before = self.order.read_bytes()
+
+        def back():
+            return [b for b in w.content.findChildren(QPushButton) if "Take back" in b.text()]
+
+        with patch.object(w, "confirm", return_value=True):
+            w.start_finder()
+            self.assertFalse(back(), "nothing answered yet")
+            first = w.finder.testing, w.finder.suspects, w.finder.step
+            began = w.finder.state["since"]
+            path = self.log(
+                "".join(
+                    f"23:30:41.000 <<crashify-property>>Mod:{n} = true<</crashify-property>>\n"
+                    for n in first[0]
+                )
+                + "23:39:41.000 [Lua] x",
+                "console-2030-01-01-10.00.00-t.log",
+            )
+            crashes.cached.cache_clear()
+            os.utime(path, (began + 0.001, began + 0.001))
+            w.lib.config["settings_path"] = str(path.parent.parent / "u.config")
+            w.lib.save()
+            w.reload()
+            read = w.test_result()
+            self.assertIn("closed normally", read[1])
+            w.finder_answer(True)
+            w.finder_answer(True)
+            self.assertEqual(w.finder.phase, "unclear")
+            w.resize(930, 620)
+            self.app.processEvents()
+            self.assertLessEqual(w.content.minimumSizeHint().width(), w.area.viewport().width())
+            back()[0].click()
+            self.assertEqual(w.finder.phase, "confirm")
+            again = self.window()  # The answers are kept when Hammer closes.
+            again.take_back_answer()
+            self.assertEqual((again.finder.testing, again.finder.suspects, again.finder.step), first)
+            self.assertEqual(Library(self.cfg).enabled, set(first[0]))
+            self.assertEqual(again.test_result(), read, "the log of that test still counts")
+            self.assertFalse(again.finder.state["past"])
+            again.stop_finder()
+        self.assertEqual(self.order.read_bytes(), before)
+
     def test_finder_asks_which_problem(self):
         w = self.crash_window()
         with patch.object(w, "decision", return_value=1), patch.object(w, "confirm", return_value=True):
