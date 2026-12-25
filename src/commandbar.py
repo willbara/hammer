@@ -199,6 +199,7 @@ class Commands:
                 ("Trending mods on Nexus", "trending", lambda: self.load_feed("Trending"), "discover"),
                 ("New mods on Nexus", "sparkles", lambda: self.load_feed("New"), "discover latest"),
                 ("Select several mods", "select", self.select_mods, "bulk"),
+                ("Copy mod list", "copy", self.copy_list, "text share discord names versions"),
                 ("Open mods folder", "folder", lambda: self.open_path(lib.mods), "files"),
                 ("Open game folder", "folder", lambda: self.open_path(lib.game), "files"),
                 ("Edit game settings", "settings", self.mod_settings, "user_settings config"),

@@ -39,6 +39,7 @@ from historypage import PAGE as HISTORY_PAGE
 from historypage import HistoryPage
 from keys import shown
 from library import (
+    CORE,
     NEXUS,
     ROOT,
     SYSTEM,
@@ -773,10 +774,30 @@ class Hammer(
         self.menu(
             [
                 *folded,
+                ("Copy mod list", self.copy_list, "copy"),
                 ("Open mods folder", lambda: self.open_path(self.lib.mods), "folder"),
                 ("Refresh library", self.reload, "refresh"),
             ]
         )
+
+    def mod_list(self):
+        """The mods in load order as plain text, with their versions."""
+        lib = self.lib
+        on = [n for n in lib.order if n in lib.enabled]
+        off = [n for n in lib.order if n not in lib.enabled]
+        parts = [f"{len(on)} Darktide mod{'s' * (len(on) != 1)} in load order:"]
+        parts += [f"{i}. {lib.title(n)} {lib.version(n)}".strip() for i, n in enumerate(on, 1)]
+        if off:
+            parts += ["", "Turned off: " + ", ".join(map(lib.title, off))]
+        if core := [
+            f"{title} {lib.version(n)}".strip() for n, (title, _) in CORE.items() if n in lib.folders
+        ]:
+            parts += ["", "With " + " and ".join(core)]
+        return "\n".join(parts)
+
+    def copy_list(self):
+        QApplication.clipboard().setText(self.mod_list())
+        self.hint("Copied the mod list")
 
     def fit_library(self):
         """Keep the header on one row by shortening the least important parts first."""

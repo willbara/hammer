@@ -3435,6 +3435,16 @@ class Fixture(unittest.TestCase):
             QTest.keyClick(w, Qt.Key_A, Qt.ControlModifier)
             self.assertFalse(w.selecting)
 
+    def test_copy_mod_list(self):
+        w = self.window()
+        w.lib.order.reverse()
+        w.copy_list()
+        self.assertEqual(
+            QApplication.clipboard().text(),
+            "2 Darktide mods in load order:\n1. Third 1.0\n2. First Mod 1.0\n\nTurned off: Second\n\n"
+            "With Darktide Mod Loader 1.0 and Darktide Mod Framework 1.0",
+        )
+
     def test_groups(self):
         w = self.window()
         files = {p: p.read_bytes() for p in self.mods.rglob("*") if p.is_file()}
