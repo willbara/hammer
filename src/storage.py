@@ -175,6 +175,12 @@ def saved_order(src):
         return z.read("mods/" + ORDER)
 
 
+def enabled_in(src):
+    """The mods that were on in a snapshot."""
+    lines = (s.strip() for s in saved_order(src).decode("utf-8-sig", "replace").splitlines())
+    return {s.split("--")[0].strip() for s in lines if s and not s.startswith("--")}
+
+
 def take(src, name, root):
     """Unpack one mod from a snapshot and return its folder."""
     with zipfile.ZipFile(src) as z:
@@ -248,10 +254,38 @@ def backup(lib, reason="Manual", extras=()):
         extras,
         lib.pref("backup_settings"),
     )
-    lib.log("Backups", f"Saved backup “{reason}”   ·   {path.stat().st_size / 1048576:.1f} MB")
-    if reason != "Manual":
+    lib.log("Backups", f"Saved backup “{snapshot_name(path)}”   ·   {path.stat().st_size / 1048576:.1f} MB")
+    if not manual(path):
         prune(lib)
     return path
+
+
+def manual(path):
+    """Whether someone made or named this snapshot. Those are never deleted automatically."""
+    return bool(re.match(r"\S+ \S+ Manual( |$)", path.stem))
+
+
+def snapshot_name(path):
+    """What a snapshot is called, without its time."""
+    reason = path.stem.split(" ", 2)[-1]
+    return (reason.removeprefix("Manual ") or reason) if manual(path) else reason
+
+
+def manual_reason(name):
+    """The reason to save a snapshot under, with the name someone gave it."""
+    name = " ".join(name.split())
+    if name and (not valid(name) or len(name) > 80):
+        raise ValueError('A name can be 80 characters long, without any of \\ / : * ? " < > |')
+    return f"Manual {name}".strip()
+
+
+def rename_snapshot(path, name):
+    """Name a snapshot. An automatic one becomes one to keep."""
+    day, clock = path.stem.split(" ", 2)[:2]
+    target = path.with_name(f"{day} {clock} {manual_reason(name)}.zip")
+    if target != path and target.exists():
+        raise ValueError("A backup with that name already exists.")
+    return path.rename(target)
 
 
 def prune(lib):
@@ -259,7 +293,7 @@ def prune(lib):
     files = sorted((lib.root / "backups").glob("*.zip"), reverse=True)
     limit, size = lib.pref("limit") if lib.pref("limit_backups") else 0, lib.pref("backup_size") * 1024**2
     total = 0
-    for i, f in enumerate(p for p in files if not p.name.endswith(" Manual.zip")):
+    for i, f in enumerate(p for p in files if not manual(p)):
         total += f.stat().st_size
         if i and ((limit and i >= limit) or (size and total > size)):
             f.unlink()

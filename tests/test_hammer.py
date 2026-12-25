@@ -20,7 +20,15 @@ sys.path.insert(0, str(SRC))
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPlainTextEdit, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QLabel,
+    QListWidget,
+    QPlainTextEdit,
+    QPushButton,
+    QWidget,
+)
 
 import crashes
 import design
@@ -3453,6 +3461,53 @@ class Fixture(unittest.TestCase):
         w.escape()
         self.assertEqual(w.search.text(), "")
         self.assertFalse(w.lib.dirty)
+
+    def test_named_snapshots(self):
+        w = self.window()
+        w.go("Backups")
+        with patch.object(w, "ask_text", return_value=(" Before  the patch ", True)):
+            w.manual_backup()
+        with patch.object(w, "ask_text", return_value=("", True)):
+            w.manual_backup()
+        with patch.object(w, "ask_text", return_value=("a/b", True)), self.assertRaises(ValueError):
+            w.manual_backup()
+        with patch.object(w, "ask_text", return_value=("x", False)):
+            w.manual_backup()
+        files = sorted((self.cfg / "backups").glob("*.zip"))
+        self.assertEqual([storage.snapshot_name(p) for p in files], ["Before the patch", "Manual"])
+        self.assertIn("Before the patch", self.texts(w))
+        # Named ones survive the limit, and naming an automatic one keeps it too.
+        w.config("limit", 1)
+        first = storage.backup(w.lib, "Update First")
+        with patch.object(w, "ask_text", return_value=("Good one", True)):
+            w.name_backup(first)
+        for _ in range(3):
+            storage.backup(w.lib, "Manualish Update")
+        names = [storage.snapshot_name(p) for p in sorted((self.cfg / "backups").glob("*.zip"))]
+        self.assertEqual(names, ["Before the patch", "Manual", "Good one", "Manualish Update"])
+
+    def test_snapshot_lists_its_mods(self):
+        w = self.window()
+        path = storage.backup(w.lib, "Manual")
+        (self.mods / "First/First.mod").write_text('return {\n version = "2.0",\n}\n')
+        shutil.rmtree(self.mods / "Third")
+        w.reload()
+        seen = []
+
+        def look(sheet):
+            items = sheet.inner.findChild(QListWidget)
+            for i in range(items.count()):
+                seen.append((items.item(i).text(), items.item(i).data(design.Columns.ROLE)))
+            items.setCurrentRow(2)
+            return 1
+
+        with patch("panels.Sheet.exec", look), patch.object(w, "restore") as restore:
+            w.snapshot_mods(path)
+        self.assertEqual(
+            seen,
+            [("First Mod", "1.0, now 2.0"), ("Second (off)", "1.0"), ("Third", "1.0, not installed now")],
+        )
+        restore.assert_called_once_with(path, "Third")
 
     def test_writing_to_the_log_is_not_a_cause(self):
         chatty = self.past(0, ["First", "Third"], self.WEAPON, nearby=(("First", 2, "all is well"),))

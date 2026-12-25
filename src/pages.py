@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QTableWidget,
     QTableWidgetItem,
@@ -314,25 +316,92 @@ class Pages:
             )
         else:
             self.stack.addWidget(
-                label("Automatic snapshots hold your setup from just before the named change.", "muted", True)
+                label(
+                    "Automatic snapshots hold your setup from just before the named change. Name one to keep it.",
+                    "muted",
+                    True,
+                )
             )
         for p in files:
+            own = storage.manual(p)
             self.panel(
-                p.stem.split(" ", 2)[-1],
+                storage.snapshot_name(p),
                 self.date_size(p),
                 [
-                    btn("Restore mod", lambda p=p: self.restore_one(p)),
+                    *([d.badge("Kept", "badgeQuiet")] if own else []),
+                    btn("Mods inside", lambda p=p: self.snapshot_mods(p)),
                     btn("Restore all", lambda p=p: self.restore(p), "backup"),
-                    btn("", lambda p=p: self.delete_backup(p), "trash", "", "Delete snapshot"),
+                    btn("", lambda p=p: self.snapshot_menu(p), "more", "", "Snapshot actions"),
                 ],
                 "archive",
             )
 
+    def snapshot_menu(self, path):
+        self.menu(
+            [
+                (
+                    "Rename" if storage.manual(path) else "Name and keep",
+                    lambda: self.name_backup(path),
+                    "edit",
+                ),
+                ("Delete snapshot", lambda: self.delete_backup(path), "trash"),
+            ]
+        )
+
+    def name_backup(self, path):
+        now = storage.snapshot_name(path)
+        name, ok = self.ask_text(
+            "Name this backup",
+            "Named backups are never deleted automatically.",
+            text="" if now == "Manual" else now,
+        )
+        if ok and (name.strip() or not storage.manual(path)):
+            named = storage.rename_snapshot(path, name)
+            self.log("Backups", f"Named the backup {path.stem} “{storage.snapshot_name(named)}”")
+            self.redraw()
+
+    def snapshot_mods(self, path):
+        """The mods in a snapshot beside what is installed now, with a way to restore one."""
+        mods = {n: v for n, v in storage.contents(path).items() if n not in CORE}
+        if not mods:
+            raise ValueError("No mods in this snapshot.")
+        on = storage.enabled_in(path)
+        dlg, l = self.dialog(storage.snapshot_name(path), 560)
+        l.addWidget(
+            label(
+                f"{len(mods)} mods, {len(on & set(mods))} of them on. {self.date_size(path)}.", "muted", True
+            )
+        )
+        items = QListWidget()
+        d.Columns(items)
+        for n in sorted(mods, key=lambda n: self.lib.title(n).casefold()):
+            item = QListWidgetItem(self.lib.title(n) + ("" if n in on else " (off)"), items)
+            item.setData(Qt.UserRole, n)
+            item.setToolTip(n)
+            now = self.lib.version(n)
+            note = mods[n] or "Unknown version"
+            if n not in self.lib.folders:
+                note += ", not installed now"
+            elif now != mods[n]:
+                note += f", now {now or 'unknown version'}"
+            item.setData(d.Columns.ROLE, note)
+        l.addWidget(items, 1)
+        one = btn("Restore this mod", dlg.accept, "backup")
+        one.setEnabled(False)
+        items.itemSelectionChanged.connect(lambda: one.setEnabled(bool(items.selectedItems())))
+        l.addLayout(row(None, btn("Close", dlg.reject), one))
+        if dlg.exec() and items.currentItem():
+            self.restore(path, items.currentItem().data(Qt.UserRole))
+
     def manual_backup(self):
-        if self.clean():
-            storage.backup(self.lib)
-            self.show_page()
-            self.hint("Mod snapshot saved")
+        if not self.clean():
+            return
+        name, ok = self.ask_text("Back up mods", "A name to recognise it by, or leave it empty")
+        if not ok:
+            return
+        path = storage.backup(self.lib, storage.manual_reason(name))
+        self.show_page()
+        self.hint(f"Saved the backup {storage.snapshot_name(path)}" if name.strip() else "Mod snapshot saved")
 
     def delete_backup(self, path):
         if self.confirm("Delete snapshot", f"Permanently delete {path.stem}?", "Delete", "danger"):
@@ -377,15 +446,6 @@ class Pages:
                 + (" with game settings" if answer == 2 else ""),
                 "Backups",
             )
-
-    def restore_one(self, p):
-        with zipfile.ZipFile(p) as z:
-            mods = sorted([Path(s).stem for s in z.namelist() if s.endswith(".mod") and s.count("/") == 2])
-        if not mods:
-            raise ValueError("No mods in this snapshot.")
-        n, ok = self.ask_item("Restore one mod", "Mod folder", mods)
-        if ok:
-            self.restore(p, n)
 
     def single_restore(self, n):
         files = []
