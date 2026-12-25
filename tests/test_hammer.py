@@ -385,6 +385,31 @@ class Fixture(unittest.TestCase):
             w.switch(w.profile_path("Default"))
         self.assertEqual(config.read_text(), "fullscreen = false\n")
 
+    def test_reset_the_settings_of_one_mod(self):
+        config = self.root / "user_settings.config"
+        rest = "fullscreen = true\r\nmods_settings = {\r\n\tSecond = {\r\n\t\tFirst = {\r\n\t\t\ta = 1\r\n\t\t}\r\n\t}\r\n"
+        mine = '\tFirst = {\r\n\t\ttext = "a}"\r\n\t\tspots = [\r\n\t\t\t{\r\n\t\t\t\tx = 1\r\n\t\t\t}\r\n\t\t]\r\n\t}\r\n'
+        end = '\t"First two" = {\r\n\t}\r\n}\r\nFirst = {\r\n}\r\n'
+        config.write_bytes(b"\xef\xbb\xbf" + (rest + mine + end).encode())
+        before = config.read_bytes()
+        w = self.window()
+        w.lib.settings = config
+        QTimer.singleShot(40, lambda: self.click(w.steps[-1], "Reset to defaults"))
+        with patch.object(w, "confirm", return_value=True):
+            w.mod_settings("First")
+        self.assertEqual(config.read_bytes(), b"\xef\xbb\xbf" + (rest + end).encode())
+        self.assertEqual(next((self.cfg / "settings-backups").glob("*.config")).read_bytes(), before)
+        w.status.answer()
+        self.assertEqual(config.read_bytes(), before)
+        with patch.object(w, "confirm", return_value=False):
+            w.reset_mod_settings("First")
+        self.assertEqual(config.read_bytes(), before)
+        self.assertEqual(storage.without_mod("vsync = true\n", "First"), "vsync = true\n")
+        self.assertEqual(
+            storage.without_mod("mods_settings = {\n\ta = {}\n\tb = {\n\t}\n}\n", "A"),
+            "mods_settings = {\n\tb = {\n\t}\n}\n",
+        )
+
     def test_profile_code(self):
         import profilecode
 

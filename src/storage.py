@@ -59,6 +59,23 @@ def mod_settings_block(text):
     return text[span[0] : span[1]] if span else None
 
 
+def without_mod(text, name):
+    """The settings without what one mod saved. The mod framework fills in its defaults at the next start."""
+    if not (span := mod_settings_span(text)):
+        return text
+    kept, depth, inside = [], 0, False
+    for line in text[span[0] : span[1]].splitlines(keepends=True):
+        entry = re.match(r'\s*"?([^"=]+?)"?\s*=\s*\{', line) if depth == 1 else None
+        inside = inside or bool(entry and entry[1].casefold() == name.casefold())
+        plain = re.sub(r'"(?:[^"\\]|\\.)*"', "", line)
+        depth += plain.count("{") + plain.count("[") - plain.count("}") - plain.count("]")
+        if not inside:
+            kept.append(line)
+        elif depth <= 1:
+            inside = False
+    return text[: span[0]] + "".join(kept) + text[span[1] :]
+
+
 def with_mod_settings(text, block):
     """The settings with another profile's mod options. The game's own settings stay as they are."""
     if not block.endswith("\n"):

@@ -637,9 +637,43 @@ class Pages:
 
         search.textChanged.connect(find)
         l.addWidget(table, 1)
-        l.addLayout(row(None, btn("Cancel", dlg.reject), btn("Save settings", save, "save", "primary")))
+        reset = [btn("Reset to defaults", lambda: dlg.finish(2), "undo", "danger")] if n else []
+        l.addLayout(
+            row(*reset, None, btn("Cancel", dlg.reject), btn("Save settings", save, "save", "primary"))
+        )
         dlg.resize(740, 610)
-        dlg.exec()
+        if dlg.exec() == 2:
+            self.reset_mod_settings(n)
+
+    def reset_mod_settings(self, n):
+        """Remove what a mod saved, so it starts with its defaults."""
+        path, title = self.lib.settings, self.lib.title(n)
+        if not self.confirm(
+            "Reset mod settings",
+            f"Return {title} to its defaults? Anything else it saved, such as positions or presets, is reset too.",
+            "Reset",
+            "danger",
+        ):
+            return
+        if not self.game_closed():
+            return
+        original = path.read_bytes()
+        changed = storage.without_mod(original.decode("utf-8"), n).encode()
+        if changed == original:
+            return self.hint(title + " has no saved settings")
+        self.back_settings()
+        atomic(path, changed)
+        self.log("Settings", f"Reset the settings of {title}")
+
+        def put_back():
+            if not self.game_closed():
+                return
+            if path.read_bytes() != changed:
+                raise ValueError("The game settings changed since. Restore them under Backups instead.")
+            atomic(path, original)
+            self.notify(f"Brought back the settings of {title}", "Settings")
+
+        self.hint(f"{title} starts with its defaults next time", put_back)
 
     def editor(self, title, source, target, help_text, validator=None):
         before = source.read_bytes() if source.exists() else None
