@@ -201,6 +201,7 @@ class Online(Account):
             self.status.cancel.hide()
             job.deleteLater()
             if self.closing:
+                self.end_notices()
                 return QApplication.quit()
             if job.cancelled:
                 self.pending_code = None

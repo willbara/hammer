@@ -239,6 +239,14 @@ class Health:
             ],
         )
 
+    def end_notices(self):
+        """Stop waiting for clicks on notifications. Destroying the window would report each one as finished."""
+        for process in self.notices:
+            process.blockSignals(True)
+            process.kill()
+            process.waitForFinished(200)
+        self.notices.clear()
+
     def show_banner(self):
         """One strip below the page header for the thing that needs attention first."""
         while self.banner_stack.count():

@@ -2120,6 +2120,26 @@ class Fixture(unittest.TestCase):
             opened.assert_called_once_with("")
         self.assertEqual((self.root / "sent").read_text().splitlines()[-3:], ["--", "-Title", "Body"])
 
+    def test_waiting_notifications_end_with_hammer(self):
+        """Each one used to report an error when the window it belonged to was destroyed."""
+        tool = self.root / "bin/notify-send"
+        tool.parent.mkdir()
+        tool.write_text("#!/bin/sh\nexec sleep 20\n")
+        tool.chmod(0o755)
+        w = self.window()
+        with (
+            patch.dict(os.environ, {"PATH": f"{tool.parent}:{os.environ['PATH']}"}),
+            patch("health.QApplication.platformName", return_value="wayland"),
+            patch.object(w, "isActiveWindow", return_value=False),
+        ):
+            w.alert("notify_game", "Title", "Never clicked")
+            QTest.qWait(50)
+            process = next(iter(w.notices))
+            self.assertEqual(process.state(), process.ProcessState.Running)
+            w.close()
+        self.assertFalse(w.notices)
+        self.assertEqual(process.state(), process.ProcessState.NotRunning)
+
     def test_card_size_ignores_the_scroll_bar(self):
         """A card height that followed the scroll bar could switch the bar on and off until Hammer crashed."""
         area = design.QScrollArea()

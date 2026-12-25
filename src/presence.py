@@ -146,6 +146,7 @@ class Presence:
 
     def leave(self):
         """End the application. Closing the window is not enough while the tray keeps it running."""
+        self.end_notices()
         if self.tray:
             self.tray.hide()
             QTimer.singleShot(0, QApplication.quit)
