@@ -151,6 +151,21 @@ def extract(src, root):
         api("read_free")(obj)
 
 
+def take(src, name, root):
+    """Unpack one mod from a snapshot and return its folder."""
+    with zipfile.ZipFile(src) as z:
+        for item in z.infolist():
+            if item.filename.startswith(f"mods/{name}/") and not item.is_dir():
+                path = destination(root, item.filename)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(item) as data, path.open("xb") as out:
+                    shutil.copyfileobj(data, out)
+    folder = root / "mods" / name
+    if not (folder / (name + ".mod")).is_file():
+        raise ValueError(f"{Path(src).name} does not contain {name}")
+    return folder
+
+
 def regular(path):
     if path.is_symlink() or not (path.is_dir() or path.is_file()):
         raise ValueError("Unsupported link or special file: " + str(path))

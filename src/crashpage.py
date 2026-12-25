@@ -159,14 +159,16 @@ class CrashPage:
         total = sum(map(len, groups))
         played = f"{len(sessions)} session{'s' * (len(sessions) != 1)}"
         self.section("Crashes", f"{total} in your last {played}" if total else "")
+        heading = self.stack.takeAt(self.stack.count() - 1).widget()
+        heading.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        side = [btn("Play history", lambda: self.go("Play history"), "", "flat")] if sessions else []
         if len(groups) > 1:
-            heading = self.stack.takeAt(self.stack.count() - 1).widget()
             ids = [c.id for group in groups for c in group]
-            clear = btn("Dismiss all", lambda: self.dismiss_all(ids), "", "flat")
-            heading.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            line_ = row(heading, clear)
-            line_.setAlignment(clear, Qt.AlignBottom)
-            self.stack.addLayout(line_)
+            side.append(btn("Dismiss all", lambda: self.dismiss_all(ids), "", "flat"))
+        top = row(heading, *side)
+        for w in side:
+            top.setAlignment(w, Qt.AlignBottom)
+        self.stack.addLayout(top)
         if self.silent:
             self.silent_panel()
         elif not groups:

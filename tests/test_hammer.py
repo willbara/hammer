@@ -3134,6 +3134,130 @@ class Fixture(unittest.TestCase):
         folders = {n: self.mods / n for n in ("First", "Second", "Third")}
         return evidence.investigate(sessions[0], sessions, folders, str, (), [])
 
+    def texts(self, w):
+        self.app.processEvents()
+        return [x.text() for x in w.content.findChildren(QLabel) if not x.isHidden()]
+
+    def played(self, *sessions):
+        """A window whose game logs hold these sessions, newest first."""
+        w = self.window()
+        found = patch.object(Hammer, "sessions", lambda ui, limit=40: list(sessions)[:limit])
+        found.start()
+        self.addCleanup(found.stop)
+        return w
+
+    def test_history_records_what_the_game_started_with(self):
+        import history
+
+        history.record(self.l, 1000.0)
+        history.record(self.l, 2000.0)
+        self.l.enabled.add("Second")
+        self.l.order = ["Third", "First", "Second"]
+        self.l.apply()
+        history.record(self.l, 3000.0)
+        saved = history.recorded(self.cfg)
+        self.assertEqual([s["starts"] for s in saved], [[1000.0, 2000.0], [3000.0]], "one entry per setup")
+        self.assertEqual(saved[0]["enabled"], ["First", "Third"])
+        self.assertEqual(saved[1]["order"], ["Third", "First", "Second"])
+        self.assertEqual(saved[1]["versions"]["First"], "1.0")
+        (self.cfg / history.FILE).write_text('{"setups": [1, {"starts": "x"}]}')
+        self.assertEqual(history.recorded(self.cfg), [], "a damaged file is no reason to fail")
+
+    def test_history_matches_setups_to_sessions(self):
+        import history
+
+        new, old = self.past(0, ["First"], closed=True), self.past(5, ["First", "Third"], closed=True)
+        start = old.when.timestamp() - old.played - 20
+        entry = {"order": ["First", "Third"], "enabled": ["First", "Third"], "versions": {"First": "1.0"}}
+        found = history.setups([new, old], [{"starts": [start], **entry}], lambda n: n)
+        self.assertTrue(found[old.id].complete)
+        self.assertFalse(found[new.id].complete, "the entry belongs to the earlier session")
+        # The log knows better when the files were edited while the launcher was open.
+        found = history.setups([new, old], [{"starts": [start], **entry, "enabled": ["First"]}], lambda n: n)
+        self.assertEqual((found[old.id].complete, found[old.id].mods), (False, {"First", "Third"}))
+
+    def test_history_differences(self):
+        import history
+
+        old = history.Setup(frozenset("ABC"), tuple("ABCD"), {"A": "1.0", "B": "2"})
+        new = history.Setup(frozenset("ABD"), tuple("BACD"), {"A": "1.1", "B": "2"})
+        self.assertEqual(
+            history.differences(old, new, str),
+            ["Turned on D", "Turned off C", "Changed A from 1.0 to 1.1", "Moved B"],
+        )
+        self.assertEqual(history.differences(old, old, str), [])
+        self.assertEqual(history.differences(old, history.Setup(frozenset("ABC")), str), [])
+
+    def test_going_back_restores_mods_order_and_versions(self):
+        import history
+
+        setup = history.current(self.l)  # First and Third on, all at 1.0.
+        storage.backup(self.l)
+        (self.mods / "First/First.mod").write_text('return {\n version = "2.0",\n}\n')
+        (self.mods / "First/extra.lua").write_text("new")
+        shutil.rmtree(self.mods / "Third")
+        (self.mods / "Later").mkdir()
+        (self.mods / "Later/Later.mod").write_text("return {}")
+        self.order.write_bytes(b"Later\r\nSecond\r\nFirst\r\n")
+        self.l.scan()
+        w = self.window()
+        way = history.way_back(w.lib, setup, history.snapshots(self.cfg))
+        self.assertEqual((way.on, way.off), (["Third"], ["Later", "Second"]))
+        self.assertEqual((set(way.restore), way.older, way.lost), ({"First", "Third"}, {"First"}, []))
+        with patch("panels.Sheet.exec", return_value=1):
+            w.go_back(self.past(0, ["First", "Third"], closed=True), setup)
+        self.assertEqual(w.lib.enabled, {"First", "Third"})
+        self.assertEqual(
+            w.lib.order, ["First", "Second", "Third", "Later"], "what came later stays, turned off"
+        )
+        self.assertEqual(w.lib.version("First"), "1.0")
+        self.assertFalse((self.mods / "First/extra.lua").exists())
+        self.assertTrue((self.mods / "Third/Third.mod").is_file())
+        self.assertTrue(list((self.cfg / "backups").glob("* Go back.zip")), "the replaced setup is backed up")
+        self.assertFalse(history.way_back(w.lib, setup, []).needed)
+
+    def test_going_back_says_what_it_cannot_do(self):
+        import history
+
+        setup = history.Setup(frozenset(["First", "Gone"]), ("First", "Gone"), {"First": "0.5"})
+        way = history.way_back(self.l, setup, [])
+        self.assertEqual((way.lost, way.kept), (["Gone"], {"First": ("1.0", "0.5")}))
+        self.assertEqual((way.off, way.restore), (["Third"], {}))
+        # A setup from the game's log alone changes neither the order nor the versions.
+        way = history.way_back(self.l, history.Setup(frozenset(["Second"])), [])
+        self.assertEqual((way.order, way.enabled, way.moved), (self.l.order, {"Second"}, []))
+
+    def test_history_page(self):
+        crash = self.past(1, ["First", "Third"], self.WEAPON)
+        good = self.past(30, ["First"], closed=True, played=1500)
+        w = self.played(crash, good)
+        w.lib.log("Mods", "Updated Third   ·   1.0   →   1.1")
+        w.go("Play history")
+        shown = (
+            " ".join(self.texts(w))
+        )
+        self.assertIn("Last session that went well", shown)
+        self.assertIn("Since then: Turned on Third.", shown)
+        self.assertIn("Crash: ", shown)
+        self.assertIn("Warren 6-19", shown)
+        with patch.object(w, "decision", return_value=0), patch("panels.Sheet.exec", return_value=1):
+            w.go_back(good, w.played_sessions()[1][good.id])
+        self.assertEqual(w.lib.enabled, {"First"})
+        self.assertFalse(w.lib.dirty)
+
+    def test_starting_the_game_records_the_setup(self):
+        import history
+
+        w = self.window()
+        w.watched = True
+        with patch.object(Library, "patched", True):
+            w.follow_game("running", time.time() - 100)
+        self.assertEqual(len(history.recorded(self.cfg)), 1)
+        w.follow_game("", 0)
+        with patch.object(Library, "patched", False):
+            w.follow_game("running", time.time() - 50)
+        self.assertEqual(len(history.recorded(self.cfg)[0]["starts"]), 1, "a vanilla session has no mods")
+
     def test_writing_to_the_log_is_not_a_cause(self):
         chatty = self.past(0, ["First", "Third"], self.WEAPON, nearby=(("First", 2, "all is well"),))
         found = self.judged([chatty])

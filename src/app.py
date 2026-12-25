@@ -34,6 +34,8 @@ from discover import Discover
 from gamecontrol import GameControl
 from handoff import BrowserLinks, LinkRouter
 from health import Health
+from historypage import PAGE as HISTORY_PAGE
+from historypage import HistoryPage
 from library import (
     NEXUS,
     ROOT,
@@ -67,7 +69,7 @@ NAVIGATION = [
     ("Backups", "archive"),
     ("Game tools", "tools"),
 ]
-PAGES = [*NAVIGATION, ("Activity", "history"), ("Settings", "gear")]
+PAGES = [*NAVIGATION, ("Play history", "clock"), ("Activity", "history"), ("Settings", "gear")]
 
 
 class Hammer(
@@ -81,6 +83,7 @@ class Hammer(
     Online,
     Health,
     CrashPage,
+    HistoryPage,
     Commands,
     GameControl,
     ProfileShare,
@@ -297,6 +300,7 @@ class Hammer(
             if self.page == "Activity":
                 self.queries.pop("Activity", None)
                 self.log_kind, self.log_shown = "", LOG_PAGE
+            self.history_shown = HISTORY_PAGE
             if page != "Browse":
                 self.forget_results()
             self.category = ""
@@ -397,7 +401,7 @@ class Hammer(
                     section.setContentsMargins(12, 16, 0, 5)
                     self.rail_headers.append(section)
                     self.rail.addWidget(section)
-            on = name == {"Activity": "Game tools"}.get(self.page, self.page)
+            on = name == {"Activity": "Game tools", "Play history": "Game tools"}.get(self.page, self.page)
             extra = None
             if counts.get(name):
                 extra = label(counts[name])
@@ -628,6 +632,8 @@ class Hammer(
             self.activity_page()
         elif self.page == "Updates":
             self.updates_page()
+        elif self.page == "Play history":
+            self.history_page()
         if self.page != "Load order":
             self.stack.addStretch()
         if self.inspecting:

@@ -201,6 +201,12 @@ class Commands:
                 ("Import profile code…", "link", self.import_code, "share paste"),
                 ("Steam launch options", "rocket", self.launch_options, "gamemode mangohud arguments memory"),
                 ("Mod overlap", "layers", self.overlap_view, "hooks conflicts shared functions"),
+                (
+                    "Go back to an earlier setup",
+                    "clock",
+                    lambda: self.go("Play history"),
+                    "history sessions undo",
+                ),
                 ("Refresh library", "refresh", self.reload, "reload rescan"),
                 ("Collapse or expand sidebar", "panelLeft", self.compact_rail, "menu"),
             ]

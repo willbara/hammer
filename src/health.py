@@ -114,6 +114,8 @@ class Health:
                     "Game",
                     "Darktide " + ("started" if self.watched else "is running") + "   ·   " + self.mode(),
                 )
+                if self.watched:
+                    self.record_setup()
             self.restarting = False
         elif state == "starting" and self.restarting:
             pass  # The second copy is still starting.
@@ -194,7 +196,7 @@ class Health:
         elif self.silent:
             self.log("Problems", "Darktide closed without a log   ·   " + self.silent_line())
             self.alert("notify_game", "Darktide closed without a log", self.silent_line() + ".")
-        if self.page == "Issues" and not self.steps:
+        if self.page in ("Issues", "Play history") and not self.steps:
             self.redraw()
 
     # Notices

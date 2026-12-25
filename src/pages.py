@@ -1067,6 +1067,12 @@ class Pages:
             "terminal",
         )
         self.panel(
+            "Play history",
+            "How your sessions went, what changed before each one, and the way back to a setup that worked.",
+            [btn("View", lambda: self.go("Play history"), "right")],
+            "clock",
+        )
+        self.panel(
             "Hammer activity",
             "Everything Hammer did, from launches and installs to backups and settings.",
             [btn("View", lambda: self.go("Activity"), "right")],
