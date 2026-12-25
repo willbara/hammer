@@ -24,6 +24,7 @@ from library import (
     VERSION_FIELDS,
     atomic,
     dump,
+    folder_digest,
     read,
     sort_names,
     stamp,
@@ -149,6 +150,29 @@ def extract(src, root):
         raise ValueError("Too many files in archive")
     finally:
         api("read_free")(obj)
+
+
+def contents(src):
+    """The mods in a snapshot with their versions."""
+    with zipfile.ZipFile(src) as z:
+        inside = z.namelist()
+        try:
+            versions = json.loads(z.read("hammer-versions.json"))
+        except (KeyError, ValueError):
+            versions = {}
+    if not isinstance(versions, dict):
+        versions = {}
+    mods = [
+        Path(s).stem for s in inside if s.endswith(".mod") and s.count("/") == 2 and s.startswith("mods/")
+    ]
+    return {
+        n: str(versions.get(n) or "") for n in sorted(mods, key=str.casefold) if f"mods/{n}/{n}.mod" in inside
+    }
+
+
+def saved_order(src):
+    with zipfile.ZipFile(src) as z:
+        return z.read("mods/" + ORDER)
 
 
 def take(src, name, root):
@@ -395,6 +419,7 @@ class Plan:
         self.sorting = other.sorting or self.sorting
 
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
+        """Put the planned mods and files in place. Returns the snapshot that was made first, if any."""
         if self.sorting:
             lib.set_sort_file(read(self.sorting), self.sorting.name)
             lib.log("Mods", "Set the sort order file to " + self.sorting.name)
@@ -414,7 +439,7 @@ class Plan:
                 reason = "Update"
             if changed:
                 reason += " " + (changed[0] if len(changed) == 1 else f"{len(changed)} mods")
-            automatic(lib, reason, remove.intersection(lib.broken))
+            saved = automatic(lib, reason, remove.intersection(lib.broken))
             mapping = {lib.mods / n: None for n in remove}
             mapping.update({lib.mods / n: p for n, p in self.mods.items()})
             for rel, p in self.files.items():
@@ -451,7 +476,13 @@ class Plan:
                     item["version_source"] = "Snapshot"
                 elif n in self.mods:
                     item["version_source"] = "Unversioned install"
+                # What the mod looked like when it was installed, to notice edits before an update.
+                item.pop("installed_digest", None)
+                if n in self.mods and restore is None:
+                    item["installed_digest"] = folder_digest(lib.mods / n)
             dump(lib.root / "metadata.json", lib.meta)
+            return saved
+        return None
 
 
 def restore(lib, src, only=None):

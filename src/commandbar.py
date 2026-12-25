@@ -174,9 +174,10 @@ class Commands:
             ("Find a problem mod", "Action", "target", self.start_finder, "crash broken bisect half", True),
         ]
         if self.game_state == "running":
-            items.insert(
-                0, ("Stop Darktide", "Play", "stop", self.stop_game, "close quit end frozen kill", True)
-            )
+            items[:0] = [
+                ("Restart Darktide", "Play", "refresh", self.restart_game, "reload mods start again", True),
+                ("Stop Darktide", "Play", "stop", self.stop_game, "close quit end frozen kill", True),
+            ]
         items += [
             (name, "Page", key, lambda n=name: self.go(n), "open go", name in ("Browse", "Issues"))
             for name, key in PAGES

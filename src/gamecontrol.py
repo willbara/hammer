@@ -17,9 +17,13 @@ from library import stamp
 GRACE = 8000
 # A log that is still written after a stop stops being written within this many seconds of it.
 STOP_WINDOW = 180
+# How long a restart waits for the old game to be gone, which includes the question about ending it.
+RESTART_LIMIT = 90
 
 
 class GameControl:
+    start_again = None  # (modded, when it was asked for) while a restart waits for the game to close.
+
     # Launch options
 
     def launch_options_panel(self):
@@ -150,23 +154,51 @@ class GameControl:
 
     # Stopping the game
 
-    def stop_game(self):
+    def stop_game(self, restart=False):
         if self.game_state != "running":
             return self.hint("Darktide is not running")
+        # Pending changes would miss the new start, and loading them is why most people restart.
+        if restart and not self.clean():
+            return
         if not self.confirm(
-            "Stop Darktide",
-            "Close the game now, as its window's close button does? Anything it has not saved yet, such as a mission in progress, is lost.",
-            "Stop game",
+            "Restart Darktide" if restart else "Stop Darktide",
+            "Close the game now, as its window's close button does"
+            + (", and start it again" if restart else "")
+            + "? Anything it has not saved yet, such as a mission in progress, is lost.",
+            "Restart game" if restart else "Stop game",
             "danger",
         ):
             return
+        modded = self.lib.patched
         if not desktop.stop_game():
             return self.hint("Darktide has already closed")
+        self.start_again = (modded, time.monotonic()) if restart else None
+        if restart:
+            QTimer.singleShot(1000, self, self.finish_restart)
         self.stopped_at = time.time()
         stops = [t for t in self.lib.config.get("stops", []) if isinstance(t, (int, float))][-19:]
         self.config("stops", [*stops, self.stopped_at])
         self.log("Game", "Asked Darktide to close")
         QTimer.singleShot(GRACE, self, self.stop_follow_up)
+
+    def restart_game(self):
+        self.stop_game(True)
+
+    def finish_restart(self):
+        """Start the game once the old one and Steam's own process for it are gone."""
+        if not self.start_again:
+            return
+        modded, since = self.start_again
+        if desktop.game_session()[0]:
+            if time.monotonic() - since < RESTART_LIMIT:
+                return QTimer.singleShot(1000, self, self.finish_restart)
+            self.start_again = None
+            return self.notify("Darktide did not close, so Hammer did not start it again.", "Problems")
+        self.watch_game()
+        if self.game_state:  # The window has not noticed the end yet.
+            return QTimer.singleShot(1000, self, self.finish_restart)
+        self.start_again = None
+        self.launch(modded)
 
     def stop_follow_up(self):
         if desktop.game_session()[0] != "running" or self.steps:

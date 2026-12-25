@@ -130,7 +130,7 @@ class Hammer(
         self.selection = set()
         self.notice_timer = QTimer(self)
         self.notice_timer.setSingleShot(True)
-        self.notice_timer.timeout.connect(lambda: self.status.hide() if not self.job else None)
+        self.notice_timer.timeout.connect(self.end_notice)
         self.small = self.lib.pref("collapsed")
         self.pref_tab = "General"
         self.username = ""
@@ -197,11 +197,17 @@ class Hammer(
         self.log(kind, s)
         self.hint(s)
 
-    def hint(self, s):
-        """Show a notice that is only useful right now."""
+    def hint(self, s, undo=None):
+        """Show a notice that is only useful right now, with an Undo button when undo is given."""
         self.status.setText(s)
+        self.status.offer(undo)
         self.status.setVisible(True)
-        self.notice_timer.start(4200)
+        self.notice_timer.start(15000 if undo else 4200)
+
+    def end_notice(self):
+        self.status.offer(None)
+        if not self.job:
+            self.status.hide()
 
     def fail(self, e):
         self.log("Problems", e)
@@ -334,6 +340,7 @@ class Hammer(
         b.clicked.connect(clicked)
         bare = self.small or not name
         content = box(QHBoxLayout, b, 0 if bare else (11, 0, 10, 0), 11)
+        plain = style == "railLive" and not bare  # Two buttons need the room. The colour says it runs.
         color = color or {
             "railLaunch": d.INK,
             "railMore": d.INK,
@@ -344,7 +351,10 @@ class Hammer(
         if bare:
             content.addWidget(symbol, 0, Qt.AlignCenter)
         else:
-            content.addWidget(symbol)
+            if plain:
+                symbol.deleteLater()
+            else:
+                content.addWidget(symbol)
             if lines:
                 # The button can be taller than its text. Keep each line at its own height and centre them,
                 # rather than letting the layout spread the lines apart.
@@ -477,16 +487,24 @@ class Hammer(
             text = "Darktide running" if running else "Starting Darktide…"
             self.status_line = label(self.game_detail(), "gameDetail")
             stop = None
+            controls = [
+                ("Restart Darktide", "refresh", self.restart_game),
+                ("Stop Darktide", "stop", self.stop_game),
+            ]
             if running and not self.small:
-                stop = d.QPushButton()
-                stop.setObjectName("railStop")
-                stop.setIcon(icon("stop", "#9fd9bd"))
-                stop.setIconSize(QSize(18, 18))
-                stop.setFixedSize(32, 32)
-                stop.setCursor(Qt.PointingHandCursor)
-                stop.setToolTip("Stop Darktide")
-                stop.setAccessibleName("Stop Darktide")
-                stop.clicked.connect(self.stop_game)
+                stop = QWidget()
+                pair = box(QHBoxLayout, stop, space=4)
+                for name, key, fn in controls:
+                    b = d.QPushButton()
+                    b.setObjectName("railStop")
+                    b.setIcon(icon(key, "#9fd9bd"))
+                    b.setIconSize(QSize(16, 16))
+                    b.setFixedSize(30, 30)
+                    b.setCursor(Qt.PointingHandCursor)
+                    b.setToolTip(name)
+                    b.setAccessibleName(name)
+                    b.clicked.connect(lambda _=False, fn=fn: fn())
+                    pair.addWidget(b)
             status = self.rail_item(
                 text,
                 "gamepad" if running else "rocket",
@@ -501,9 +519,8 @@ class Hammer(
             status.setFocusPolicy(Qt.NoFocus)
             self.play_row.addWidget(status, 0 if self.small else 1)
             if running and self.small:
-                self.play_row.addWidget(
-                    self.rail_item("", "stop", self.stop_game, "railPlain", "Stop Darktide", color="#9fd9bd")
-                )
+                for name, key, fn in controls:
+                    self.play_row.addWidget(self.rail_item("", key, fn, "railPlain", name, color="#9fd9bd"))
         else:
             modes = [
                 ("Launch modded", "play", lambda: self.launch(True)),
@@ -1323,13 +1340,20 @@ class Hammer(
                 + (
                     "Hammer backs up your mods first."
                     if storage.wanted(self.lib, "Install")
-                    else "Automatic backups before installing are off."
-                )
-                + " Replacing a folder overwrites any local edits.",
+                    else "Automatic backups before installing are off, so replaced files are gone for good."
+                ),
                 "muted",
                 True,
             )
         )
+        if edited := [self.lib.title(n) for n in plan.mods if self.lib.edited(n)]:
+            text = (
+                f"You changed files in {journal.names(edited, 6)} since installing "
+                f"{'it' if len(edited) == 1 else 'them'}. Installing replaces those changes."
+            )
+            hint = label(text, "", True)
+            hint.setStyleSheet("color:" + d.ACCENT)
+            layout.addWidget(hint)
         items = QListWidget()
         items.setMinimumHeight(185)
         layout.addWidget(items)
@@ -1478,7 +1502,9 @@ class Hammer(
                 + f"{self.lib.title(n)}   ·   {self.version_change(n, folder, known)}"
                 for n, folder in plan.mods.items()
             ] + ["Installed game file " + n for n in plan.files]
-            plan.install(self.lib, activate=activate)
+            new = [n for n in plan.mods if n not in self.lib.folders]
+            before = {n: dict(self.lib.meta.get(n, {})) for n in plan.mods}
+            saved = plan.install(self.lib, activate=activate)
             for line in lines:
                 self.log("Mods", line)
             for n in plan.mods:
@@ -1500,7 +1526,11 @@ class Hammer(
             + ", ".join(list(plan.mods) + list(plan.files) + ([plan.sorting.name] if plan.sorting else []))[
                 :130
             ]
-            + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else "")
+            + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else ""),
+            # Loader files and sort orders are not part of this, so an installation with them has no Undo.
+            (lambda: self.take_back(saved, before, new))
+            if saved and before and not (plan.files or plan.sorting)
+            else None,
         )
         self.offer_requirements(set(plan.mods), requires)
         self.finish_code(set(plan.mods))
@@ -1543,15 +1573,41 @@ class Hammer(
             and self.game_closed()
         ):
             titles = journal.names((self.lib.title(n) for n in sorted(names)), 40)
-            storage.Plan().install(self.lib, remove=names, reason="Removal")
+            before = {n: dict(self.lib.meta.get(n, {})) for n in names}
+            snapshot = storage.Plan().install(self.lib, remove=names, reason="Removal")
             self.log("Mods", "Removed " + titles)
             self.selection.clear()
             self.selecting = False
             self.redraw()
             self.hint(
                 f"Removed {next(iter(names)) if len(names) == 1 else f'{len(names)} mods'}."
-                + (" Restore from Backups." if saved else "")
+                + (" The backup is under Backups." if saved else ""),
+                (lambda: self.take_back(snapshot, before)) if snapshot else None,
             )
+
+    def take_back(self, snapshot, before, new=()):
+        """Undo an installation or removal: bring back the mods and the load order from just before it.
+
+        before holds what Hammer knew about each of those mods. new lists the ones that were not there."""
+        if not self.clean() or not self.game_closed():
+            return
+        if not snapshot.is_file():
+            return self.fail("The backup of this change is gone, so it cannot be undone.")
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = storage.Plan()
+            for n in before:
+                if n not in new:
+                    plan.mods[n] = storage.take(snapshot, n, Path(tmp))
+            order = storage.saved_order(snapshot)
+            plan.install(self.lib, [n for n in new if n in self.lib.folders], order, "Undo")
+        for n, entry in before.items():
+            self.lib.meta[n] = entry
+            if not entry:
+                del self.lib.meta[n]
+        dump(self.lib.root / "metadata.json", self.lib.meta)
+        self.reload()
+        titles = journal.names(map(self.lib.title, before), 6)
+        self.notify(("Removed " if set(new) == set(before) else "Brought back ") + titles, "Mods")
 
     def repair(self, n, t):
         if not self.clean():

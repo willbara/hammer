@@ -477,13 +477,22 @@ class StatusBar(QWidget):
         self.message = rich("", "")
         self.notice = ""
         self.cancel = btn("Cancel", cancel, "close", "flat")
+        self.action = btn("Undo", lambda: self.answer(), "undo", "flat")
+        self.answer = lambda: None
         layout = box(QHBoxLayout, self, (22, 6, 16, 6))
         layout.addWidget(self.message, 1)
+        layout.addWidget(self.action)
         layout.addWidget(self.cancel)
+        self.action.hide()
         self.cancel.hide()
 
     def text(self):
         return self.notice
+
+    def offer(self, fn):
+        """Show Undo beside the notice, or hide it again."""
+        self.answer = fn or (lambda: None)
+        self.action.setVisible(bool(fn))
 
     def setText(self, text):
         self.notice = text

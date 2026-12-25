@@ -511,8 +511,17 @@ class Library:
         """Hammer's own manifest edits leave the installed release the same."""
         item = self.meta.get(n, {})
         if item.get("version_digest") and (digest := folder_digest(self.mods / n)):
+            item.setdefault("installed_digest", item["version_digest"])  # An update still replaces the edit.
             item["version_digest"] = digest
             dump(self.root / "metadata.json", self.meta)
+
+    def edited(self, n):
+        """Whether files of a mod changed since Hammer installed it."""
+        item = self.meta.get(n, {})
+        installed = item.get("installed_digest") or item.get("version_digest")
+        if not installed or n not in self.folders:
+            return False
+        return (now := folder_digest(self.folders[n])) is not None and now != installed
 
     def version_source(self, n):
         item = self.meta.get(n, {})
@@ -641,6 +650,7 @@ class Library:
                     self.declared_sources[n] = source
                 item = self.meta.get(n, {})
                 if item.get("version_digest") and folder_digest(p) != item["version_digest"]:
+                    item.setdefault("installed_digest", item["version_digest"])
                     for k in VERSION_FIELDS:
                         item.pop(k, None)
         self.raw = self.orderfile.read_bytes() if self.orderfile.exists() else None

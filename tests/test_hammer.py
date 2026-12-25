@@ -1232,7 +1232,8 @@ class Fixture(unittest.TestCase):
         (folder / "helper.lua").write_text("return 1")
         self.l.scan()
         self.assertEqual(self.l.version("First"), "1.0")
-        self.assertEqual(self.l.meta["First"], {"notes": "Keep"})
+        self.assertEqual(set(self.l.meta["First"]), {"notes", "installed_digest"})
+        self.assertTrue(self.l.edited("First"), "an update would replace this change")
 
     def test_local_build_date_is_not_a_release(self):
         self.l.meta["First"] = {"version": "Local 2026-11-07"}
@@ -3294,6 +3295,113 @@ class Fixture(unittest.TestCase):
         self.app.processEvents()
         self.assertLessEqual(w.minimumSizeHint().width(), 930)
         self.assertEqual(w.width(), 930)
+
+    def new_version(self, n, text="new"):
+        folder = self.root / "download" / n
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / (n + ".mod")).write_text('return {\n version = "2.0",\n}\n')
+        (folder / "new.lua").write_text(text)
+        return folder.parent
+
+    def test_undo_an_update(self):
+        w = self.window()
+        w.lib.meta["First"]["notes"] = "mine"
+        dump(self.cfg / "metadata.json", w.lib.meta)
+        before = self.order.read_bytes()
+        self.new_version("First")
+        source = self.new_version("Fresh")
+        with patch.object(w, "review_install", return_value=True):
+            w.install([source])
+        self.assertEqual((w.lib.version("First"), "Fresh" in w.lib.enabled), ("2.0", True))
+        self.app.processEvents()
+        self.assertTrue(w.status.action.isVisible())
+        w.status.action.click()
+        self.assertEqual(w.lib.version("First"), "1.0")
+        self.assertFalse((self.mods / "First/new.lua").exists())
+        self.assertFalse((self.mods / "Fresh").exists())
+        self.assertEqual(self.order.read_bytes(), before)
+        self.assertEqual(w.lib.info("First")["notes"], "mine")
+        self.assertFalse(w.status.action.isVisible(), "the next notice has nothing to undo")
+
+    def test_undo_a_removal(self):
+        w = self.window()
+        before, meta = self.order.read_bytes(), dict(w.lib.meta["First"])
+        with patch.object(w, "confirm", return_value=True):
+            w.remove(["First"])
+        self.assertNotIn("First", w.lib.folders)
+        w.status.action.click()
+        self.assertIn("First", w.lib.enabled)
+        self.assertEqual(self.order.read_bytes(), before)
+        self.assertEqual(w.lib.meta["First"], meta)
+        w.config("backup_remove", False)
+        with patch.object(w, "confirm", return_value=True):
+            w.remove(["First"])
+        self.assertFalse(w.status.action.isVisible(), "without a backup there is nothing to bring back")
+
+    def test_warning_about_edits_names_only_edited_mods(self):
+        w = self.window()
+        self.new_version("First")
+        source = self.new_version("Third")
+        with patch.object(w, "review_install", return_value=True):
+            w.install([source])
+        self.assertFalse(w.lib.edited("First"))
+
+        def review():
+            plan = storage.Plan()
+            plan.add(source)
+            seen = []
+
+            def look(sheet):
+                seen.extend(x.text() for x in sheet.inner.findChildren(QLabel))
+                return 0
+
+            with patch("panels.Sheet.exec", look):
+                w.review_install(plan)
+            return " ".join(seen)
+
+        self.assertNotIn("You changed files", review())
+        (self.mods / "First/new.lua").write_text("my own tweak")
+        self.assertIn("You changed files in First Mod since installing it.", review())
+        # An edit made in Hammer keeps the version, and an update would still replace it.
+        (self.mods / "First/new.lua").write_text("new")
+        w.lib.meta["Third"]["version_digest"] = library.folder_digest(self.mods / "Third")
+        (self.mods / "Third/Third.mod").write_text("return {}")
+        w.lib.keep_version("Third")
+        self.assertIn("You changed files in Third since", review())
+        self.assertFalse(w.lib.edited("Second"), "Hammer did not install this one")
+
+    def test_restart_game(self):
+        w = self.window()
+        self.session.return_value = ("running", time.time() - 100)
+        w.watch_game()
+        self.app.processEvents()
+        self.assertTrue(
+            [b for b in w.play.findChildren(QPushButton) if b.accessibleName() == "Restart Darktide"]
+        )
+        with (
+            patch.object(w, "confirm", return_value=True),
+            patch("desktop.stop_game", return_value=1),
+            patch.object(Library, "patched", True),
+            patch.object(w, "launch") as launch,
+        ):
+            w.restart_game()
+            w.finish_restart()
+            launch.assert_not_called()  # The old game is still closing.
+            self.session.return_value = ("starting", 0)
+            w.finish_restart()
+            launch.assert_not_called()  # Steam has not noticed yet.
+            self.session.return_value = ("", 0)
+            w.finish_restart()
+            launch.assert_called_once_with(True)
+            w.finish_restart()
+            launch.assert_called_once_with(True)
+        self.session.return_value = ("running", time.time() - 100)
+        w.watch_game()
+        w.start_again = (True, time.monotonic() - 999)
+        with patch.object(w, "launch") as launch:
+            w.finish_restart()
+        launch.assert_not_called()
+        self.assertIsNone(w.start_again)
 
     def test_writing_to_the_log_is_not_a_cause(self):
         chatty = self.past(0, ["First", "Third"], self.WEAPON, nearby=(("First", 2, "all is well"),))
