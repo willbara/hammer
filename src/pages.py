@@ -150,13 +150,13 @@ class Pages:
         self.pref_toggle(
             "profile_settings",
             "Mod settings per profile",
-            "Each profile keeps its own mod options. Graphics and other game settings stay shared.",
+            "Graphics and other game settings stay shared.",
             "settings",
         )
-        self.stack.addWidget(label("Switching saves the current mods and load order first.", "muted", True))
-        self.section("Saved profiles")
         files = sorted(path.parent.glob("*.zip"))
-        if not [p for p in files if p != path]:
+        others = [p for p in files if p != path]
+        self.section("Saved profiles", "Switching saves your current setup first" if others else "")
+        if not others:
             self.stack.addWidget(label("Use New profile to save a separate copy of this setup.", "muted"))
         for p in files:
             if p == path:
@@ -293,23 +293,23 @@ class Pages:
         self.section("Game files")
         self.panel(
             "Game settings",
-            "Back up or restore user_settings.config, including DMF preferences.",
+            "Graphics, controls and the options of your mods.",
             [btn("Back up", self.back_settings, "save"), btn("Restore", self.restore_settings, "backup")],
             "settings",
         )
         self.panel(
             "Load order",
-            "Hammer keeps the previous text file whenever you apply changes.",
+            "Saved each time you apply changes.",
             [btn("Restore", self.restore_order, "backup")],
             "order",
         )
-        self.section("Mod snapshots")
+        self.section("Mod backups")
         self.backup_limits()
         files = sorted((self.lib.root / "backups").glob("*.zip"), reverse=True)
         if not files:
             self.stack.addWidget(
                 label(
-                    "Snapshots are created before installations, replacements, removals and profile changes.",
+                    "Hammer saves one before it installs, updates or removes a mod.",
                     "muted",
                     True,
                 )
@@ -317,7 +317,7 @@ class Pages:
         else:
             self.stack.addWidget(
                 label(
-                    "Automatic snapshots hold your setup from just before the named change. Name one to keep it.",
+                    "Each one holds your mods from just before that change. Name one to keep it.",
                     "muted",
                     True,
                 )
@@ -331,7 +331,7 @@ class Pages:
                     *([d.badge("Kept", "badgeQuiet")] if own else []),
                     btn("Mods inside", lambda p=p: self.snapshot_mods(p)),
                     btn("Restore all", lambda p=p: self.restore(p), "backup"),
-                    btn("", lambda p=p: self.snapshot_menu(p), "more", "", "Snapshot actions"),
+                    btn("", lambda p=p: self.snapshot_menu(p), "more", "", "Backup actions"),
                 ],
                 "archive",
             )
@@ -344,7 +344,7 @@ class Pages:
                     lambda: self.name_backup(path),
                     "edit",
                 ),
-                ("Delete snapshot", lambda: self.delete_backup(path), "trash"),
+                ("Delete backup", lambda: self.delete_backup(path), "trash"),
             ]
         )
 
@@ -364,7 +364,7 @@ class Pages:
         """The mods in a snapshot beside what is installed now, with a way to restore one."""
         mods = {n: v for n, v in storage.contents(path).items() if n not in CORE}
         if not mods:
-            raise ValueError("No mods in this snapshot.")
+            raise ValueError("No mods in this backup.")
         on = storage.enabled_in(path)
         dlg, l = self.dialog(storage.snapshot_name(path), 560)
         l.addWidget(
@@ -401,10 +401,10 @@ class Pages:
             return
         path = storage.backup(self.lib, storage.manual_reason(name))
         self.show_page()
-        self.hint(f"Saved the backup {storage.snapshot_name(path)}" if name.strip() else "Mod snapshot saved")
+        self.hint(f"Saved the backup {storage.snapshot_name(path)}" if name.strip() else "Mods backed up")
 
     def delete_backup(self, path):
-        if self.confirm("Delete snapshot", f"Permanently delete {path.stem}?", "Delete", "danger"):
+        if self.confirm("Delete backup", f"Permanently delete {path.stem}?", "Delete", "danger"):
             path.unlink(missing_ok=True)
             self.redraw()
             self.notify("Deleted backup " + path.stem, "Backups")
@@ -425,12 +425,12 @@ class Pages:
         if settings is not None:
             choices = [(1, "Mods only", ""), (2, "Mods and settings", "primary")]
         answer = self.decision(
-            "Restore snapshot",
+            "Restore backup",
             "Replace "
             + (only or "managed mods and saved loader files")
             + " from "
             + path.name
-            + "? A recovery snapshot will be created first."
+            + "? Hammer backs up your current mods first."
             + (" This one also contains your game settings." if settings is not None else ""),
             choices,
         )
@@ -455,7 +455,7 @@ class Pages:
                     files.append(p.name)
         if not files:
             return self.message("Restore", "No backups contain " + n)
-        name, ok = self.ask_item("Restore " + n, "Snapshot", files)
+        name, ok = self.ask_item("Restore " + n, "Backup", files)
         if ok:
             self.restore(self.lib.root / "backups" / name, n)
 
@@ -661,8 +661,8 @@ class Pages:
         l.addWidget(label(self.lib.title(n), "head"))
         l.addWidget(
             label(
-                "Use folder names separated by commas. Hammer reads these rules when sorting. Saving updates this mod’s .mod file"
-                + (" and creates a backup." if storage.wanted(self.lib, "Manifest") else "."),
+                "Folder names, separated by commas. Saving changes this mod's .mod file"
+                + (" and makes a backup." if storage.wanted(self.lib, "Manifest") else "."),
                 "muted",
                 True,
             )
@@ -713,8 +713,8 @@ class Pages:
             n + ".mod",
             path,
             path,
-            "Advanced Lua manifest editor. Edit AML load_order, load_before, load_after and require fields here. Invalid Lua can prevent loading."
-            + (" A snapshot is saved first." if storage.wanted(self.lib, "Manifest") else ""),
+            "The mod's own Lua file, with its AML load order fields. A mistake here can stop the mod from loading."
+            + (" Hammer makes a backup first." if storage.wanted(self.lib, "Manifest") else ""),
         )
 
     def rules_editor(self, focus=""):
@@ -723,8 +723,7 @@ class Pages:
         dlg, l = self.dialog("Mod rules" if not focus else "Rules for " + self.lib.title(focus), 640)
         l.addWidget(
             label(
-                "Hammer checks these rules in Issues and follows them in Auto-sort. "
-                "Rules inside each mod's .mod file apply as well.",
+                "Issues and Auto-sort follow these rules, and those in each mod's own .mod file.",
                 "muted",
                 True,
             )
@@ -870,7 +869,7 @@ class Pages:
             here = sum(n in self.lib.folders for n in names)
             status.setText(
                 f"{self.lib.config.get('sort_name') or SORT_FILE}: {len(names)} mods listed, {here} installed. "
-                "Auto-sort puts the listed mods first, in the file's order."
+                "Auto-sort puts them first, in this order."
                 if names
                 else "None. Auto-sort keeps your order except where rules apply."
             )
@@ -958,7 +957,7 @@ class Pages:
         dlg, layout = self.dialog("Set up Darktide", 625)
         layout.addWidget(
             label(
-                "Close the game first. Install the required components in order, then enable mods.",
+                "Close the game, install the components in order, then turn mods on.",
                 "muted",
                 True,
             )
@@ -1045,7 +1044,7 @@ class Pages:
         self.section("Mod loader")
         self.panel(
             "Mods " + ("enabled" if patched else "disabled"),
-            "Launch modded turns mods on. Launch vanilla turns them off.",
+            "",
             [btn("Disable" if patched else "Enable", lambda: self.change_patch(not patched), "bolt")],
             "bolt",
         )
@@ -1083,11 +1082,9 @@ class Pages:
         )
         self.section("Configuration")
         self.launch_options_panel()
-        # The full Proton path takes two lines and says little. It stays in the tooltip.
-        where = "Darktide's Proton folder" if "compatdata" in l.settings.parts else str(l.settings.parent)
         place = self.panel(
             "Game settings",
-            f"{l.settings.name} in {where}",
+            "",
             [
                 btn("Edit", self.mod_settings, "settings"),
                 btn(
@@ -1106,15 +1103,15 @@ class Pages:
         place.setToolTip(str(l.settings))
         self.panel(
             "Clear shader caches",
-            "Move generated .pso_lib files to a dated backup with the game closed.",
+            "Moves the game's shader files to a backup.",
             [btn("Clear cache", self.clear_cache, "trash")],
             "disk",
         )
         self.section("Diagnostics")
         logs = l.settings.parent
-        self.panel(
-            "Proton logs",
-            str(logs),
+        place = self.panel(
+            "Game logs",
+            "",
             [
                 btn(name, lambda p=path: self.open_path(p), key)
                 for name, path, key in [
@@ -1126,15 +1123,16 @@ class Pages:
             ],
             "terminal",
         )
+        place.setToolTip(str(logs))
         self.panel(
             "Play history",
-            "How your sessions went, what changed before each one, and the way back to a setup that worked.",
+            "Past sessions, and the way back to a setup that worked.",
             [btn("View", lambda: self.go("Play history"), "right")],
             "clock",
         )
         self.panel(
             "Hammer activity",
-            "Everything Hammer did, from launches and installs to backups and settings.",
+            "Installs, updates, launches and errors.",
             [btn("View", lambda: self.go("Activity"), "right")],
             "history",
         )

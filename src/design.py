@@ -942,6 +942,8 @@ class Tiles(QWidget):
             for i, c in enumerate(self.cards):
                 self.grid.addWidget(c, i // cols, i % cols)
             self.cols = cols
+            # The layout leaves out the gaps of empty columns, which would make the cards of a short row wider.
+            self.grid.setContentsMargins(0, 0, 14 * max(0, cols - len(self.cards)), 0)
         h = 70 if self.compact else min(high, max(low, int(((width + 14) / cols - 14) * 0.465) + 71))
         for c in self.cards:
             c.setFixedHeight(h)

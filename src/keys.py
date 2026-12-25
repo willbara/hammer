@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every action that can have a keyboard shortcut, and which keys are allowed."""
 
-# Groups of actions as (icon, description, actions), and each action as (title, default keys). The command bar uses the same titles and shows the keys beside them.
+# Groups of actions as (icon, actions), and each action as (title, default keys). The command bar uses the same
+# titles and shows the keys beside them.
 SHORTCUTS = {
     "Changes": (
         "order",
-        "Switches and load order that are not applied yet.",
         {
             "apply": ("Apply changes", "Ctrl+S"),
             "undo": ("Undo the last change", "Ctrl+Z"),
@@ -16,7 +16,6 @@ SHORTCUTS = {
     ),
     "Mods": (
         "box",
-        "Adding, updating and backing up mods.",
         {
             "install": ("Install archives…", "Ctrl+O"),
             "paste": ("Paste NXM link…", "Ctrl+Shift+V"),
@@ -28,7 +27,6 @@ SHORTCUTS = {
     ),
     "Game": (
         "gamepad",
-        "Starting and stopping Darktide.",
         {
             "launch": ("Launch modded", "Ctrl+Return"),
             "vanilla": ("Launch vanilla", ""),
@@ -38,7 +36,6 @@ SHORTCUTS = {
     ),
     "Hammer": (
         "window",
-        "Searching and getting around.",
         {
             "commands": ("Find anything", "Ctrl+K"),
             "search": ("Search this page", "Ctrl+F"),
@@ -48,7 +45,6 @@ SHORTCUTS = {
     ),
     "Pages": (
         "layers",
-        "Open a page directly.",
         {
             "page_installed": ("Installed", "Ctrl+1"),
             "page_browse": ("Browse", "Ctrl+2"),
@@ -64,7 +60,7 @@ SHORTCUTS = {
         },
     ),
 }
-ACTIONS = {key: entry for _, _, group in SHORTCUTS.values() for key, entry in group.items()}
+ACTIONS = {key: entry for _, group in SHORTCUTS.values() for key, entry in group.items()}
 # Text fields need these, so a shortcut on them would only work some of the time.
 TYPING = ("Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Backspace", "Ctrl+Left", "Ctrl+Right")
 

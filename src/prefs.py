@@ -124,9 +124,10 @@ class Preferences:
 
     # Rows
 
-    def pref_toggle(self, key, title, description, glyph, changed=None, enabled=True):
+    def pref_toggle(self, key, title, description, glyph, changed=None, missing=""):
         toggle = self.pref_switch(key, title, changed)
-        toggle.setEnabled(enabled)
+        toggle.setEnabled(not missing)
+        toggle.setToolTip(missing)
         self.panel(title, description, [toggle], glyph)
 
     def pref_switch(self, key, title, changed=None):
@@ -141,7 +142,9 @@ class Preferences:
         toggle.toggled.connect(set_value)
         return toggle
 
-    def pref_choice(self, key, title, description, choices, glyph, changed=None, extra=()):
+    def pref_choice(self, key, title, description, choices, glyph, changed=None, extra=(), missing=""):
+        """A setting with a menu. missing says what it still needs, and greys it out until then."""
+
         def select(v):
             if v != value:
                 self.set_pref(key, v, title, choices[v])
@@ -161,6 +164,10 @@ class Preferences:
         control.setLayoutDirection(Qt.RightToLeft)
         control.setText(control.text().strip() + "  ")
         control.setAccessibleName(f"{title}: {choices[value]}")
+        control.setEnabled(not missing)
+        control.setToolTip(missing)
+        if missing:
+            control.setIcon(d.icon("down", "#6a6a70"))
         self.panel(title, description, [*extra, control], glyph)
 
     def pref_group(self, title, description, glyph, rows, main=None):
@@ -170,7 +177,8 @@ class Preferences:
         outer = box(QVBoxLayout, frame, (16, 13, 14, 8), 0)
         text = box(QVBoxLayout, space=4)
         text.addWidget(label(title, "head", True))
-        text.addWidget(label(description, "muted", True))
+        if description:
+            text.addWidget(label(description, "muted", True))
         head = box(QHBoxLayout, space=13)
         head.addWidget(d.glyph(glyph, d.QUIET, 20))
         head.addLayout(text, 1)
@@ -200,53 +208,52 @@ class Preferences:
         self.pref_choice(
             "start_page",
             "Opening page",
-            "The page shown when Hammer starts.",
+            "",
             {p: p for p in PAGES},
             "window",
         )
         self.pref_toggle(
             "start_small",
             "Start minimised",
-            "Open in the background. With the tray icon on, only the icon appears.",
+            "",
             "minimise",
         )
         available = presence.tray_available()
         self.pref_toggle(
             "tray",
             "Keep in the system tray",
-            "Closing the window leaves Hammer running, so update checks and crash alerts continue. "
-            "Quit from the tray icon."
-            if available
-            else "Your desktop does not offer a system tray.",
+            "Closing the window leaves Hammer running." if available else "",
             "bell",
             self.set_tray,
-            available or self.lib.pref("tray"),
+            "" if available or self.lib.pref("tray") else "Your desktop has no system tray",
         )
         self.section("Launching")
         self.pref_choice(
             "launch",
             "Main launch button",
-            "The other mode stays in the menu beside it.",
+            "",
             {"modded": "Modded", "vanilla": "Vanilla"},
             "play",
         )
         self.pref_choice(
             "after_launch",
             "After launch",
-            "Crash alerts need Hammer to keep running.",
+            "Hammer cannot tell you about crashes when it is closed."
+            if self.lib.pref("after_launch") == "quit"
+            else "",
             {"stay": "Keep Hammer open", "minimise": "Minimise Hammer", "quit": "Quit Hammer"},
             "rocket",
         )
         self.pref_toggle(
             "launch_warn",
-            "Warn about issues",
-            "Ask before a modded launch when Issues has something to review.",
+            "Warn about issues before launch",
+            "",
             "issues",
         )
         self.pref_toggle(
             "sort_launch",
             "Sort before launch",
-            "Review the recommended order before starting a modded session.",
+            "",
             "order",
         )
         self.section("Notifications")
@@ -255,27 +262,23 @@ class Preferences:
             "Only shown while Hammer is in the background.",
             "bell",
             [
-                ("notify_updates", "Mod updates", "When an automatic check finds some."),
-                ("notify_downloads", "Finished downloads", "When an installation is ready to review."),
+                ("notify_updates", "Mod updates", ""),
+                ("notify_downloads", "Finished downloads", ""),
                 ("notify_game", "Game problems", "Crashes, and mods turned off by a game update."),
             ],
             "notify",
         )
-        self.section("Region")
-        self.pref_choice(
-            "date", "Date format", "Used in the library, profiles and backup history.", DATES, "calendar"
-        )
         self.section("Hammer")
+        self.pref_choice("date", "Date format", "", DATES, "calendar")
         self.panel(
             "Desktop shortcut",
-            "Launch Hammer from your desktop.",
+            "",
             [btn("Create shortcut", self.shortcut, "link")],
             "grid",
         )
         self.panel(
             "Your settings",
-            "Save your preferences to a file or load them on another computer. Folder locations and your Nexus "
-            "login are never included.",
+            "Folder locations and your Nexus login are never exported.",
             [
                 btn("Export", self.export_prefs, "upload"),
                 btn("Import", self.import_prefs, "download"),
@@ -323,7 +326,7 @@ class Preferences:
         self.pref_toggle(
             "black",
             "True black",
-            "Pure black backgrounds, which suit OLED screens.",
+            "",
             "moon",
             self.redraw,
         )
@@ -331,12 +334,12 @@ class Preferences:
         self.pref_choice(
             "cards",
             "Card size",
-            "Thumbnails in the grid view of Installed.",
+            "",
             {s: s for s in ("Small", "Medium", "Large")},
             "grid",
         )
         pending = self.lib.pref("scale") != presence.active_scale
-        note = "Text, icons and spacing, on top of your desktop's own scale."
+        note = ""
         if pending:
             note = "Restart Hammer to use the new scale."
             if self.api_key and not self.lib.config.get("remember_key"):
@@ -370,19 +373,16 @@ class Preferences:
                 lambda: self.log("Settings", f"Automatic backups to keep: {self.lib.pref('limit')}")
             )
         field.valueChanged.connect(lambda _: self.limit_timer.start(900))
-        size = self.lib.pref("backup_size")
         if self.lib.pref("limit_backups"):
-            note = "The oldest are deleted at the next automatic backup. Manual backups stay."
-        elif size:
-            note = f"Off. Only the {SIZES[size]} space limit below deletes old ones."
+            note = "The oldest are deleted first. Named backups stay."
         else:
-            note = "Off. Every automatic backup is kept."
+            note = ""
         switch = self.pref_switch("limit_backups", title, self.redraw)
         self.panel(title, note, [field, switch], "history")
         self.pref_choice(
             "backup_size",
             "Space for automatic backups",
-            "Deletes the oldest beyond this size. The newest always stays.",
+            "The oldest are deleted first." if self.lib.pref("backup_size") else "",
             SIZES,
             "disk",
         )
@@ -392,19 +392,25 @@ class Preferences:
         self.pref_toggle(
             "activate",
             "Enable new mods",
-            "Include newly installed mods in your load order by default.",
+            "",
             "power",
         )
         self.pref_toggle(
             "name_only",
             "Search names and folders only",
-            "Exclude authors, notes, categories and URLs from results.",
+            "",
             "search",
+        )
+        self.panel(
+            "Mod rules",
+            "",
+            [btn("Edit rules", self.rules_editor, "edit")],
+            "order",
         )
         self.section("Backups")
         self.pref_group(
             "Automatic backups",
-            "Restoring a backup and switching profiles always save one first.",
+            "",
             "archive",
             [
                 ("backup_install", "Before installing or updating", ""),
@@ -414,21 +420,14 @@ class Preferences:
                     "Without it, removed mods cannot be restored.",
                 ),
                 ("backup_edit", "Before editing a mod's .mod file", ""),
-                ("backup_launch", "Before a modded launch", "Only when mods changed since the last launch."),
+                ("backup_launch", "Before a modded launch", ""),
             ],
         )
         self.pref_toggle(
             "backup_settings",
-            "Include game settings",
-            "Add user_settings.config to new backups. Restoring asks whether to use it.",
+            "Include game settings in backups",
+            "",
             "gamepad",
-        )
-        self.section("Sorting")
-        self.panel(
-            "Mod rules",
-            "Conflicts, requirements and load order rules that Hammer checks.",
-            [btn("Edit rules", self.rules_editor, "edit")],
-            "order",
         )
 
     def location_prefs(self):
@@ -460,7 +459,7 @@ class Preferences:
         )
         self.panel(
             "Game setup",
-            "Check required components and the Linux patch tool.",
+            "Check the mod loader and the patch tool.",
             [btn("Set up", self.setup_guide, "right")],
             "tools",
         )
@@ -471,14 +470,17 @@ class Preferences:
         self.pref_choice(
             "check",
             "Check for updates",
-            "Automatic checks run after a saved login is verified.",
+            "",
             {s: s for s in CHECKS},
             "clock",
+            missing=""
+            if self.api_key or self.lib.config.get("remember_key")
+            else "Log in to Nexus Mods first",
         )
         self.pref_toggle(
             "thumbnails",
             "Nexus images and details",
-            "Load public covers, popularity and requirements. Covers are cached on this computer.",
+            "",
             "photo",
         )
 

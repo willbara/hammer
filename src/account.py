@@ -199,7 +199,7 @@ class Account:
             remember.setEnabled(bool(shutil.which("secret-tool")))
             remember.setChecked(remember.isEnabled() and self.lib.config.get("remember_key", False))
             self.key_hint = label(
-                "Sign in on Nexus in your browser. Request or copy your personal API key, then paste it below to verify your account.",
+                "Open the login, copy your personal API key and paste it here.",
                 "muted",
                 True,
             )
@@ -242,7 +242,7 @@ class Account:
         chosen = downloads_dir(self.lib)
         self.panel(
             "Download folder",
-            str(chosen).replace("/", "/\u200b") + "\nHammer looks here for archives you download by hand.",
+            str(chosen).replace("/", "/\u200b") + "",
             [
                 *(
                     [btn("", lambda: self.choose_downloads(True), "undo", "", "Use the default folder")]
@@ -256,15 +256,13 @@ class Account:
         self.pref_toggle(
             "clear_archives",
             "Clear installed archives",
-            "Move archives from the download folder to the trash once everything in them is installed.",
+            "Archives go to the trash once everything in them is installed.",
             "trash",
         )
         registered = nxm_handler() == "hammer.desktop"
         self.panel(
             "Download with Manager",
-            "Nexus manager downloads open in Hammer. Register again if you move the AppImage."
-            if registered
-            else "Register Hammer for nxm links on this desktop. Only Darktide files are supported.",
+            "" if registered else "Let the Nexus website open Darktide downloads in Hammer.",
             [btn("Register again" if registered else "Register NXM", lambda: self.shortcut(True), "link")],
             "check" if registered else "link",
         )

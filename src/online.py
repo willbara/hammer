@@ -913,7 +913,7 @@ class Online(Account):
             count = f"{len(fine)} mod{'s' * (len(fine) != 1)}"
             self.panel(
                 f"{count} up to date",
-                "Nexus has no newer file for " + ("them." if len(fine) != 1 else "it."),
+                "",
                 [
                     btn(
                         "Hide" if self.show_current else "Show",

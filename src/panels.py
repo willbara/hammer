@@ -598,7 +598,6 @@ class Panels:
                     else "Disabled",
                 ),
                 ("Folder", n if installed else ""),
-                ("Version from", lib.version_source(n) if installed else ""),
                 (
                     "Mod declares",
                     lib.declared.get(n) if installed and lib.declared.get(n) != lib.version(n) else "",
@@ -612,6 +611,8 @@ class Panels:
                 k.setFixedWidth(88)
                 v = label(value, "", True)
                 v.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                if key == "Version" and installed:
+                    v.setToolTip("From: " + lib.version_source(n))
                 body.addLayout(row(k, v))
             for key, caption in [("notes", "My notes")]:
                 if info.get(key):

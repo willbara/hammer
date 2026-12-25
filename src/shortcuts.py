@@ -101,7 +101,7 @@ class Shortcuts:
             "search": self.focus_search,
             "reload": self.reload,
             "sidebar": self.compact_rail,
-            **{k: page(title) for k, (title, _) in SHORTCUTS["Pages"][2].items()},
+            **{k: page(title) for k, (title, _) in SHORTCUTS["Pages"][1].items()},
         }
 
     def keys_for(self, action):
@@ -171,23 +171,23 @@ class Shortcuts:
 
     def shortcut_prefs(self):
         changed = self.lib.pref("shortcuts")
-        self.section("Keyboard shortcuts")
-        self.panel(
-            "Change a shortcut",
-            "Select its keys below, then press the new ones. Backspace removes a shortcut and Esc cancels.",
-            [btn("Reset all", self.reset_shortcuts, "undo", "danger")] if changed else [],
-            "command",
+        if self.section_note:  # A search shows the headings of every tab.
+            self.section("Keyboard shortcuts")
+        top = QWidget()
+        intro = box(QHBoxLayout, top, (2, 8, 0, 4))
+        intro.addWidget(
+            label("Select the keys, then press the new ones. Backspace removes them.", "muted"), 1
         )
-        for group, (key, note, actions) in SHORTCUTS.items():
+        if changed:
+            intro.addWidget(btn("Reset all", self.reset_shortcuts, "undo", "danger"))
+        self.stack.addWidget(top)
+        for group, (key, actions) in SHORTCUTS.items():
             frame = QWidget()
             frame.setObjectName("panel")
             outer = box(QVBoxLayout, frame, (16, 13, 14, 8), 0)
-            text = box(QVBoxLayout, space=4)
-            text.addWidget(label(group, "head", True))
-            text.addWidget(label(note, "muted", True))
             head = box(QHBoxLayout, space=13)
             head.addWidget(d.glyph(key, d.QUIET, 20))
-            head.addLayout(text, 1)
+            head.addWidget(label(group, "head", True), 1)
             outer.addLayout(head)
             outer.addSpacing(10)
             for action, (title, default) in actions.items():

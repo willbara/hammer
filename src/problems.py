@@ -240,6 +240,7 @@ def named(crash, sessions):
 class Outcome:
     state: str  # back, waiting, quiet or over
     text: str
+    short: str = ""  # What the list says. Its badge covers the rest.
 
 
 def outcome(group, sessions, mod="", title=str, known=lambda n: n):
@@ -259,11 +260,12 @@ def outcome(group, sessions, mod="", title=str, known=lambda n: n):
         text = f"No crash like this in {count} since, {span(time)} in total"
         text += f", all without {title(mod)}." if absent else "."
         over = len(later) >= CALM[0] and time >= CALM[1]
-        return Outcome("over" if over else "quiet", text)
+        return Outcome("over" if over else "quiet", text, f"None in {count} since.")
     if len(group) < 2:
         return Outcome("waiting", "")
     now, before = by_id.get(last.id), by_id.get(group[1].id)
     gone = set(map(known, before.loaded)) - set(map(known, now.loaded)) if now and before else ()
     if gone and now.loaded:
-        return Outcome("back", f"It happened again without {names(sorted(map(title, gone)), 3)}.")
+        text = f"It happened again without {names(sorted(map(title, gone)), 3)}."
+        return Outcome("back", text, text)
     return Outcome("back", "It is still happening.")

@@ -376,7 +376,7 @@ class Hammer(
         self.rail = box(QVBoxLayout, self.sidebar, (12, 14, 11 if self.small else 12, 14), 4)
         layout.addWidget(self.sidebar)
         self.rail_buttons = []
-        self.rail_headers = []
+        self.rail_gaps = []
         toggle = self.rail_item(
             "",
             "panelLeft",
@@ -406,10 +406,9 @@ class Hammer(
                 if self.small:
                     self.rail.addWidget(line())
                 else:
-                    section = label("Library" if i == 0 else "Manage", "muted")
-                    section.setContentsMargins(12, 16, 0, 5)
-                    self.rail_headers.append(section)
-                    self.rail.addWidget(section)
+                    gap = QWidget()
+                    self.rail_gaps.append(gap)
+                    self.rail.addWidget(gap)
             on = name == {"Activity": "Game tools", "Play history": "Game tools"}.get(self.page, self.page)
             extra = None
             if counts.get(name):
@@ -551,8 +550,8 @@ class Hammer(
         if not hasattr(self, "gear"):
             return
         h = self.height()
-        for w in self.rail_headers:
-            w.setContentsMargins(12, 16 if h >= 690 else 6, 0, 5 if h >= 690 else 2)
+        for w in self.rail_gaps:
+            w.setFixedHeight(18 if h >= 690 else 6)
         self.rail.setSpacing(4 if h >= 690 else 2)
         for b in self.rail_buttons:
             b.setFixedHeight(40 if h >= (760 if self.small else 690) else 34)
@@ -928,7 +927,6 @@ class Hammer(
             compact = l.pref("layout") == "list"
             positions = {name: i for i, name in enumerate(l.order, 1)}
             sections = [("group", g) for g in self.group_names()]
-            loose = "not in a group" if sections else ""
             members = {}
             for n in names:
                 members.setdefault(self.section_of(n), []).append(n)
@@ -939,7 +937,7 @@ class Hammer(
                 collapsed = section in self.collapsed
                 on = sum(n in l.enabled for n in group)
                 own = kind == "group"
-                count = f"{on} of {len(group)} on" if own else f"{len(group)} {loose}".strip()
+                count = f"{on} of {len(group)} on" if own else str(len(group))
                 actions = [
                     btn(text, lambda ns=group, s=state: self.toggle(ns, s), "", "flat")
                     for text, state, wanted in [
@@ -949,9 +947,9 @@ class Hammer(
                     if wanted
                 ]
                 if own:
-                    actions.append(
-                        btn("", lambda g=title: self.group_menu(g), "more", "flat", "Actions for " + title)
-                    )
+                    more = btn("", lambda g=title: self.group_menu(g), "more", "flat", "Actions for " + title)
+                    more.setFixedHeight(28)  # As high as the buttons beside it.
+                    actions.append(more)
                 self.stack.addLayout(
                     row(
                         btn(
@@ -1156,7 +1154,7 @@ class Hammer(
         self.title.addWidget(btn("Auto-sort", self.autosort, "order", "primary"))
         self.head.addWidget(
             label(
-                "Drag to reorder. Use Ctrl or Shift to select several mods. Later entries have higher priority.",
+                "Drag to reorder. Later mods have higher priority.",
                 "muted",
                 True,
             )

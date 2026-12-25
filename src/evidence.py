@@ -48,6 +48,8 @@ XID = {
     "119": "The graphics card's own controller stopped responding",
 }
 
+LAST_MESSAGES = "Last messages from mods"
+
 # Missions by the id in the log, with the names the game shows in English.
 MISSIONS = {
     "cm_archives": "Archivum Sycorax",
@@ -539,7 +541,7 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
         lines = [
             f"{title(known(n))}, {ago} second{'s' * (ago != 1)} before: {m[:160]}" for n, ago, m in nearby
         ]
-        clues.append(Clue("clock", "Last messages from mods", "\n".join(lines)))
+        clues.append(Clue("clock", LAST_MESSAGES, "\n".join(lines)))
     ranked = sorted(reasons, key=lambda n: -sum(weight for weight, _ in reasons[n]))
     if reasons and not likely:
         n = ranked[0]

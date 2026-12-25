@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QWidget,
 )
 
@@ -2658,10 +2659,8 @@ class Fixture(unittest.TestCase):
         w = self.window()
         w.go("Issues")
         texts = [x.text() for x in w.content.findChildren(QLabel)]
-        self.assertIn("Shared game functions", texts)
-        self.assertTrue(
-            any("2 game functions changed by more than one mod. 1 may conflict." == t for t in texts)
-        )
+        self.assertIn("Mod overlap", texts)
+        self.assertTrue(any("2 game functions shared by several mods. 1 may conflict." == t for t in texts))
         QTimer.singleShot(50, lambda: w.steps[-1].reject())
         w.overlap_view()
 
@@ -3244,7 +3243,7 @@ class Fixture(unittest.TestCase):
         w.go("Play history")
         shown = " ".join(self.texts(w))
         self.assertIn("Last session that went well", shown)
-        self.assertIn("Since then: Turned on Third.", shown)
+        self.assertIn("Turned on Third since.", shown)
         self.assertIn("Crash: ", shown)
         self.assertIn("Warren 6-19", shown)
         with patch.object(w, "decision", return_value=0), patch("panels.Sheet.exec", return_value=1):
@@ -3273,7 +3272,7 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.group_members("Solo testing"), ["First", "Second"])
         shown = self.texts(w)
         self.assertIn("1 of 2 on", shown)
-        self.assertIn("1 not in a group", shown)
+        self.assertIn("1", shown)
         self.assertFalse(w.lib.dirty)
         self.click(w, "Enable all")
         self.assertEqual(w.lib.enabled, {"First", "Second", "Third"}, "only the group was switched")
@@ -3698,7 +3697,56 @@ class Fixture(unittest.TestCase):
         w.go("Issues")
         self.assertTrue(headings(w)[0].startswith("Crashes"))
         w.dismiss([w.crash.id])
-        self.assertTrue(headings(w)[0].startswith("Setup checks"))
+        self.assertTrue(headings(w)[0].startswith("Setup problems"))
+
+    def test_a_crash_takes_one_line(self):
+        w = self.crash_window()
+        w.go("Issues")
+        texts = [x.text() for x in w.content.findChildren(QLabel)]
+        line = next(t for t in texts if t.startswith("Once, on "))
+        self.assertNotIn("\n", line)
+        self.assertFalse([t for t in texts if "error trail" in t], "the reasons are in the details")
+
+    def test_automatic_checks_wait_for_a_login(self):
+        def control(w):
+            found = w.content.findChildren(QPushButton)
+            return next(b for b in found if b.accessibleName().startswith("Check for updates"))
+
+        w = self.window()
+        w.go("Settings")
+        w.switch_preferences("Nexus Mods")
+        self.assertFalse(control(w).isEnabled())
+        self.assertEqual(control(w).toolTip(), "Log in to Nexus Mods first")
+        w.api_key = "key"
+        w.redraw()
+        self.assertTrue(control(w).isEnabled())
+
+    def test_crash_report_fits_its_panel(self):
+        w = self.crash_window()
+        w.resize(1280, 900)
+        wide = []
+
+        def look():
+            for area in w.steps[-1].findChildren(QScrollArea):
+                wide.append(area.widget().minimumSizeHint().width() - area.viewport().width())
+            w.steps[-1].reject()
+
+        QTimer.singleShot(50, look)
+        w.crash_report(w.crash)
+        self.assertTrue(wide)
+        self.assertLessEqual(max(wide), 0, "it would scroll sideways")
+
+    def test_cards_of_a_short_group_are_as_wide_as_the_others(self):
+        def width(count):
+            cards = [QWidget() for _ in range(count)]
+            tiles = design.Tiles(cards, False)
+            tiles.resize(1000, 400)
+            tiles.arrange(1000)
+            tiles.grid.activate()
+            self.assertGreater(tiles.cols, 3)
+            return cards[0].width()
+
+        self.assertAlmostEqual(width(2), width(8), delta=1)
 
     def test_dismiss_all_crashes(self):
         self.log(self.MOD_CRASH, "console-2026-12-18-20.00.00-b.log")
@@ -3816,11 +3864,11 @@ class Fixture(unittest.TestCase):
         w.find_crash()
         self.assertIsNone(w.crash, "freezing raises no alert")
         w.go("Issues")
-        self.assertTrue(any("without an ending" in x.text() for x in w.content.findChildren(QLabel)))
+        self.assertTrue(any("No normal ending" in x.text() for x in w.content.findChildren(QLabel)))
         self.session.return_value = ("running", time.time())
         w.watch_game()
         w.go("Issues")
-        self.assertFalse(any("without an ending" in x.text() for x in w.content.findChildren(QLabel)))
+        self.assertFalse(any("No normal ending" in x.text() for x in w.content.findChildren(QLabel)))
 
     def test_changes_since_the_last_good_session(self):
         from datetime import datetime, timedelta

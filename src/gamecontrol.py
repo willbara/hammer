@@ -56,8 +56,7 @@ class GameControl:
         dlg, l = self.dialog("Steam launch options", 620)
         l.addWidget(
             label(
-                "Steam starts Darktide with these. Close Steam before saving, because it rewrites its "
-                "settings when it exits.",
+                "Close Steam before saving. It overwrites these when it exits.",
                 "muted",
                 True,
             )
@@ -121,7 +120,7 @@ class GameControl:
         heap.currentIndexChanged.connect(lambda _: from_switches())
         option(
             "Script memory",
-            "Memory for the game's Lua scripts. Large mod lists can run out of it, which ends in a crash.",
+            "With many mods the game can run out of it and crash.",
             heap,
         )
         l.addWidget(label("All options", "head"))

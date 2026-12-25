@@ -157,10 +157,10 @@ class CrashPage:
         groups = list(self.crash_groups(sessions).values())
         total = sum(map(len, groups))
         played = f"{len(sessions)} session{'s' * (len(sessions) != 1)}"
-        self.section("Crashes", f"{total} in your last {played}" if total else "")
+        self.section("Crashes", f"{total} in your last {played}")
         heading = self.stack.takeAt(self.stack.count() - 1).widget()
         heading.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        side = [btn("Play history", lambda: self.go("Play history"), "", "flat")] if sessions else []
+        side = [btn("Play history", lambda: self.go("Play history"), "", "flat")]
         if len(groups) > 1:
             ids = [c.id for group in groups for c in group]
             side.append(btn("Dismiss all", lambda: self.dismiss_all(ids), "", "flat"))
@@ -170,9 +170,6 @@ class CrashPage:
         self.stack.addLayout(top)
         if self.silent:
             self.silent_panel()
-        elif not groups:
-            text = f"Checked your last {played}." if sessions else "Darktide has not written any logs yet."
-            self.panel("No crashes found", text, [], "check")
         groups.sort(key=lambda g: self.calm(g, sessions))  # What may happen again comes first.
         shown = groups[: None if self.all_crashes else SHOWN]
         for group in shown:
@@ -180,7 +177,11 @@ class CrashPage:
         if hidden := len(groups) - len(shown):
             more = btn(f"Show {hidden} more", self.show_crashes, "down")
             self.stack.addLayout(row(None, more, None))
-        self.reported_section(sessions)
+
+    def no_crashes(self):
+        count = len(self.sessions())
+        text = f"Checked your last {count} session{'s' * (count != 1)}." if count else "No game logs yet."
+        self.panel("No crashes found", text, [], "check")
 
     def show_crashes(self):
         self.all_crashes = True
@@ -192,26 +193,23 @@ class CrashPage:
             self.dismiss(ids)
 
     def crash_panel(self, group, sessions):
-        """One problem: what broke, what probably causes it, and whether it came back."""
+        """One problem in one line. The reasons are in its details."""
         crash = group[0]
         verdict = self.case(crash)[1]
         n = verdict.mod
-        name, plain = problems.describe(crash)
-        if crash.kind in ("mod", "hint"):
-            name, plain = verdict.title, ""
-        elif crash.kind == "frozen" and not n:
-            plain = ""
-        cause = verdict.text
-        if n and crash.kind not in ("mod", "hint"):
-            sure = "is the likely cause" if verdict.level == "Likely cause" else "may be the cause"
-            cause = f"{verdict.title} {sure}. {verdict.text}"
-        times = f"{len(group)} crashes, last on " if len(group) > 1 else "On "
-        line = times + self.crash_when(crash) + "."
+        named = crash.kind in ("mod", "hint")
+        name = verdict.title if named else problems.describe(crash)[0]
         since = self.outcome(group, sessions)
-        line += f" {since.text}" if since.text else ""
-        if status := self.crash_status(crash):
-            line += f" {status[0]}."
         over = since.state == "over"
+        parts = []
+        if n and not named:
+            sure = "is the likely cause" if verdict.level == "Likely cause" else "may be the cause"
+            parts.append(f"{verdict.title} {sure}.")
+        day = crash.when.strftime(self.lib.pref("date"))
+        parts.append(f"{len(group)} crashes, last on {day}." if len(group) > 1 else f"Once, on {day}.")
+        if not over:
+            status = self.crash_status(crash)
+            parts += [since.short, status[0] + "." if status else ""]
         if over:
             actions = [d.badge("Not seen lately", "badgeQuiet")]
         else:
@@ -224,7 +222,7 @@ class CrashPage:
         actions.append(btn("", lambda: self.dismiss(ids), "close", "flat", "Dismiss"))
         self.panel(
             name,
-            "\n".join(filter(None, [plain, cause, line])),
+            " ".join(filter(None, parts)),
             actions,
             "bug",
             "quiet" if over else "bad" if likely else "warn",
@@ -236,16 +234,15 @@ class CrashPage:
         found = self.silent["clues"]
         if found:
             return found[0].title + ". " + found[0].text
-        return f"It ran for {span(self.silent['played'])} and wrote no log, so the cause is not known"
+        return f"It ran for {span(self.silent['played'])}, and the cause is not known"
 
     def silent_panel(self):
         steps = " ".join(dict.fromkeys(self.silent["steps"])) or (
-            "If it keeps happening, launch vanilla once. If that works, a mod or the mod loader is involved. "
-            "If it does not, verify the game files in Steam or try another Proton version."
+            "If it happens again, launch vanilla once to see whether a mod is involved."
         )
         self.panel(
             "Darktide closed without a log",
-            self.silent_line().rstrip(".") + f".\n{steps}\nOn {self.crash_when_at(self.silent['when'])}.",
+            self.silent_line().rstrip(".") + ". " + steps,
             [
                 btn("Launch vanilla", lambda: self.launch(False), "gamepad"),
                 btn("", self.dismiss_silent, "close", "flat", "Dismiss"),
@@ -321,9 +318,6 @@ class CrashPage:
         heading.addWidget(d.badge(verdict.level, self.level_style(verdict.level)), 0, Qt.AlignVCenter)
         l.addLayout(heading)
         l.addWidget(label(verdict.text, "", True))
-        broke, plain = problems.describe(crash)
-        if crash.kind not in problems.OTHER:
-            l.addWidget(label(f"What broke: {broke}. {plain}", "muted", True))
         l.addWidget(
             d.facts(
                 [
@@ -335,7 +329,16 @@ class CrashPage:
             )
         )
         l.addSpacing(4)
-        clues = list(verdict.clues)
+        # What mods wrote last says little about the cause, so it goes with the technical details.
+        clues = [c for c in verdict.clues if c.title != evidence.LAST_MESSAGES]
+        if found := problems.area(crash):
+            clues.insert(0, evidence.Clue("gamepad", *found[1:]))
+        same = [
+            s for s in self.sessions(crashes.KEEP) if s.crash and problems.key(s.crash) == problems.key(crash)
+        ]
+        since = self.outcome([s.crash for s in same] or [crash], self.sessions(crashes.KEEP))
+        if since.text and not any(c.title == "The mod has worked since" for c in clues):
+            clues.append(evidence.Clue("clock", "Since then", since.text))
         if status := self.crash_status(crash):
             clues.append(evidence.Clue("info", *status))
         if clues:
@@ -347,16 +350,9 @@ class CrashPage:
                 l.addLayout(self.step_row(step))
         copy = btn("Copy report", lambda: self.copy_report(crash, copy), "copy")
         extra = row(copy, btn("Open log", lambda: self.open_path(crash.log), "link"), None)
-        if n in self.lib.folders and nxid(self.lib.info(n).get("url")):
-            extra.insertWidget(
-                2, btn("Check for updates", lambda: (dlg.accept(), self.check_updates([n])), "refresh")
-            )
-            tip = "Copies the report and opens the mod's bug page on Nexus, where you can paste it"
-            extra.insertWidget(
-                1, btn("Report to author", lambda: self.report_to_author(crash), "bug", tip=tip)
-            )
         l.addLayout(extra)
-        details = "\n\n".join(f"{name}\n{text}" for name, text in evidence.technical(session))
+        parts = [(c.title, c.text) for c in verdict.clues if c.title == evidence.LAST_MESSAGES]
+        details = "\n\n".join(f"{name}\n{text}" for name, text in [*parts, *evidence.technical(session)])
         if details:
             trail = QPlainTextEdit()
             trail.setReadOnly(True)
@@ -376,9 +372,16 @@ class CrashPage:
             l.addWidget(trail)
         likely = verdict.level == "Likely cause"
         buttons = []
+        if n in self.lib.folders and nxid(self.lib.info(n).get("url")):
+            tip = "Copies the report and opens the mod's bug page on Nexus, where you can paste it"
+            buttons += [
+                btn("Check for updates", lambda: (dlg.accept(), self.check_updates([n])), "refresh"),
+                btn("Report to author", lambda: self.report_to_author(crash), "bug", tip=tip),
+            ]
         if n in self.lib.enabled:
             main = likely and not self.changed_after(n, crash)
-            buttons.append(btn("Disable " + title, lambda: choose(n), "power", "primary" if main else ""))
+            style = "primary" if main else ""
+            buttons.append(btn("Disable", lambda: choose(n), "power", style, "Disable " + title))
         if crash.kind == "loader":
             buttons.append(btn("Open Updates", lambda: dlg.finish(3), "updates", "primary"))
         elif not likely:

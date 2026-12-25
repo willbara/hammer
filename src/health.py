@@ -392,8 +392,8 @@ class Health:
         if count < 2:
             return self.hint("Enable at least two mods first")
         text = (
-            f"Hammer turns off part of your {count} enabled mods, and you check in the game whether the problem is "
-            "still there.{}\n\nYour current setup is saved and comes back when you finish or stop."
+            f"Hammer turns off part of your {count} mods, and you check whether the problem is still there."
+            "{}\n\nYour setup comes back when you finish or stop."
         )
         if not crash and (crash := self.open_crash()):
             answer = self.decision(
@@ -411,8 +411,6 @@ class Health:
         more = f" About {finder.steps} tests find the mod."
         if first := next((n for n in likely if n in self.lib.enabled), ""):
             more += f" The first one checks {self.lib.title(first)}, the likeliest."
-        if crash:
-            more += " After each test Hammer reads the game's log, so you only have to confirm the answer."
         if self.confirm("Problem finder", text.format(more), "Start"):
             self.run_test(finder)
 
@@ -521,15 +519,15 @@ class Health:
         )
 
     def finder_section(self):
-        self.section("Problem finder")
         finder = self.finder
         if not finder:
             return self.panel(
                 "Find a problem mod",
-                "For crashes and bugs that name no mod. Hammer turns mods off in steps while you check the game.",
+                "Hammer turns mods off in steps while you check the game.",
                 [btn("Start", self.start_finder, "target")],
                 "target",
             )
+        self.section("Problem finder")
         frame = QWidget()
         frame.setObjectName("banner")
         frame.setAttribute(Qt.WA_StyledBackground)
@@ -555,8 +553,7 @@ class Health:
             content.addWidget(label("No single mod explains it", "sheetTitle", True))
             content.addWidget(
                 label(
-                    f"The problem stayed with {', '.join(names)} turned off. Several mods can be involved, or the game "
-                    "itself. Use Launch vanilla to check without any mods.",
+                    f"The problem stayed with {', '.join(names)} off. Launch vanilla to check the game without mods.",
                     "",
                     True,
                 )
@@ -580,9 +577,9 @@ class Health:
                 )
             )
             if answer is None:
-                advice = "Launch the game, do what caused the problem, close the game and answer here."
+                advice = "Launch the game, do what caused the problem, then answer here."
             else:
-                advice = f"Hammer suggests “{'Still broken' if answer else 'Problem gone'}”. Press it if you agree."
+                advice = f"Hammer suggests “{'Still broken' if answer else 'Problem gone'}”."
             if read:
                 content.addWidget(label(read, "", True))
             content.addWidget(label(advice, "muted", True))
@@ -663,19 +660,14 @@ class Health:
         self.title.addWidget(btn("Auto-sort", self.autosort, "order", "primary"))
         if self.finder:
             self.finder_section()
-        first = bool(self.crash_count() or self.silent)  # Setup checks and overlap are usually fine.
+        sessions = self.sessions()
+        crashed = bool(self.silent or self.crash_groups(sessions))
+        first = bool(self.silent or self.crash_count())  # The checks are usually fine.
         if first:
             self.crash_section()
-        self.section("Setup checks")
         ignored = [i for i in self.lib.issues() if self.lib.issue_ignored(i)]
-        if not self.problems:
-            self.panel(
-                "No setup problems",
-                f"Checked {len(self.lib.order)} mods against local rules. Runtime compatibility still depends on the game build."
-                + (f" {len(ignored)} ignored." if ignored else ""),
-                [],
-                key="check",
-            )
+        if self.problems:
+            self.section("Setup problems")
         for issue in self.problems:
             n, k, t = issue.name, issue.kind, issue.target
             actions = []
@@ -705,11 +697,17 @@ class Health:
             if n:
                 actions.insert(0, d.badge(k))
             self.panel(self.lib.title(n) if n else k, issue.message, actions, key="issues")
+        self.section("Checks")
+        if not self.problems:
+            self.panel("No setup problems", f"Checked {len(self.lib.order)} mods.", [], "check")
+        if not crashed:
+            self.no_crashes()
         self.overlap_section()
-        if not first:
-            self.crash_section()
         if not self.finder:
             self.finder_section()
+        if crashed and not first:
+            self.crash_section()
+        self.reported_section(sessions)
         if ignored:
             self.section("Ignored", "Not counted and no warning at launch")
             for issue in ignored:
@@ -739,13 +737,10 @@ class Health:
     def overlap_section(self):
         found = self.overlaps()
         shown = [o for o in found if o.level != "Fine"]
-        self.section("Mod overlap", "Read from the enabled mods' code")
         if not found:
-            return self.panel(
-                "No shared functions", "No two enabled mods change the same game function.", [], "check"
-            )
+            return self.panel("No mod overlap", "No two mods change the same game function.", [], "check")
         conflicts = sum(o.level == "Conflict" for o in found)
-        text = f"{len(found)} game function{'s' * (len(found) != 1)} changed by more than one mod. " + (
+        text = f"{len(found)} game function{'s' * (len(found) != 1)} shared by several mods. " + (
             f"{conflicts} may conflict."
             if conflicts
             else f"{len(shown)} worth a look if something misbehaves."
@@ -754,7 +749,7 @@ class Health:
         )
         actions = [d.badge("May conflict")] if conflicts else []
         actions.append(btn("View", self.overlap_view, "right"))
-        self.panel("Shared game functions", text, actions, "layers")
+        self.panel("Mod overlap", text, actions, "layers")
 
     def overlaps(self):
         key = tuple(
@@ -775,8 +770,7 @@ class Health:
         dlg, l = self.dialog("Mod overlap", 680)
         l.addWidget(
             label(
-                "Mods change the game by hooking its functions. DMF runs every hook in turn, so sharing a "
-                "function is usually fine. It matters when one mod replaces the function outright.",
+                "Sharing a game function is usually fine. It matters when one mod replaces it outright.",
                 "muted",
                 True,
             )
@@ -793,8 +787,7 @@ class Health:
         l.addWidget(listing, 1)
         l.addWidget(
             label(
-                "Replaces: the mod swaps in its own version. Changes: it can alter the result. "
-                "Runs after: it only adds to it. Edits: it changes a game script when loaded.",
+                "Mods that run after only add to a function. The others can change what it does.",
                 "muted",
                 True,
             )

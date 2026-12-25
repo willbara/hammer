@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
 
-from PySide6.QtWidgets import QCheckBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QVBoxLayout, QWidget
 
 import design as d
 import evidence
@@ -14,7 +15,7 @@ import history
 import problems
 import storage
 from crashes import KEEP
-from design import btn, label, row
+from design import box, btn, label, row
 from journal import entries, names, read_log, span
 
 PAGE = 25
@@ -59,21 +60,17 @@ class HistoryPage:
         return "Mourningstar" if "hub_ship" in session.visited else "No mission"
 
     def session_ending(self, session):
-        """How a session ended as (sentence, badge, badge style)."""
+        """How a session ended as (sentence, badge, badge style). A normal ending needs neither."""
         crash = session.crash
         if not crash:
-            return "Closed normally.", "", ""
+            return "", "", ""
         if self.stopped_by_hammer(crash):
             return "You stopped it from Hammer.", "", ""
         if crash.kind == "frozen":
             return "Stopped without an ending.", "No ending", "badgeQuiet"
         name = self.problem_name(crash)
         named = crash.kind in ("mod", "hint")
-        return (name if named else "Crash: " + name) + ".", "Crashed", "badgeBad"
-
-    def session_time(self, session):
-        start = session.when - timedelta(seconds=session.played)
-        return f"{start:%H:%M}, {span(session.played)}."
+        return ("" if named else "Crash: ") + name + ".", "Crashed", "badgeBad"
 
     def session_changes(self, i, sessions, setups):
         """What changed since the session before that also had mods."""
@@ -105,11 +102,10 @@ class HistoryPage:
         now = history.current(self.lib)
         if good := next((s for s in sessions if self.worked(s)), None):
             lines = history.differences(setups[good.id], now, self.lib.title)
-            self.section("Last session that went well")
             self.panel(
-                self.session_place(good),
-                f"{self.crash_when_at(good.when)}, played for {span(good.played)}.\n"
-                + ("Since then: " + ". ".join(lines) + "." if lines else "Your mods are the same now."),
+                "Last session that went well",
+                f"{self.session_place(good)}, {self.crash_when_at(good.when)}. "
+                + (". ".join(lines) + " since." if lines else "Your mods are the same now."),
                 [
                     btn(
                         "Go back to this setup",
@@ -124,24 +120,42 @@ class HistoryPage:
             )
         today = datetime.now().astimezone().date()
         relative = {today: "Today", today - timedelta(days=1): "Yesterday"}
-        day = None
+        day = block = None
         for i, session in enumerate(sessions[: self.history_shown]):
             if session.when.date() != day:
                 day = session.when.date()
                 self.section(relative.get(day) or day.strftime(self.lib.pref("date")))
-            ending, mark, style = self.session_ending(session)
-            changes = self.session_changes(i, sessions, setups)
-            self.panel(
-                self.session_place(session),
-                f"{self.session_time(session)} {ending}"
-                + ("\n" + ". ".join(changes) + "." if changes else ""),
-                [
-                    *([d.badge(mark, style)] if mark else []),
-                    btn("Details", lambda s=session: self.session_details(s)),
-                ],
-            )
+                frame = QWidget()
+                frame.setObjectName("panel")
+                block = box(QVBoxLayout, frame, (16, 4, 8, 4), 0)
+                self.stack.addWidget(frame)
+            else:
+                block.addWidget(d.line())
+            block.addLayout(self.session_row(session, self.session_changes(i, sessions, setups)))
         if len(sessions) > self.history_shown:
             self.stack.addLayout(row(None, btn("Show older", self.older_sessions, "down"), None))
+
+    def session_row(self, session, changes):
+        """One line for a session, and a second one only when something changed or went wrong."""
+        ending, mark, style = self.session_ending(session)
+        start = session.when - timedelta(seconds=session.played)
+        clock = label(f"{start:%H:%M}", "muted")
+        clock.setFixedWidth(42)
+        text = box(QVBoxLayout, space=2)
+        text.addWidget(label(self.session_place(session), "", True))
+        if notes := " ".join([ending, *(c + "." for c in changes)]).strip():
+            text.addWidget(label(notes, "muted", True))
+        line = box(QHBoxLayout, margin=(0, 6, 0, 6), space=13)
+        line.addWidget(clock)
+        line.addLayout(text, 1)
+        if mark:
+            line.addWidget(d.badge(mark, style))
+        length = label(span(session.played), "muted")
+        length.setMinimumWidth(66)
+        length.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        line.addWidget(length)
+        line.addWidget(btn("Details", lambda: self.session_details(session), "", "flat"))
+        return line
 
     def older_sessions(self):
         self.history_shown += PAGE
@@ -153,9 +167,8 @@ class HistoryPage:
         if i is None:
             return self.hint("The log of this session is gone")
         setup = setups[session.id]
-        dlg, l = self.dialog("Session", 560)
+        dlg, l = self.dialog(self.session_place(session), 560)
         ending = self.session_ending(session)[0]
-        l.addWidget(label(self.session_place(session), "head", True))
         l.addWidget(
             d.facts(
                 [
@@ -165,7 +178,8 @@ class HistoryPage:
                 ]
             )
         )
-        l.addWidget(label(ending, "", True))
+        if ending:
+            l.addWidget(label(ending, "", True))
         actions = [None]
         if session.crash and session.crash.kind != "frozen":
             actions.append(btn("Crash report", lambda: self.crash_report(session.crash), "bug"))
@@ -206,9 +220,7 @@ class HistoryPage:
         way = history.way_back(self.lib, setup, history.snapshots(self.lib.root))
         title = self.lib.title
         dlg, l = self.dialog("Go back to this setup", 560)
-        l.addWidget(
-            label(f"The mods of {self.crash_when_at(session.when)}. No mod is removed.", "muted", True)
-        )
+        l.addWidget(label(f"From {self.crash_when_at(session.when)}. No mod is removed.", "muted", True))
 
         def part(heading, lines):
             if lines:
@@ -246,7 +258,7 @@ class HistoryPage:
         if not setup.complete:
             l.addWidget(
                 label(
-                    "Hammer only knows which mods were on in this session. The load order and versions stay as they are.",
+                    "The load order and versions of this session are not known, so they stay as they are.",
                     "muted",
                     True,
                 )
