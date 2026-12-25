@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLa
 
 import design as d
 from design import box, label
+from keys import ACTIONS, shown
 from prefs import TABS
 
 LIMIT = 9
@@ -37,6 +38,9 @@ class CommandBar(QWidget):
     def __init__(self, ui, commands):
         super().__init__(ui.stage)
         self.ui, self.commands = ui, commands
+        # Keys replace the hint of the actions that have them. A mod can share its name with an action.
+        named = {title: shown(ui.keys_for(a)) for a, (title, _) in ACTIONS.items()}
+        self.keys = {(t, h): named.get(t) for t, h, *_ in commands if h in ("Play", "Action", "Page")}
         self.setObjectName("sheet")
         self.setAttribute(Qt.WA_StyledBackground)
         self.panel = QWidget(self)
@@ -86,7 +90,7 @@ class CommandBar(QWidget):
             content = box(QHBoxLayout, line, (11, 0, 12, 0), 12)
             content.addWidget(d.glyph(key, "#b4b3ba", 18))
             content.addWidget(label(title), 1)
-            content.addWidget(label(hint, "muted"))
+            content.addWidget(label(self.keys.get((title, hint)) or hint, "muted"))
             self.list.setItemWidget(item, line)
         if not self.shown:
             item = QListWidgetItem("   Nothing matches", self.list)
@@ -194,13 +198,16 @@ class Commands:
                 ("Open a Nexus collection…", "layers", self.collection, "modlist"),
                 ("Trending mods on Nexus", "trending", lambda: self.load_feed("Trending"), "discover"),
                 ("New mods on Nexus", "sparkles", lambda: self.load_feed("New"), "discover latest"),
-                ("Select several mods", "select", lambda: (self.go("Installed"), self.select_mode()), "bulk"),
+                ("Select several mods", "select", self.select_mods, "bulk"),
                 ("Open mods folder", "folder", lambda: self.open_path(lib.mods), "files"),
                 ("Open game folder", "folder", lambda: self.open_path(lib.game), "files"),
                 ("Edit game settings", "settings", self.mod_settings, "user_settings config"),
                 ("New profile", "layers", lambda: (self.go("Profiles"), self.create_profile()), "copy"),
                 ("Import profile code…", "link", self.import_code, "share paste"),
                 ("Steam launch options", "rocket", self.launch_options, "gamemode mangohud arguments memory"),
+                ("Undo the last change", "undo", self.undo, "pending"),
+                ("Redo", "refresh", self.redo, "pending change again"),
+                ("Discard all changes", "close", self.discard, "pending undo"),
                 ("Mod overlap", "layers", self.overlap_view, "hooks conflicts shared functions"),
                 (
                     "Go back to an earlier setup",

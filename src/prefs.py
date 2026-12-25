@@ -16,6 +16,7 @@ TABS = {
     "General": "settings",
     "Appearance": "palette",
     "Library": "box",
+    "Shortcuts": "command",
     "Nexus Mods": "profile",
     "Locations": "folder",
 }
@@ -78,6 +79,7 @@ class Preferences:
             "General": self.general_prefs,
             "Appearance": self.appearance_prefs,
             "Library": self.library_prefs,
+            "Shortcuts": self.shortcut_prefs,
             "Nexus Mods": self.nexus_controls,
             "Locations": self.location_prefs,
         }
@@ -540,4 +542,5 @@ class Preferences:
         self.sort = self.lib.pref("sort")
         self.small = self.lib.pref("collapsed")
         self.set_tray()
+        self.bind_shortcuts()
         self.reload()

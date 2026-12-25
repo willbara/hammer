@@ -3509,6 +3509,79 @@ class Fixture(unittest.TestCase):
         )
         restore.assert_called_once_with(path, "Third")
 
+    def test_shortcuts_can_be_changed(self):
+        import keys
+        from shortcuts import KeyButton
+
+        defaults = [k for _, k in keys.ACTIONS.values() if k]
+        self.assertEqual(len(defaults), len(set(defaults)), "two actions share a default")
+        self.assertFalse([k for k in defaults if keys.problem(k)])
+        w = self.window()
+        self.assertEqual(set(w.shortcut_actions()), set(keys.ACTIONS))
+        w.pref_tab = "Shortcuts"
+        w.go("Settings")
+        w.activateWindow()  # Shortcuts only run in the active window, which every redraw has to stay.
+        self.assertTrue(QTest.qWaitForWindowActive(w, 2000))
+        self.app.processEvents()
+
+        def press(action, key, modifiers=Qt.NoModifier):
+            self.app.processEvents()
+            b = next(b for b in w.content.findChildren(KeyButton) if b.action == action)
+            b.click()
+            self.assertEqual(b.text(), "Press the new keys")
+            QTest.keyClick(b, key, modifiers)
+            self.app.processEvents()
+
+        w.toggle(["Second"], True)
+        press("undo", Qt.Key_J, Qt.ControlModifier)
+        self.assertEqual(w.lib.config["shortcuts"], {"undo": "Ctrl+J"})
+        self.assertTrue(w.lib.dirty, "choosing keys does not run anything")
+        QTest.keyClick(w, Qt.Key_J, Qt.ControlModifier)
+        self.assertFalse(w.lib.dirty)
+        w.toggle(["Second"], True)
+        QTest.keyClick(w, Qt.Key_Z, Qt.ControlModifier)
+        self.assertTrue(w.lib.dirty, "the old keys no longer work")
+        w.discard()
+        # Keys in use move after a question, and the other action is left without any.
+        with patch.object(w, "confirm", return_value=False):
+            press("redo", Qt.Key_S, Qt.ControlModifier)
+        self.assertEqual(w.keys_for("redo"), "Ctrl+Shift+Z")
+        with patch.object(w, "confirm", return_value=True):
+            press("redo", Qt.Key_S, Qt.ControlModifier)
+        self.assertEqual((w.keys_for("redo"), w.keys_for("apply")), ("Ctrl+S", ""))
+        press("stop", Qt.Key_F6)
+        self.assertEqual(w.keys_for("stop"), "F6")
+        press("stop", Qt.Key_Backspace)
+        self.assertEqual(w.keys_for("stop"), "")
+        self.assertNotIn("stop", w.lib.config["shortcuts"], "that is its default")
+        press("stop", Qt.Key_Escape)
+        press("stop", Qt.Key_X)
+        press("stop", Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(w.keys_for("stop"), "")
+        w.reset_shortcut("undo")
+        self.assertEqual(w.keys_for("undo"), "Ctrl+Z")
+        with patch.object(w, "confirm", return_value=True):
+            w.reset_shortcuts()
+        self.assertEqual((w.lib.config["shortcuts"], w.keys_for("apply")), ({}, "Ctrl+S"))
+
+    def test_damaged_shortcuts_fall_back_to_the_defaults(self):
+        for bad in ({"undo": 5}, {"nonsense": "Ctrl+J"}, {"undo": "Q"}, ["undo"]):
+            self.assertFalse(options.accepts("shortcuts", bad), bad)
+        dump(
+            self.cfg / "settings.json",
+            {"game": str(self.game), "thumbnails": False, "shortcuts": {"undo": "Q"}},
+        )
+        self.assertEqual(self.window().keys_for("undo"), "Ctrl+Z")
+
+    def test_command_bar_shows_shortcuts(self):
+        w = self.window()
+        w.lib.config["shortcuts"] = {"updates": "F9"}
+        w.command_bar()
+        shown = [x.text() for x in w.commands.list.findChildren(QLabel)]
+        self.assertIn("F9", shown)
+        self.assertIn("Ctrl+Enter", shown)
+        w.close_commands()
+
     def test_writing_to_the_log_is_not_a_cause(self):
         chatty = self.past(0, ["First", "Third"], self.WEAPON, nearby=(("First", 2, "all is well"),))
         found = self.judged([chatty])

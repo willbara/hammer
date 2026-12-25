@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QSize, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -37,6 +37,7 @@ from handoff import BrowserLinks, LinkRouter
 from health import Health
 from historypage import PAGE as HISTORY_PAGE
 from historypage import HistoryPage
+from keys import shown
 from library import (
     NEXUS,
     ROOT,
@@ -58,6 +59,7 @@ from panels import Panels
 from prefs import TABS, Preferences
 from presence import Presence, scaled_application
 from profileshare import ProfileShare
+from shortcuts import Shortcuts
 from thumbs import Thumbnails
 
 NAVIGATION = [
@@ -88,6 +90,7 @@ class Hammer(
     CrashPage,
     HistoryPage,
     Groups,
+    Shortcuts,
     Commands,
     GameControl,
     ProfileShare,
@@ -151,19 +154,7 @@ class Hammer(
         self.init_health()
         self.shortcuts = []
         self.show_page()
-        for key, fn in [
-            ("Ctrl+F", self.focus_search),
-            ("Ctrl+S", self.apply),
-            ("F5", self.reload),
-            ("Ctrl+O", self.files),
-            ("Ctrl+Z", self.undo),
-            ("Ctrl+Shift+Z", self.redo),
-            ("Escape", self.escape),
-            ("Ctrl+K", self.command_bar),
-        ]:
-            shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.activated.connect(fn)
-            self.shortcuts.append(shortcut)
+        self.bind_shortcuts()
         if "--self-test" not in sys.argv:
             self.schedule_updates()
             self.start_watching()
@@ -395,7 +386,8 @@ class Hammer(
             "Expand sidebar" if self.small else "Collapse sidebar",
         )
         self.sidebar_toggle = toggle
-        find = self.rail_item("", "command", self.command_bar, "railToggle", "Find anything   Ctrl+K")
+        tip = f"Find anything   {shown(self.keys_for('commands'))}".strip()
+        find = self.rail_item("", "command", self.command_bar, "railToggle", tip)
         if self.small:
             self.rail.addWidget(toggle)
             self.rail.addWidget(find)
@@ -637,8 +629,8 @@ class Hammer(
             )
         )
         self.unsaved = bottom.itemAt(0).layout().itemAt(0).widget()
-        self.track()
         body.addWidget(self.bar)
+        self.track()  # After it has a parent. Shown before that, the bar is a window of its own for a moment.
         if self.page in ("Installed", "Browse"):
             self.library_page()
         elif self.page == "Load order":

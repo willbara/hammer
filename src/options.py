@@ -7,6 +7,8 @@ importing and resetting leaves them alone.
 
 import re
 
+from keys import usable
+
 PAGES = ("Installed", "Browse", "Load order", "Updates", "Issues", "Profiles", "Game tools", "Last used")
 DATES = {"%Y-%m-%d": "YYYY-MM-DD", "%d-%m-%Y": "DD-MM-YYYY", "%m-%d-%Y": "MM-DD-YYYY"}
 SORTS = ("Load order", "Name", "Category", "Recently modified")
@@ -43,6 +45,8 @@ PREFS = {
     "notify_downloads": (True, SWITCH),
     "notify_game": (True, SWITCH),
     "date": ("%Y-%m-%d", tuple(DATES)),
+    # Shortcuts
+    "shortcuts": ({}, usable),  # Only the ones that were changed.
     # Library
     "activate": (True, SWITCH),
     "name_only": (False, SWITCH),
