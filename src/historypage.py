@@ -3,6 +3,7 @@
 
 import tempfile
 from datetime import datetime, timedelta
+from functools import cache
 from pathlib import Path
 
 from PySide6.QtWidgets import QCheckBox
@@ -12,6 +13,7 @@ import evidence
 import history
 import problems
 import storage
+from crashes import KEEP
 from design import btn, label, row
 from journal import entries, names, read_log, span
 
@@ -33,9 +35,14 @@ class HistoryPage:
 
     def played_sessions(self):
         """Every readable session, newest first, and the setup of each."""
-        sessions = self.sessions(150)
-        self.activity = entries(read_log(self.lib.root))
-        return sessions, history.setups(sessions, history.recorded(self.lib.root), self.known)
+        sessions = self.sessions(KEEP)
+        self.updates_made = [
+            (f"{day} {clock}", d.split(text)[0].removeprefix("Updated "))
+            for day, clock, kind, text in entries(read_log(self.lib.root))
+            if kind == "Mods" and text.startswith("Updated ")
+        ]
+        # Every session names the same mods, and a removed one takes a search through all installed ones.
+        return sessions, history.setups(sessions, history.recorded(self.lib.root), cache(self.known))
 
     def worked(self, session):
         """Whether a session says that its setup is fine."""
@@ -45,15 +52,11 @@ class HistoryPage:
 
     def session_place(self, session):
         """The missions of a session, or where it was spent."""
-        missions = [evidence.MISSIONS.get(m, m.replace("_", " ")) for m in session.visited if self.real(m)]
-        if missions:
-            return names(missions, 3)
+        if missions := problems.missions(session):
+            return names((evidence.MISSIONS.get(m, m.replace("_", " ")) for m in missions), 3)
         if any(m.startswith("tg_") for m in session.visited):
             return "Psykhanium"
         return "Mourningstar" if "hub_ship" in session.visited else "No mission"
-
-    def real(self, mission):
-        return mission != "hub_ship" and not mission.startswith(("tg_", "om_", "prologue"))
 
     def session_ending(self, session):
         """How a session ended as (sentence, badge, badge style)."""
@@ -89,12 +92,7 @@ class HistoryPage:
         """Updates made between two sessions, from the activity log. The game's logs hold no versions."""
         start = session.when - timedelta(seconds=session.played)
         low, high = f"{since:%Y-%m-%d %H:%M}", f"{start:%Y-%m-%d %H:%M}"
-        found = [
-            d.split(text)[0]
-            for day, clock, kind, text in self.activity
-            if kind == "Mods" and text.startswith("Updated ") and low <= f"{day} {clock}" <= high
-        ]
-        titles = list(dict.fromkeys(t.removeprefix("Updated ") for t in reversed(found)))
+        titles = list(dict.fromkeys(t for when, t in reversed(self.updates_made) if low <= when <= high))
         return ["Updated " + names(titles, 4)] if titles else []
 
     def history_page(self):

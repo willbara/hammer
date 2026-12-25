@@ -14,7 +14,6 @@ from journal import entries, read_log, span
 from library import NEXUS, VERSION, nxid
 
 SHOWN = 3
-HISTORY = 120  # Sessions to compare a crash with.
 KEPT = 200  # Dismissed crash ids to remember. Older ones are forgotten, and their logs are old by then.
 
 
@@ -72,7 +71,7 @@ class CrashPage:
                 session,
                 evidence.investigate(
                     session,
-                    self.sessions(HISTORY),
+                    self.sessions(crashes.KEEP),
                     {n: p for n, p in self.lib.folders.items() if n.casefold() not in crashes.CORE},
                     self.lib.title,
                     entries(read_log(self.lib.root)),

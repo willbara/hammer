@@ -174,9 +174,14 @@ def chance(a, m, b, n):
     return sum(comb(m, i) * comb(n, k - i) for i in range(a, min(k, m) + 1) if k - i <= n) / comb(total, k)
 
 
+def missions(session):
+    """The real missions of a session, without the Mourningstar, the Psykhanium and the prologue."""
+    return [m for m in session.visited if m != "hub_ship" and not m.startswith(("tg_", "om_", "prologue"))]
+
+
 def in_mission(session):
     """Whether it reached a real mission. Most of the game's code only runs there."""
-    return any(m != "hub_ship" and not m.startswith(("tg_", "om_", "prologue")) for m in session.visited)
+    return bool(missions(session))
 
 
 def comparable(crash, session, sessions):

@@ -46,7 +46,6 @@ from library import (
     Library,
     declared_version,
     dump,
-    folder_digest,
     read,
     release_order,
     version_text,
@@ -930,10 +929,12 @@ class Hammer(
             positions = {name: i for i, name in enumerate(l.order, 1)}
             sections = [("group", g) for g in self.group_names()]
             loose = "not in a group" if sections else ""
+            members = {}
+            for n in names:
+                members.setdefault(self.section_of(n), []).append(n)
             for section in [*sections, ("state", "Enabled"), ("state", "Disabled")]:
                 kind, title = section
-                group = [n for n in names if self.section_of(n) == section]
-                if not group:
+                if not (group := members.get(section)):
                     continue
                 collapsed = section in self.collapsed
                 on = sum(n in l.enabled for n in group)
@@ -1576,7 +1577,7 @@ class Hammer(
                     entry = self.lib.meta.setdefault(n, {})
                     entry.pop("version_source", None)
                     # The version holds for these files. After an update by hand, the mod's own one counts.
-                    entry.update(record, version_digest=folder_digest(self.lib.mods / n))
+                    entry.update(record, version_digest=entry["installed_digest"])
             if known:
                 dump(self.lib.root / "metadata.json", self.lib.meta)
         archives = [p for p in used if p.suffix.lower() != ".txt"]

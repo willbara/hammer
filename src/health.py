@@ -458,7 +458,7 @@ class Health:
         if not target:
             return None, ended + "."
         # Without the crash, the test only counts when the game got as far as it did before.
-        before = [s for s in self.sessions(120) if s.crash and str(problems.key(s.crash)) == target]
+        before = [s for s in self.sessions(crashes.KEEP) if s.crash and str(problems.key(s.crash)) == target]
         if any(map(problems.in_mission, before)) and not problems.in_mission(found):
             return None, ended + ", but without a mission. The crash happens in missions."
         times = sorted(s.played for s in before)
