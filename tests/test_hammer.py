@@ -3393,6 +3393,48 @@ class Fixture(unittest.TestCase):
             w.follow_game("running", time.time() - 50)
         self.assertEqual(len(history.recorded(self.cfg)[0]["starts"]), 1, "a vanilla session has no mods")
 
+    def test_selecting_with_the_keyboard_and_shift(self):
+        w = self.window()
+        w.go("Installed")
+
+        def card(n):
+            return next(c for c in w.cards if c.n == n)
+
+        def click(n, keys):
+            QTest.mouseClick(card(n), Qt.LeftButton, keys, QPoint(60, 60))
+            self.app.processEvents()
+
+        shown = [c.n for c in w.cards]  # Enabled ones first.
+        self.assertEqual(shown, ["First", "Third", "Second"])
+        click("First", Qt.NoModifier)
+        self.assertEqual(w.inspecting[0], "First")
+        click("Second", Qt.ShiftModifier)
+        self.assertTrue(w.selecting)
+        self.assertEqual(w.selection, set(shown), "from the open mod to this one")
+        w.select_mode()
+        click("Third", Qt.ControlModifier)
+        self.assertEqual(w.selection, {"Third"})
+        click("Second", Qt.ControlModifier)
+        click("Third", Qt.ControlModifier)
+        self.assertEqual(w.selection, {"Second"})
+        click("First", Qt.ShiftModifier)
+        self.assertEqual(w.selection, set(shown))
+        w.select_mode()
+        w.search.setFocus()
+        QTest.keyClick(w.search, Qt.Key_A, Qt.ControlModifier)
+        self.assertFalse(w.selecting, "the search field keeps its own keys")
+        w.search.clearFocus()
+        with patch.object(w, "remove") as remove:
+            QTest.keyClick(w, Qt.Key_Delete)
+            remove.assert_not_called()
+            QTest.keyClick(w, Qt.Key_A, Qt.ControlModifier)
+            self.assertEqual(w.selection, set(shown))
+            QTest.keyClick(card("First"), Qt.Key_Delete)
+            remove.assert_called_once_with(set(shown))
+            w.go("Issues")
+            QTest.keyClick(w, Qt.Key_A, Qt.ControlModifier)
+            self.assertFalse(w.selecting)
+
     def test_groups(self):
         w = self.window()
         files = {p: p.read_bytes() for p in self.mods.rglob("*") if p.is_file()}

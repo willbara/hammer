@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QSize, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -134,6 +134,7 @@ class Hammer(
         self.collapsed = set()
         self.selecting = False
         self.selection = set()
+        self.anchor = None  # Where a range selected with Shift starts.
         self.notice_timer = QTimer(self)
         self.notice_timer.setSingleShot(True)
         self.notice_timer.timeout.connect(self.end_notice)
@@ -698,7 +699,13 @@ class Hammer(
             ]
             # The folder and refresh live in the More menu, so the header keeps its labels longer.
             optional.append(
-                btn("", self.select_mode, "select", "selected" if self.selecting else "", "Select mods")
+                btn(
+                    "",
+                    self.select_mode,
+                    "select",
+                    "selected" if self.selecting else "",
+                    "Select mods, or Shift+click a card",
+                )
             )
             action = btn("Add mods", self.add_menu, "plus", "primary")
         else:
@@ -1048,6 +1055,7 @@ class Hammer(
         self.close_inspector()
         self.selecting = not self.selecting
         self.selection.clear()
+        self.anchor = None
         self.redraw()
 
     def select_all(self):
@@ -1057,9 +1065,38 @@ class Hammer(
     def pick(self, n):
         if n:
             self.selection.symmetric_difference_update({n})
+            self.anchor = n
         else:
             self.selection.clear()
         self.update_selection()
+
+    def pick_more(self, n, to_here):
+        """Ctrl+click adds one mod. Shift+click adds every mod from the last one picked, or the open one."""
+        if not self.selecting:
+            start = self.inspecting[0] if self.inspecting else None
+            self.select_mode()
+            self.anchor = start
+            if start and not to_here:
+                self.selection.add(start)
+        shown = [c.n for c in self.cards]
+        if not to_here or self.anchor not in shown:
+            return self.pick(n)
+        first, last = sorted((shown.index(self.anchor), shown.index(n)))
+        self.selection.update(shown[first : last + 1])
+        self.update_selection()
+
+    def keyPressEvent(self, event):
+        """Keys for the mods on Installed. Text fields and open panels use the same ones themselves."""
+        if self.page != "Installed" or self.steps or self.actions or self.commands:
+            return super().keyPressEvent(event)
+        if event.matches(QKeySequence.SelectAll):
+            if not self.selecting:
+                self.select_mode()
+            self.select_all()
+        elif event.key() == Qt.Key_Delete and self.selection:
+            self.remove(self.selection)
+        else:
+            super().keyPressEvent(event)
 
     def update_selection(self):
         for button in self.selection_buttons:

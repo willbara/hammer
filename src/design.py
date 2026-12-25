@@ -650,6 +650,9 @@ class Card(QPushButton):
         self.press = None
         if event.button() != Qt.LeftButton or not self.rect().contains(event.position().toPoint()):
             return super().mouseReleaseEvent(event)
+        if event.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier):
+            self.setDown(False)
+            return self.ui.pick_more(self.n, bool(event.modifiers() & Qt.ShiftModifier))
         area = self.release_area(event.position())
         if area == "detail":
             return super().mouseReleaseEvent(event)
