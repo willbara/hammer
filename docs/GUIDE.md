@@ -98,7 +98,7 @@ Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/sh
 
 ## Keyboard shortcuts
 
-Change these in **Settings → Shortcuts**, where more actions can get one. `Ctrl+A`, `Delete` and `Esc` are fixed. The command bar shows the keys beside each action.
+Change these in [Settings → Shortcuts](screenshots/shortcuts.png), where more actions can get one. `Ctrl+A`, `Delete` and `Esc` are fixed. The command bar shows the keys beside each action.
 
 | Shortcut | Action |
 | --- | --- |
