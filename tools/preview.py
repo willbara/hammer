@@ -49,18 +49,23 @@ def save(name):
 # picture below loads it on purpose.
 win.open_browse = lambda: None
 for page, _ in PAGES:
+    if page == "Play history":  # It lists when somebody really played.
+        continue
     win.go(page)
     save(page.lower().replace(" ", "-"))
 for tab, filename in [
     ("Appearance", "appearance"),
     ("Library", "library-settings"),
     ("Nexus Mods", "nexus"),
+    ("Shortcuts", "shortcuts"),
     ("Locations", "locations"),
 ]:
     win.switch_preferences(tab)
     save(filename)
 win.go("Installed")
 save("installed")
+# This made-up session left no log, and Hammer would warn about that in the later pictures.
+win.after_game = lambda: None
 win.follow_game("running", time.time() - 1500)
 save("running")
 win.follow_game("", 0)
