@@ -88,9 +88,9 @@ def icon(key, color="#d6d4d3"):
 
 
 def tone(name, key=""):
-    """The colour for a status: good, warn, bad, or quiet when the row has none."""
+    """The colour for a status: good, warn, bad, or quiet when the row has none. Accent only marks a row."""
     name = name or TONES.get(key, "")
-    return {"good": GOOD, "warn": ACCENT, "bad": BAD}.get(name, QUIET)
+    return {"good": GOOD, "warn": ACCENT, "bad": BAD, "accent": ACCENT}.get(name, QUIET)
 
 
 def glyph(key, color="#d6d4d3", size=18):

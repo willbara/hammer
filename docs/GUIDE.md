@@ -66,9 +66,9 @@ By default, each profile keeps its own mod options. Graphics settings, other gam
 
 ## Backups
 
-Use [Backups](screenshots/backups.png) to recover a single mod, a full backup, game settings or an earlier load order. **Mods inside** lists the mods and versions in a backup and restores a single one. Hammer backs up your current mods before it restores anything, and asks before restoring game settings.
+Use [Backups](screenshots/backups.png) to recover a single mod, a full backup, game settings or an earlier load order. The newest three are listed first, and **Show** opens the older ones. **Mods inside** lists the mods and versions in a backup and restores a single one. Hammer backs up your current mods before it restores anything, and asks before restoring game settings.
 
-[Settings → Library](screenshots/library-settings.png) controls automatic backups and storage limits. Hammer keeps 15 automatic backups by default. Backups you make or name yourself are marked **Kept** and never deleted automatically. Use **Name and keep** in a backup's menu to keep an automatic one.
+**Backup settings** on the same page control when Hammer saves a backup and how much space backups can use. Hammer keeps 15 automatic backups by default. Backups you make or name yourself are marked **Kept** and never deleted automatically. Use **Name and keep** in a backup's menu to keep an automatic one.
 
 ### Play history
 

@@ -86,7 +86,7 @@ class Preferences:
         self.section_note = ""
         if not words:
             return build[self.pref_tab]()
-        for name, fill in build.items():
+        for name, fill in {**build, "Backups": self.backup_prefs}.items():
             self.section_note = name
             fill()
         self.section_note = ""
@@ -353,8 +353,30 @@ class Preferences:
             extra=[btn("Restart now", self.restart, "refresh", "primary")] if pending else [],
         )
 
-    def backup_limits(self):
-        """How many automatic backups to keep, and how much space they can use."""
+    def backup_prefs(self):
+        """What saves a backup, how many to keep and how much space they can use. Shown on Backups."""
+        self.section("Backup settings")
+        self.pref_group(
+            "Automatic backups",
+            "",
+            "archive",
+            [
+                ("backup_install", "Before installing or updating", ""),
+                (
+                    "backup_remove",
+                    "Before removing or repairing",
+                    "Without it, removed mods cannot be restored.",
+                ),
+                ("backup_edit", "Before editing a mod's .mod file", ""),
+                ("backup_launch", "Before a modded launch", ""),
+            ],
+        )
+        self.pref_toggle(
+            "backup_settings",
+            "Include game settings in backups",
+            "",
+            "gamepad",
+        )
         title = "Limit automatic backups"
         field = d.Number()
         field.setRange(1, 100)
@@ -406,28 +428,6 @@ class Preferences:
             "",
             [btn("Edit rules", self.rules_editor, "edit")],
             "order",
-        )
-        self.section("Backups")
-        self.pref_group(
-            "Automatic backups",
-            "",
-            "archive",
-            [
-                ("backup_install", "Before installing or updating", ""),
-                (
-                    "backup_remove",
-                    "Before removing or repairing",
-                    "Without it, removed mods cannot be restored.",
-                ),
-                ("backup_edit", "Before editing a mod's .mod file", ""),
-                ("backup_launch", "Before a modded launch", ""),
-            ],
-        )
-        self.pref_toggle(
-            "backup_settings",
-            "Include game settings in backups",
-            "",
-            "gamepad",
         )
 
     def location_prefs(self):

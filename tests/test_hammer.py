@@ -2412,6 +2412,62 @@ class Fixture(unittest.TestCase):
         storage.restore(self.l, next((self.cfg / "backups").glob("*.zip")))
         self.assertIn("Restore", self.snapshots(), "restoring always saves one")
 
+    def test_backup_settings_are_on_backups(self):
+        w = self.window()
+
+        def names():
+            return {
+                x.accessibleName() for x in w.content.findChildren(design.Switch) if x.isVisibleTo(w.content)
+            }
+
+        wanted = {
+            "Before installing or updating",
+            "Before removing or repairing",
+            "Before editing a mod's .mod file",
+            "Before a modded launch",
+            "Include game settings in backups",
+            "Limit automatic backups",
+        }
+        w.go("Backups")
+        self.assertEqual(names(), wanted)
+        for name in sorted(wanted):  # Each one changes without an error.
+            self.click(w, name, design.Switch)
+            self.app.processEvents()
+        self.assertFalse(w.lib.pref("backup_install"))
+        self.assertTrue(w.lib.pref("backup_settings"))
+        w.go("Settings")
+        for tab in prefs.TABS:
+            w.switch_preferences(tab)
+            self.assertFalse(names() & wanted, tab)
+        w.search.setText("modded launch")  # The search still finds them.
+        QTest.qWait(160)
+        self.assertIn("Before a modded launch", names())
+
+    def test_older_backups_fold(self):
+        folder = self.cfg / "backups"
+        folder.mkdir(parents=True)
+        for day in range(1, 6):
+            (folder / f"2026-01-0{day} 10.00.00.000000 Install {day}.zip").write_bytes(b"x")
+        w = self.window()
+
+        def titles():
+            panels = w.content.findChildren(QWidget, "panel")
+            return [
+                t for p in panels for x in p.findChildren(QLabel) if (t := x.text()).startswith("Install ")
+            ]
+
+        w.go("Backups")
+        self.assertEqual(titles(), ["Install 5", "Install 4", "Install 3"])
+        self.assertIn("2 older backups", [x.text() for x in w.content.findChildren(QLabel)])
+        self.click(w, "Show")
+        self.assertEqual(len(titles()), 5)
+        self.click(w, "Hide")
+        self.assertEqual(len(titles()), 3)
+        (folder / "2026-01-01 10.00.00.000000 Install 1.zip").unlink()
+        (folder / "2026-01-02 10.00.00.000000 Install 2.zip").unlink()
+        w.redraw()
+        self.assertFalse([x for x in w.content.findChildren(QLabel) if "older backup" in x.text()])
+
     def test_backup_count_limit(self):
         folder = self.cfg / "backups"
         folder.mkdir(parents=True)

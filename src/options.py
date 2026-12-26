@@ -50,12 +50,13 @@ PREFS = {
     # Library
     "activate": (True, SWITCH),
     "name_only": (False, SWITCH),
+    "profile_settings": (True, SWITCH),
+    # Backups
     "backup_install": (True, SWITCH),
     "backup_remove": (True, SWITCH),
     "backup_edit": (True, SWITCH),
     "backup_launch": (False, SWITCH),
     "backup_settings": (False, SWITCH),
-    "profile_settings": (True, SWITCH),
     "limit_backups": (True, SWITCH),
     "limit": (15, range(1, 101)),
     "backup_size": (0, tuple(SIZES)),

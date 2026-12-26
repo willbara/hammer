@@ -99,11 +99,14 @@ def edited(text, changes, mod=None):
     return "".join(lines)
 
 
+RECENT = 3  # Backups shown before the rest folds into one row.
+
+
 class Pages:
     section_note = ""
 
     def panel(self, title, desc, actions, key="", tone=""):
-        """A row with a title, a description and its actions. The icon is coloured only when it carries a status."""
+        """A row with a title, a description and its actions. The icon has a colour for a status or to stand out."""
         frame = QWidget()
         frame.setObjectName("panel")
         l = box(QHBoxLayout, frame, (16, 13, 14, 13), 13)
@@ -340,21 +343,7 @@ class Pages:
     def backups_page(self):
         self.title.addWidget(btn("Open folder", lambda: self.open_dir(self.lib.root / "backups"), "folder"))
         self.title.addWidget(btn("Back up mods", self.manual_backup, "plus", "primary"))
-        self.section("Game files")
-        self.panel(
-            "Game settings",
-            "Graphics, controls and the options of your mods.",
-            [btn("Back up", self.back_settings, "save"), btn("Restore", self.restore_settings, "backup")],
-            "settings",
-        )
-        self.panel(
-            "Load order",
-            "Saved each time you apply changes.",
-            [btn("Restore", self.restore_order, "backup")],
-            "order",
-        )
         self.section("Mod backups")
-        self.backup_limits()
         files = sorted((self.lib.root / "backups").glob("*.zip"), reverse=True)
         if not files:
             self.stack.addWidget(
@@ -372,7 +361,8 @@ class Pages:
                     True,
                 )
             )
-        for p in files:
+        older = files[RECENT:]
+        for p in files if self.show_older else files[:RECENT]:
             own = storage.manual(p)
             self.panel(
                 storage.snapshot_name(p),
@@ -384,7 +374,41 @@ class Pages:
                     btn("", lambda p=p: self.snapshot_menu(p), "more", "", "Backup actions"),
                 ],
                 "archive",
+                "accent",
             )
+        if older:
+            self.panel(
+                f"{len(older)} older backup{'s' * (len(older) != 1)}",
+                "",
+                [
+                    btn(
+                        "Hide" if self.show_older else "Show",
+                        self.toggle_older,
+                        "up" if self.show_older else "down",
+                    )
+                ],
+                "history",
+            )
+        self.section("Game files")
+        self.panel(
+            "Game settings",
+            "Graphics, controls and the options of your mods.",
+            [btn("Back up", self.back_settings, "save"), btn("Restore", self.restore_settings, "backup")],
+            "settings",
+        )
+        self.panel(
+            "Load order",
+            "Saved each time you apply changes.",
+            [btn("Restore", self.restore_order, "backup")],
+            "order",
+        )
+        self.backup_prefs()
+
+    show_older = False
+
+    def toggle_older(self):
+        self.show_older = not self.show_older
+        self.redraw()
 
     def snapshot_menu(self, path):
         self.menu(
