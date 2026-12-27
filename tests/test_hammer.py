@@ -368,6 +368,29 @@ class Fixture(unittest.TestCase):
             w.switch(elsewhere)
         self.assertEqual(w.lib.order, ["First"])
 
+    def test_profile_preview_and_edits_after_restore(self):
+        w = self.window()
+        self.update_first(w, "2.0")
+        other = w.profile_path("Saved")
+        w.pack_profile(other)
+        script = self.mods / "First/new.lua"
+        script.write_text("patch")
+        shutil.rmtree(self.mods / "Second")
+        w.lib.scan()
+        changes = dict(w.profile_changes(other))
+        self.assertEqual(changes["Installs disabled"], ["Second"])
+        self.assertEqual(changes["Replaces different files"], ["First Mod"])
+        with patch("panels.Sheet.exec", return_value=1):
+            w.switch(other)
+        with zipfile.ZipFile(w.profile_path("Default")) as outgoing:
+            self.assertEqual(outgoing.read("mods/First/new.lua"), b"patch")
+        self.assertFalse(w.lib.edited("First"))
+        script.write_text("edit")
+        self.assertTrue(w.lib.edited("First"))
+        (self.mods / "First/First.mod").write_text('return {\n version = "3.0",\n}\n')
+        w.reload()
+        self.assertEqual(w.lib.version("First"), "3.0")
+
     def test_mod_settings_follow_profiles(self):
         config = self.root / "user_settings.config"
         game = "fullscreen = true\n"
@@ -942,6 +965,23 @@ class Fixture(unittest.TestCase):
         self.assertFalse(w.api_key)
         self.assertIn("Logged out", w.account_btn.toolTip())
 
+    def test_nexus_sso(self):
+        w = self.window()
+        with (
+            patch("account.SSO_APP", "hammer-test"),
+            patch("PySide6.QtWebSockets.QWebSocket.open"),
+            patch("desktop.open_target", return_value=True) as web,
+            patch("online.api", return_value={"name": "Tester"}),
+        ):
+            w.account()
+            w.start_sso(False)
+            w.socket.textMessageReceived.emit('{"success":true,"data":{"connection_token":"sample"}}')
+            self.assertIn("application=hammer-test", web.call_args.args[1])
+            w.socket.textMessageReceived.emit('{"success":true,"data":{"api_key":"demo"}}')
+            self.wait_request(w)
+            self.assertEqual(w.auth_state, "Logged in")
+            self.assertIsNone(w.socket)
+
     def test_desktop_environment(self):
         import sys
 
@@ -1204,6 +1244,7 @@ class Fixture(unittest.TestCase):
             self.wait_request(w)
             download.assert_called_once()
             approvals.return_value.run.assert_called_once()
+            self.assertIsNone(approvals.call_args.args[-1], "no staged files to carry forward")
         self.assertEqual(w.auth_state, "Logged in")
 
     def test_stale_and_mismatched_approval(self):
@@ -3505,6 +3546,17 @@ class Fixture(unittest.TestCase):
             "With Darktide Mod Loader 1.0 and Darktide Mod Framework 1.0",
         )
 
+    def test_download_before_close_is_offered_on_reopen(self):
+        w = self.window()
+        time.sleep(0.02)
+        path = self.root / "downloads/New.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("New/New.mod", "return {}")
+        w.close()
+        reopened = self.window()
+        reopened.look_for_downloads()
+        self.assertIn(path, reopened.arrivals)
+
     def test_new_downloads_are_offered(self):
         folder = self.root / "downloads"
 
@@ -3675,6 +3727,31 @@ class Fixture(unittest.TestCase):
         self.assertIn("You changed files in Third since", review())
         self.assertFalse(w.lib.edited("Second"), "Hammer did not install this one")
 
+    def test_stop_prompt_is_bound_to_the_old_game(self):
+        w = self.window()
+        self.session.return_value = ("running", time.time() - 100)
+        w.watch_game()
+        with (
+            patch("desktop.stop_game", return_value=1) as stop,
+            patch.object(w, "confirm", return_value=True) as ask,
+        ):
+            w.stop_game()
+            request = w.stopping
+            ask.reset_mock()
+            self.session.return_value = ("running", time.time())
+            w.stop_follow_up(request)
+            ask.assert_not_called()
+            self.session.return_value = ("running", request[1])
+
+            def restarted_during_prompt(*args):
+                self.session.return_value = ("running", time.time())
+                return True
+
+            ask.side_effect = restarted_during_prompt
+            w.stop_follow_up(request)
+            ask.assert_called_once()
+            stop.assert_called_once_with()
+
     def test_restart_game(self):
         w = self.window()
         self.session.return_value = ("running", time.time() - 100)
@@ -3698,6 +3775,7 @@ class Fixture(unittest.TestCase):
             self.session.return_value = ("", 0)
             w.finish_restart()
             launch.assert_called_once_with(True)
+            self.assertIsNone(w.stopping)
             w.finish_restart()
             launch.assert_called_once_with(True)
         self.session.return_value = ("running", time.time() - 100)
@@ -4074,7 +4152,9 @@ class Fixture(unittest.TestCase):
             next(b for b in w.steps[-1].findChildren(QPushButton) if "Go back to 2.0" in b.text()).click()
 
         QTimer.singleShot(40, press)
-        w.crash_report(w.crash)
+        with patch.object(w, "decision", return_value=2) as choice:
+            w.crash_report(w.crash)
+        self.assertIn("Restore and skip 3.0", str(choice.call_args))
         self.assertEqual((w.lib.version("First"), w.lib.enabled), ("2.0", {"First", "Third"}))
         self.assertEqual(
             (w.lib.newer("First"), w.lib.update("First")), (True, False), "3.0 is not offered again"
@@ -4086,6 +4166,31 @@ class Fixture(unittest.TestCase):
         crashes.cached.cache_clear()
         w.reload()
         self.assertEqual(w.updated_before(crashes.latest(w.lib.settings.parent)), [])
+
+    def test_rollback_does_not_skip_a_release_by_default(self):
+        w = self.crash_window()
+        self.update_first(w, "2.0")
+        after = time.time() + 60
+        os.utime(w.crash.log, (after, after))
+        w.find_crash()
+        dump(self.cfg / "updates.json", {"First": {"version": "2.0"}})
+        (clue,) = w.updated_before(w.crash)
+        with patch.object(w, "decision", return_value=1):
+            w.return_version(*clue.back)
+        self.assertEqual(w.lib.version("First"), "1.0")
+        self.assertTrue(w.lib.update("First"))
+
+    def test_rollback_excludes_an_install_after_the_crash_with_old_files(self):
+        w = self.crash_window()
+        self.update_first(w, "2.0")
+        when = time.time()
+        os.utime(w.crash.log, (when, when))
+        self.update_first(w, "3.0")
+        for file in storage.walk(self.mods / "First"):
+            os.utime(file, (when - 100, when - 100))
+        w.find_crash()
+        self.assertTrue(w.changed_after("First", w.crash))
+        self.assertFalse(w.updated_before(w.crash))
 
     def test_dismiss_all_crashes(self):
         self.log(self.MOD_CRASH, "console-2026-12-18-20.00.00-b.log")
@@ -4416,6 +4521,42 @@ class Fixture(unittest.TestCase):
             w.switch(other)
         self.assertEqual(w.lib.config["profile"], "Other")
 
+    def test_transient_update_errors_are_retried(self):
+        w = self.window()
+        w.api_key = "demo"
+        w.lib.config["check"] = "Weekly"
+        with patch("online.api", side_effect=ValueError("Nexus error 503")):
+            w.recheck()
+            self.wait_request(w)
+        self.assertNotIn("last_check", w.lib.config)
+
+        def partial(key, path):
+            if "/123/" in path:
+                raise ValueError("Nexus error 502")
+            return {"files": [{"file_id": 1, "category_id": 1, "version": "1.0"}]}
+
+        with patch("online.api", side_effect=partial):
+            w.recheck()
+            self.wait_request(w)
+        self.assertIn("last_check", w.lib.config)
+        self.assertTrue(w.lib.latest["First"]["retry"])
+        w.lib.meta["First"]["nexus_file_pattern"] = "stable"
+        files = [
+            {"name": name, "file_id": fid, "category_id": 1, "version": "2.0"}
+            for fid, name in enumerate(("Stable", "Experimental"), 10)
+        ]
+        with patch("online.api", return_value={"files": files}) as api:
+            w.recheck()
+            self.wait_request(w)
+            self.assertTrue(all("/123" in call.args[1] for call in api.call_args_list))
+            self.assertEqual(w.lib.latest["First"]["file_id"], 10)
+            self.assertTrue(w.lib.update("First"))
+            api.reset_mock()
+            w.recheck()
+            api.assert_not_called()
+        self.assertIsNone(choose_file(files, "e"))
+        self.assertIsNone(choose_file(files, "absent"))
+
     def test_one_missing_mod_does_not_repeat_the_update_check(self):
         w = self.window()
         w.api_key = "demo"
@@ -4435,6 +4576,46 @@ class Fixture(unittest.TestCase):
             w.recheck()
             self.assertIsNone(w.job)
             request.assert_not_called()
+
+    def test_partial_profile_import_keeps_the_rest_of_the_code(self):
+        import profilecode
+
+        w = self.window()
+        mods = [("M12", 12, "1", False, 12), ("M11", 11, "1", True, 11)]
+        w.api_key, w.premium = "demo", True
+        with patch("panels.Sheet.exec", return_value=1), patch.object(w, "download_code"):
+            w.import_code(profilecode.encode("Friends", mods))
+        with (
+            patch("online.api", side_effect=ValueError("Offline")),
+            patch.object(w, "review_install", return_value=True),
+        ):
+            with self.fake_download({12: ValueError("Unavailable")}):
+                w.batch(self.nexus_items((11, 11), (12, 12)))
+                self.wait_request(w)
+            self.assertEqual(w.pending_code[3], {"M12"})
+            w.toggle(["Third"], True)
+            w.apply()
+            with self.fake_download({}):
+                w.batch(self.nexus_items((12, 12)))
+                self.wait_request(w)
+        self.assertIsNone(w.pending_code)
+        self.assertEqual(w.lib.enabled, {"M11", "Third"})
+        self.assertEqual(w.lib.order[:2], ["M12", "M11"])
+        self.assertEqual(storage.enabled_in(w.profile_path("Friends")), {"M11", "Third"})
+
+    def test_unavailable_profile_file_is_not_replaced_by_a_different_variant(self):
+        w = self.window()
+        w.api_key = "demo"
+        files = [{"file_id": 56, "category_id": 1, "version": "1.0"}]
+        with (
+            patch("profileshare.api", return_value={"files": files}),
+            patch.object(w, "message") as warning,
+            patch.object(w, "batch") as batch,
+        ):
+            w.download_code([("A", 5, 55), ("B", 6, 56)])
+            self.wait_request(w)
+        self.assertIn("A", warning.call_args.args[1])
+        batch.assert_called_once_with([("B", 6, 56, {}, files[0])])
 
     def test_unrelated_install_leaves_an_imported_profile_alone(self):
         import profilecode
@@ -4623,11 +4804,26 @@ class Fixture(unittest.TestCase):
         mods = {m[0]: m for m in profilecode.from_library(w.lib)}
         self.assertEqual(mods["M55"], ("M55", 5, "1", True, 55))
         storage.pack(w.lib, w.profile_path("Old"))
+        w.lib.meta["M55"]["file_id"] = 56
+        self.assertIn(("M55", 5, "1", True, 55), profilecode.from_snapshot(w.lib, w.profile_path("Old")))
+        legacy = w.profile_path("Legacy")
+        with zipfile.ZipFile(legacy, "w") as z:
+            z.writestr("mods/M55/M55.mod", "return {}")
+            z.writestr("mods/" + ORDER, "M55")
+            z.writestr("hammer-versions.json", '{"M55": "1"}')
+        self.assertEqual(profilecode.from_snapshot(w.lib, legacy), [("M55", 5, "1", True, 0)])
         w.lib.meta["M55"].update(version="2", file_id=56)
         saved = {m[0]: m for m in profilecode.from_snapshot(w.lib, w.profile_path("Old"))}
-        self.assertEqual(saved["M55"][2:], ("1", True, 0))
+        self.assertEqual(saved["M55"][2:], ("1", True, 55))
         long = [("M55", 5, "1" * 80, True, 55)]
         self.assertEqual(profilecode.decode(profilecode.encode("Long", long))[1], long)
+
+    def test_overlap_after_a_folder_disappears(self):
+        w = self.window()
+        w.go("Issues")
+        shutil.rmtree(self.mods / "Third")
+        w.after_game()
+        self.assertEqual(w.overlaps(), [])
 
     def test_overlap_follows_edited_scripts(self):
         for n in ("First", "Third"):

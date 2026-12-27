@@ -138,6 +138,7 @@ class ProfileShare:
             return
         current = self.profile_path(l.config.get("profile", "Default"))
         self.pack_profile(current)
+        self.pending_code = None
         self.config("profile", name)
         self.apply_code(name, mods)
         self.log("Backups", f"Created profile {name} from a code   ·   {len(mods)} mods")
@@ -165,25 +166,31 @@ class ProfileShare:
 
     def download_code(self, missing):
         def run(progress):
-            items = []
+            items, unavailable = [], []
             for n, mid, fid in missing:
                 progress("Finding the file for " + n)
                 files = api(self.api_key, GAME + f"{int(mid)}/files.json")["files"]
                 chosen = next(
                     (f for f in files if f.get("file_id") == fid and f.get("category_id") != 7), None
                 )
-                current = ordered_files([f for f in files if f.get("category_id") != 7])
-                chosen = chosen or choose_file(files) or (current[0] if current else None)
+                if not fid:
+                    current = ordered_files([f for f in files if f.get("category_id") != 7])
+                    chosen = choose_file(current) or (current[0] if len(current) == 1 else None)
                 if chosen:
                     items.append((n, mid, chosen["file_id"], {}, chosen))
-            return items
+                else:
+                    unavailable.append(n)
+            return items, unavailable
 
-        def done(items):
+        def done(result):
+            items, unavailable = result
+            if unavailable:
+                self.message(
+                    "Choose files on Nexus",
+                    "No unique matching file was available for " + ", ".join(unavailable) + ".",
+                )
             if items:
                 self.batch(items)
-            else:
-                self.pending_code = None
-                self.fail("Nexus had no current files for the missing mods.")
 
         if not self.need_key(lambda: self.download_code(missing), "download the profile's mods"):
             return
@@ -193,10 +200,35 @@ class ProfileShare:
         """After the downloads of a code, put them in place too. Installing any other mod changes nothing."""
         if not self.pending_code or not installed & self.pending_code[3]:
             return
-        name, mods, began, _ = self.pending_code
-        self.pending_code = None
-        if time.monotonic() - began < PATIENCE and self.lib.config.get("profile") == name:
-            self.apply_code(name, mods)
+        name, mods, began, missing = self.pending_code
+        if time.monotonic() - began >= PATIENCE or self.lib.config.get("profile") != name:
+            self.pending_code = None
+            return
+        # A batch can finish in several reviews. Apply the code only to the newly arrived mods.
+        arrived = installed & missing
+        remaining = missing - arrived
+        self.pending_code = (name, mods, began, remaining) if remaining else None
+        lib = self.lib
+        for n, _, _, on, _ in mods:
+            if n in arrived and n in lib.order:
+                if on:
+                    lib.enabled.add(n)
+                else:
+                    lib.enabled.discard(n)
+        # Keep intervening user edits. Insert arrivals after the preceding profile mod.
+        order = [n for n in lib.order if n not in arrived]
+        position = 0
+        for n, *_ in mods:
+            if n in arrived and n in lib.order:
+                order.insert(position, n)
+                position += 1
+            elif n in order:
+                position = order.index(n) + 1
+        lib.order = order
+        if lib.dirty and not self.apply(True):
+            return
+        self.pack_profile(self.profile_path(name))
+        self.redraw()
 
     # Mod settings per profile
 

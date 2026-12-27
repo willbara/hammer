@@ -10,6 +10,7 @@ import re
 import zipfile
 import zlib
 
+import storage
 from library import ORDER, SYSTEM, nxid, valid
 
 PREFIX = "HAMMER1-"
@@ -71,14 +72,17 @@ def decode(code):
     return name, result
 
 
-def mod_entry(lib, n, enabled, version):
-    # A saved profile can hold another version than the installed one, and that came from another file.
-    fid = lib.meta.get(n, {}).get("file_id") if version == lib.version(n) else 0
-    return n, nxid(lib.info(n).get("url")) or 0, version, enabled, fid or 0
-
-
 def from_library(lib):
-    return [mod_entry(lib, n, n in lib.enabled, lib.version(n)) for n in lib.order]
+    return [
+        (
+            n,
+            nxid(lib.info(n).get("url")) or 0,
+            lib.version(n),
+            n in lib.enabled,
+            lib.meta.get(n, {}).get("file_id") or 0,
+        )
+        for n in lib.order
+    ]
 
 
 def from_snapshot(lib, path):
@@ -86,6 +90,7 @@ def from_snapshot(lib, path):
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
         folders = {p.split("/")[1] for p in names if p.startswith("mods/") and p.count("/") >= 2}
+        sources = storage.sources(z.read(storage.SOURCES)) if storage.SOURCES in names else {}
         order = z.read("mods/" + ORDER).decode("utf-8-sig", "replace") if "mods/" + ORDER in names else ""
         try:
             versions = json.loads(z.read("hammer-versions.json")) if "hammer-versions.json" in names else {}
@@ -98,5 +103,7 @@ def from_snapshot(lib, path):
         n = (s if on else s[2:]).split("--")[0].strip()
         if n in folders and n not in seen and valid(n) and n.casefold() not in SYSTEM:
             seen.add(n)
-            mods.append(mod_entry(lib, n, on, str(versions.get(n) or "")))
+            # Different variants often share a version. Never infer a saved file ID from the live mod.
+            mid, fid = sources.get(n, (nxid(lib.info(n).get("url")) or 0, 0))
+            mods.append((n, mid, str(versions.get(n) or ""), on, fid))
     return mods

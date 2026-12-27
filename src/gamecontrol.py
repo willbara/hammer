@@ -23,6 +23,7 @@ RESTART_LIMIT = 90
 
 class GameControl:
     start_again = None  # (modded, when it was asked for) while a restart waits for the game to close.
+    stopping = None
 
     # Launch options
 
@@ -175,10 +176,11 @@ class GameControl:
         if restart:
             QTimer.singleShot(1000, self, self.finish_restart)
         self.stopped_at = time.time()
+        request = self.stopping = (self.stopped_at, self.game_since)
         stops = [t for t in self.lib.config.get("stops", []) if isinstance(t, (int, float))][-19:]
         self.config("stops", [*stops, self.stopped_at])
         self.log("Game", "Asked Darktide to close")
-        QTimer.singleShot(GRACE, self, self.stop_follow_up)
+        QTimer.singleShot(GRACE, self, lambda: self.stop_follow_up(request))
 
     def restart_game(self):
         self.stop_game(True)
@@ -197,17 +199,31 @@ class GameControl:
         if self.game_state:  # The window has not noticed the end yet.
             return QTimer.singleShot(1000, self, self.finish_restart)
         self.start_again = None
+        self.stopping = None
         self.launch(modded)
 
-    def stop_follow_up(self):
-        if desktop.game_session()[0] != "running" or self.steps:
+    def stop_follow_up(self, request=None):
+        request = request or self.stopping
+
+        def still_running():
+            if not request or request != self.stopping:
+                return False
+            state, since = desktop.game_session()
+            # /proc uptime has centisecond resolution.
+            return state == "running" and abs(since - request[1]) < 0.05
+
+        if self.steps or not still_running():
             return
-        if self.confirm(
-            "Darktide is still running",
-            "It did not close by itself. Ending it at once is safe for your mods and settings.",
-            "End it now",
-            "danger",
-        ) and desktop.stop_game(force=True):
+        if (
+            self.confirm(
+                "Darktide is still running",
+                "It did not close by itself. Ending it at once is safe for your mods and settings.",
+                "End it now",
+                "danger",
+            )
+            and still_running()
+            and desktop.stop_game(force=True)
+        ):
             self.log("Game", "Ended Darktide at once")
 
     def stopped_by_hammer(self, crash):

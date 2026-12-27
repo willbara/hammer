@@ -9,10 +9,12 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import zipfile
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from zlib import crc32
 
 from desktop import host_env
 from library import (
@@ -25,6 +27,7 @@ from library import (
     atomic,
     dump,
     folder_digest,
+    nxid,
     read,
     sort_names,
     stamp,
@@ -35,6 +38,7 @@ MAX_BYTES = 2 * 1024**3
 MAX_FILES = 50000
 GAME_SETTINGS = "game-settings.config"
 MOD_SETTINGS = "hammer-mod-settings.sjson"
+SOURCES = "hammer-sources.json"
 
 
 def mod_settings_span(text):
@@ -207,6 +211,46 @@ def contents(src):
     }
 
 
+def different_files(lib, src, mods):
+    """Compare local files with the ZIP directory, including edits without a version change."""
+    with zipfile.ZipFile(src) as z:
+        saved = {}
+        for entry in z.infolist():
+            parts = entry.filename.split("/", 2)
+            if len(parts) == 3 and parts[0] == "mods" and parts[1] in mods and not entry.is_dir():
+                saved.setdefault(parts[1], {})[parts[2]] = (entry.file_size, entry.CRC)
+
+    def matches(folder, files):
+        for path in walk(folder):
+            name = path.relative_to(folder).as_posix()
+            if name not in files or files[name][0] != path.stat().st_size:
+                return False
+            checksum = 0
+            with path.open("rb") as stream:
+                while chunk := stream.read(256 * 1024):
+                    checksum = crc32(chunk, checksum)
+            if files.pop(name)[1] != checksum:
+                return False
+        return not files
+
+    return {n for n in mods if not matches(lib.folders[n], saved.get(n, {}))}
+
+
+def sources(raw):
+    """Saved Nexus page and file IDs. Older backups have neither."""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        n: pair
+        for n, pair in data.items()
+        if isinstance(pair, list) and len(pair) == 2 and all(type(v) is int and 0 <= v < 10**10 for v in pair)
+    }
+
+
 def saved_order(src):
     with zipfile.ZipFile(src) as z:
         return z.read("mods/" + ORDER)
@@ -279,6 +323,15 @@ def pack(lib, dest, extras=(), settings=False, mod_settings=False):
                 "mods/" + ORDER, lib.raw if lib.raw is not None else lib.render(lib.order, lib.enabled)
             )
             z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.folders}))
+            z.writestr(
+                SOURCES,
+                json.dumps(
+                    {
+                        n: [nxid(lib.info(n).get("url")) or 0, lib.meta.get(n, {}).get("file_id") or 0]
+                        for n in lib.folders
+                    }
+                ),
+            )
             if settings and lib.settings.is_file():
                 add(lib.settings, GAME_SETTINGS)
             if mod_settings and lib.settings.is_file():
@@ -450,6 +503,7 @@ def transaction(lib, mapping):
 class Plan:
     def __init__(self):
         self.mods = {}
+        self.sources = {}
         self.files = {}
         self.sorting = None
 
@@ -554,8 +608,15 @@ class Plan:
                     item["version_source"] = "Unversioned install"
                 # What the mod looked like when it was installed, to notice edits before an update.
                 item.pop("installed_digest", None)
-                if n in self.mods and restore is None:
-                    item["installed_digest"] = folder_digest(lib.mods / n)
+                item.pop("installed_at", None)
+                if n in self.mods:
+                    item["installed_at"] = time.time()
+                    item["installed_digest"] = digest = folder_digest(lib.mods / n)
+                    if item.get("version") and digest:
+                        item["version_digest"] = digest
+                    mid, fid = self.sources.get(n, (0, 0))
+                    if fid and mid and mid == nxid(lib.info(n).get("url")):
+                        item["file_id"] = fid
             dump(lib.root / "metadata.json", lib.meta)
             return saved
         return None
@@ -579,6 +640,7 @@ def restore(lib, src, only=None):
         if not plan.mods:
             raise ValueError("This archive contains no restorable mod folders.")
         versions = json.loads(read(root / "hammer-versions.json", "{}"))
+        plan.sources = sources(read(root / SOURCES, "{}"))
         if not isinstance(versions, dict) or not all(isinstance(v, str) for v in versions.values()):
             raise ValueError("Invalid version data")
         if only:

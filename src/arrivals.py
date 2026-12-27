@@ -36,7 +36,7 @@ def archives_in(folder, since):
                 if stat.st_ctime > since and stat.st_size and not os.path.exists(entry.path + ".part"):
                     found[Path(entry.path)] = stat.st_size, stat.st_ctime
     except OSError:
-        pass
+        return None  # An incomplete scan must not advance the saved time.
     return found
 
 
@@ -62,6 +62,7 @@ class Arrivals:
         if self.lib.pref("watch_downloads") and folder.is_dir():
             if not self.downloads_since():
                 self.config("downloads_seen", time.time())
+            self.last_scan = self.downloads_since()
             self.folder_watch = QFileSystemWatcher([str(folder)], self)
             self.folder_watch.directoryChanged.connect(self.folder_changed)
             self.look_for_downloads()
@@ -79,7 +80,11 @@ class Arrivals:
         # An open panel or a running request may be about to install these files itself.
         if self.steps or self.job:
             return self.arrival_timer.start()
+        started = time.time()
         found = archives_in(downloads_dir(self.lib), self.downloads_since())
+        if found is None:
+            return
+        self.last_scan = started
         before = dict(self.arrivals)
         self.archives_seen = {p: v for p, v in self.archives_seen.items() if p in found}
         self.arrivals = {p: v for p, v in self.arrivals.items() if p in found}
@@ -123,6 +128,10 @@ class Arrivals:
                 stat = path.stat()
                 self.archives_seen[path] = (stat.st_size, stat.st_ctime), True
         if self.folder_watch:
+            # Record files installed manually before the watcher's first scan, without
+            # overlooking any other downloads that arrived at the same time.
+            if any(state[1] > self.last_scan and done for state, done in self.archives_seen.values()):
+                self.look_for_downloads()
             self.config("downloads_seen", self.seen_until())
         self.show_banner()
 
@@ -130,7 +139,8 @@ class Arrivals:
         """The moment before the oldest archive that is still offered or was not read yet."""
         waiting = [came for _, came in self.arrivals.values()]
         waiting += [state[1] for state, done in self.archives_seen.values() if not done]
-        return min(waiting) - 0.001 if waiting else time.time()
+        # The watcher can still be waiting for the first scan when the window closes.
+        return min([self.last_scan, *(t - 0.001 for t in waiting)])
 
     def arrival_banner(self):
         count = len(self.arrivals)

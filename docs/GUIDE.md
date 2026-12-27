@@ -40,6 +40,8 @@ A **sort order file** such as `english_sort_order.txt` ranks mods by folder name
 
 Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://www.nexusmods.com/settings/api-keys), paste it into Hammer and select **Log in**. Hammer keeps the key in memory unless you choose the desktop keyring, which requires `secret-tool`.
 
+**Log in with Nexus Mods** also appears when `HAMMER_NEXUS_APP` contains an application reference issued to Hammer by Nexus. This optional browser login uses the system's GSSAPI and OpenSSL libraries.
+
 ### Update mods
 
 1. Open [Updates](screenshots/updates.png) and select **Check updates**. Hammer also checks the [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8).
@@ -47,6 +49,8 @@ Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://w
 3. Review the versions and requirements, then select **Install**. If some files fail, Hammer names them and offers the rest. If a link expires, request another or choose **Manual** and save the archive to your download folder.
 
 Use **Skip** to ignore one release or **Pin** to keep the current version until you unpin it. Find both under **Ignored updates**. If Hammer cannot identify a release, check [Files](screenshots/files.png) before choosing a download.
+
+Daily and weekly checks retry temporary server errors on the next half-hour check while Hammer is open. If a mod has several main files, Hammer uses its saved `nexus_file_pattern` in `metadata.json` when it matches exactly one name or filename.
 
 ### Browser links and collections
 
@@ -56,11 +60,11 @@ Collections install into the active setup. Switch to a separate profile first if
 
 ## Profiles
 
-The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** lists what changes, saves the outgoing setup and makes a backup before loading the selected profile. **Sync** updates the saved copy of your active profile. **Reset to last sync** restores it. Finish or stop the problem finder before you save or change profiles.
+The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** shows which mods will change, including disabled additions and file differences within the same version. Switching saves the outgoing setup and makes a backup before replacing managed folders, including local edits. **Sync** updates the saved copy of your active profile. **Reset to last sync** restores it. Finish or stop the problem finder before you save or change profiles.
 
 By default, each profile keeps its own mod options. Graphics settings, other game settings and Hammer notes are shared.
 
-- [Share](screenshots/share-profile.png) creates a code containing mod names, order, enabled states and Nexus pages. It contains no mod files.
+- [Share](screenshots/share-profile.png) creates a code containing mod names, order, enabled states, Nexus pages and exact file IDs when known. It contains no mod files. Older saved profiles may lack file IDs.
 - **Import → Profile code** saves your setup, activates the imported profile and disables unlisted mods. Hammer can download missing Nexus mods. Install local mods separately.
 - **Export ZIP** includes files and can contain hidden files and local edits. Review the archive before sharing it.
 
@@ -82,7 +86,7 @@ Hammer writes down the load order and versions when the game starts while Hammer
 | --- | --- |
 | A mod is missing or loads too early | Check [Issues](screenshots/issues.png) for missing requirements, duplicate entries and ordering problems. |
 | Two mods change the same behaviour | Open [Mod overlap](screenshots/overlap.png). Shared hooks are common. **May conflict** flags a mod that replaces a function outright. |
-| Darktide crashed | Open [Issues → Crashes](screenshots/crash.png). Crashes with the same problem share one entry, which also says whether it came back. Review the evidence and suggested checks before disabling a suspected mod. If a mod was updated shortly before, **Go back** in the details restores its earlier version from your backups and skips the newer one. **Report to author** in the details copies a report and opens the mod's bug page. |
+| Darktide crashed | Open [Issues → Crashes](screenshots/crash.png). Crashes with the same problem share one entry, which also says whether it came back. Review the evidence and suggested checks before disabling a suspected mod. When Hammer can verify an update before the session, **Go back** offers an earlier version from your backups. Choose **Restore only** to keep getting updates or **Restore and skip** to ignore that release. **Report to author** copies a report and opens the mod's bug page. |
 | It worked before | Open **Game tools → Play history** and go back to the last setup that went well. |
 | Darktide closed without a crash report | Issues says so when the game wrote no log, with what the system recorded if anything. |
 | A bug has no obvious cause | Start **Problem finder** in Issues. It tests the likeliest mods first. Play, then answer **Still broken** or **Problem gone**. When you look for a crash, Hammer reads the game's log and suggests the answer. **Take back answer** returns to the test before. **Stop and restore** brings back your setup. |

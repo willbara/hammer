@@ -112,9 +112,15 @@ def download(key, mid, fid, params, path, progress):
             progress(f"{total / 1048576:.1f}{suffix}")
 
 
-def choose_file(files):
-    """The page's only main file, or None when there are several to choose from."""
+def choose_file(files, pattern=""):
+    """Use a unique main file or an explicit, unambiguous variant preference."""
     main = [i for i in files if i.get("category_name") == "MAIN" or i.get("category_id") == 1]
+    if len(main) > 1 and isinstance(pattern, str) and pattern.strip():
+        main = [
+            f
+            for f in main
+            if pattern.strip().casefold() in f"{f.get('name', '')} {f.get('file_name', '')}".casefold()
+        ]
     return main[0] if len(main) == 1 else None
 
 
@@ -184,7 +190,7 @@ class Thumb(QLabel):
 
 
 class Online(Account):
-    def work(self, fn, done, failed=None):
+    def work(self, fn, done, failed=None, cleanup=None):
         if self.job:
             return self.fail("A Nexus request is already running.")
         self.job = Job(fn)
@@ -200,6 +206,8 @@ class Online(Account):
             self.status.hide()
             self.status.cancel.hide()
             job.deleteLater()
+            if cleanup and (self.closing or job.cancelled or job.error):
+                cleanup()
             if self.closing:
                 self.end_notices()
                 return QApplication.quit()
@@ -463,7 +471,11 @@ class Online(Account):
                     (n, mid, fid, {} if j == denied[0] else params, info)
                     for j, (n, mid, fid, params, info) in enumerate(items)
                 ]
-                return Approvals(self, again, denied[1], kept, tmp).run()
+                # Only hand off the temporary directory if it holds completed files.
+                staged = any(path.parent == folder for path in kept.values())
+                if not staged:
+                    tmp.cleanup()
+                return Approvals(self, again, denied[1], kept, tmp if staged else None).run()
             for j, (path, _) in ready.items():
                 if path.parent == folder:
                     size = f"   ·   {path.stat().st_size / 1048576:.1f} MB"
@@ -480,7 +492,7 @@ class Online(Account):
             finally:
                 tmp.cleanup()
 
-        self.work(run, done)
+        self.work(run, done, cleanup=tmp.cleanup)
         self.downloading = True
 
     def release_notes(self, n, mid, info, ask=True):
@@ -585,7 +597,7 @@ class Online(Account):
                 mid = nxid(info["url"])
                 try:
                     files = api(self.api_key, GAME + f"{mid}/files.json")["files"]
-                    f = choose_file(files)
+                    f = choose_file(files, info.get("nexus_file_pattern"))
                     if n in CORE and (not f or not f.get("version") or not f.get("file_id")):
                         # Multiple main files may refer to different installers. Show
                         # the advertised version but require an explicit file choice.
@@ -607,6 +619,10 @@ class Online(Account):
                         raise
                     errors.append(f"{info.get('name') or n} • {e}")
                     results[n] = {"failed": True}
+                    if isinstance(e, (OSError, HTTPException, json.JSONDecodeError)) or re.fullmatch(
+                        r"Nexus error (408|5\d\d)", str(e)
+                    ):
+                        results[n]["retry"] = True
             return results, errors
 
         def done(pair):
@@ -620,7 +636,8 @@ class Online(Account):
             dump(self.lib.root / "metadata.json", self.lib.meta)
             self.lib.latest.update(results)
             dump(self.lib.root / "updates.json", self.lib.latest)
-            if not only:  # One mod that Nexus no longer lists must not repeat the whole check every time.
+            # A delisted mod completes a check. An outage affecting every request does not.
+            if not only and any(not item.get("retry") for item in results.values()):
                 self.config("last_check", time.time())
             if automatic:
                 self.redraw()

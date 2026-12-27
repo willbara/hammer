@@ -17,7 +17,7 @@ import problems
 import storage
 from design import box, btn, label, line, row
 from journal import entries, read_log, span
-from library import NEXUS, VERSION, dump, nxid, release_order
+from library import NEXUS, VERSION, dump, folder_digest, nxid, release_order
 
 SHOWN = 3
 # How long before a crash an update still counts, without a good session to go by.
@@ -116,6 +116,9 @@ class CrashPage:
         """Whether any file of the mod is newer than the crash."""
         if n not in self.lib.folders:
             return False
+        installed = self.lib.meta.get(n, {}).get("installed_at")
+        if isinstance(installed, (int, float)) and installed > crash.when.timestamp():
+            return True
         try:
             return any(p.stat().st_mtime > crash.when.timestamp() for p in storage.walk(self.lib.folders[n]))
         except (OSError, ValueError):
@@ -155,7 +158,20 @@ class CrashPage:
             if verdict.level == "Likely cause" and verdict.mod
             else [*verdict.suspects, *lib.order]
         )
-        names = [n for n in dict.fromkeys(names) if n in loaded and released(lib.version(n))]
+        # A folder installation preserves source mtimes. Only offer to replace a build
+        # Hammer actually installed before this session and can still identify.
+        started = crash.when.timestamp() - session.played
+        names = [
+            n
+            for n in dict.fromkeys(names)
+            if n in loaded
+            and n in lib.folders
+            and released(lib.version(n))
+            and isinstance(at := lib.meta.get(n, {}).get("installed_at"), (int, float))
+            and since.timestamp() <= at <= started
+        ]
+        if not names:
+            return []
         found = {}
         # Newest first, so this goes back one update.
         for path, versions in history.snapshots(lib.root, since, crash.when):
@@ -173,27 +189,41 @@ class CrashPage:
                 back=(n, *found[n]),
             )
             for n in names
-            if n in found and not self.changed_after(n, crash)
+            if n in found and self.same_install(n) and not self.changed_after(n, crash)
         ][:3]
 
+    def same_install(self, n):
+        digest = self.lib.meta.get(n, {}).get("installed_digest")
+        return bool(digest and n in self.lib.folders and folder_digest(self.lib.folders[n]) == digest)
+
     def return_version(self, n, backup, version):
-        """Put back the version of a mod from before its update, and stop offering that update."""
+        """Restore an earlier version. Skipping an update is a separate choice."""
         if not self.clean() or not self.game_closed():
             return
         lib, now = self.lib, self.lib.version(n)
+        title = lib.title(n)
+        choice = self.decision(
+            "Restore earlier version",
+            f"Replace {title} {now} with {version} from a backup? Hammer backs up the current files first.",
+            [(2, f"Restore and skip {now}", ""), (1, "Restore only", "primary")],
+        )
+        if not choice or not self.game_closed():
+            return
+        if not self.same_install(n):
+            return self.fail("The installed files have changed. Refresh before restoring a version.")
         before = {n: dict(lib.meta.get(n, {}))}
         with tempfile.TemporaryDirectory() as tmp:
             plan = storage.Plan()
             plan.mods[n] = storage.take(backup, n, Path(tmp))
             saved = plan.install(lib, reason="Go back", versions={n: version})
-        lib.meta[n]["skipped"] = now
-        dump(lib.root / "metadata.json", lib.meta)
-        title = lib.title(n)
-        self.log("Mods", f"Went back to {title} {version}   ·   Skipped {now}")
+        skipped = ""
+        if choice == 2:
+            lib.meta[n]["skipped"] = now
+            dump(lib.root / "metadata.json", lib.meta)
+            skipped = f" Updates will skip {now}."
+        self.log("Mods", f"Went back to {title} {version}." + skipped)
         self.reload()
-        self.hint(
-            f"{title} is back at {version}. Updates will skip {now}.", lambda: self.take_back(saved, before)
-        )
+        self.hint(f"{title} is back at {version}." + skipped, lambda: self.take_back(saved, before))
 
     # The page
 

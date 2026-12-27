@@ -1,19 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Nexus login UI, validation and optional desktop keyring integration."""
 
+import json
+import os
+import re
 import shutil
 import subprocess
 import time
+import uuid
+from urllib.parse import urlencode
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
 
 import design as d
 from design import box, btn, label, row
 from desktop import host_env, nxm_handler
+from library import CORE
 from nexus_downloads import downloads_dir
 
 KEYS = "https://www.nexusmods.com/settings/api-keys"
+# Use an application reference issued to Hammer by Nexus, never another client's identity.
+SSO_APP = os.getenv("HAMMER_NEXUS_APP", "").strip()
 KEY_ATTR = ["application", "hammer-darktide"]
 
 
@@ -33,6 +41,7 @@ def keyring(operation, key=None):
 
 class Account:
     premium = None
+    socket = None
     pending_updates = None
     pending_action = None
     login_error = ""
@@ -120,8 +129,19 @@ class Account:
     def check_if_due(self, periods=(("Every launch", 0), ("Daily", 86400), ("Weekly", 604800))):
         c = self.lib.config
         period = dict(periods).get(self.lib.pref("check"))
-        if period is not None and time.time() - c.get("last_check", 0) > period:
+        if period is None:
+            return
+        if time.time() - c.get("last_check", 0) > period:
             self.check_updates(automatic=True)
+        else:
+            # Retry transient failures at the next half-hour tick without polling healthy pages again.
+            retry = [
+                n
+                for n in dict.fromkeys([*CORE, *self.lib.folders])
+                if self.lib.latest.get(n, {}).get("retry")
+            ]
+            if retry:
+                self.check_updates(retry, automatic=True)
 
     def recheck(self):
         """Daily and weekly checks also run while Hammer stays open."""
@@ -159,6 +179,68 @@ class Account:
                 0, lambda: self.authenticate(restore=True) if not self.job and not self.closing else None
             )
 
+    def cancel_sso(self):
+        if self.socket:
+            sock = self.socket
+            self.socket = None
+            sock.abort()
+            sock.deleteLater()
+            self.auth_state = "Logged out"
+
+    def start_sso(self, remember):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", SSO_APP):
+            return self.web(KEYS)
+        try:
+            from PySide6.QtNetwork import QSslSocket
+            from PySide6.QtWebSockets import QWebSocket
+        except ImportError:
+            return self.session_error("Browser login is unavailable. Use a personal API key.")
+        if not QSslSocket.supportsSsl():
+            return self.session_error("Browser login requires TLS support. Use a personal API key.")
+        self.cancel_sso()
+        self.login_error = ""
+        self.auth_state = "Awaiting login"
+        sock = QWebSocket(parent=self)
+        self.socket = sock
+        request_id = str(uuid.uuid4())
+        timer = QTimer(sock)
+        timer.setSingleShot(True)
+
+        def stop():
+            if self.socket is sock:
+                self.cancel_sso()
+                self.session_error("The Nexus sign-in request ended. Retry or use your personal key.")
+
+        def receive(raw):
+            if self.socket is not sock:
+                return
+            try:
+                result = json.loads(raw)
+                if not result.get("success"):
+                    return stop()
+                data = result["data"]
+                if isinstance(data.get("api_key"), str) and data["api_key"].strip():
+                    self.cancel_sso()
+                    self.authenticate(data["api_key"], remember)
+                elif data.get("connection_token"):
+                    self.web(
+                        "https://www.nexusmods.com/sso?"
+                        + urlencode({"id": request_id, "application": SSO_APP})
+                    )
+            except (ValueError, TypeError, KeyError, AttributeError):
+                stop()
+
+        timer.timeout.connect(stop)
+        timer.start(120000)
+        sock.connected.connect(
+            lambda: sock.sendTextMessage(json.dumps({"id": request_id, "token": None, "protocol": 2}))
+        )
+        sock.textMessageReceived.connect(receive)
+        sock.disconnected.connect(stop)
+        sock.errorOccurred.connect(lambda _: stop())
+        sock.open(QUrl("wss://sso.nexusmods.com"))
+        self.redraw()
+
     def nexus_controls(self):
         self.section("Account")
         if self.pending_action:
@@ -184,6 +266,13 @@ class Account:
             self.panel(
                 "Verifying your Nexus account", "Waiting for Nexus Mods to confirm the login.", [], "refresh"
             )
+        elif self.socket:
+            self.panel(
+                "Finish signing in on Nexus Mods",
+                "After you approve access, Hammer will verify your account.",
+                [btn("Cancel", lambda: (self.cancel_sso(), self.redraw()))],
+                "login",
+            )
         else:
             frame = QWidget()
             frame.setObjectName("panel")
@@ -198,6 +287,18 @@ class Account:
             remember = QCheckBox("Remember me in the system keyring")
             remember.setEnabled(bool(shutil.which("secret-tool")))
             remember.setChecked(remember.isEnabled() and self.lib.config.get("remember_key", False))
+            if re.fullmatch(r"[A-Za-z0-9_-]+", SSO_APP):
+                form.addLayout(
+                    row(
+                        btn(
+                            "Log in with Nexus Mods",
+                            lambda: self.start_sso(remember.isChecked()),
+                            "login",
+                            "primary",
+                        ),
+                        None,
+                    )
+                )
             self.key_hint = label(
                 "Open the login, copy your personal API key and paste it here.",
                 "muted",

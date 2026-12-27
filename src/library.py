@@ -15,7 +15,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.19.0"
+VERSION = "1.19.1"
 HOME = Path.home()
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
@@ -106,15 +106,16 @@ def folder_digest(folder):
     files, folders = [], [("", str(folder))]
     try:
         for inside, path in folders:
-            for entry in os.scandir(path):
-                if not inside and entry.name == ".git":
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    folders.append((inside + entry.name + "/", entry.path))
-                elif entry.is_file(follow_symlinks=False):
-                    files.append((inside + entry.name, entry.path))
-                else:
-                    return None  # A link or something else that is not a plain file.
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    if not inside and entry.name == ".git":
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append((inside + entry.name + "/", entry.path))
+                    elif entry.is_file(follow_symlinks=False):
+                        files.append((inside + entry.name, entry.path))
+                    else:
+                        return None  # A link or something else that is not a plain file.
         # Folder by folder, as paths sort. Saved digests depend on this order.
         for relative, path in sorted(files, key=lambda f: f[0].split("/")):
             digest.update(os.fsencode(relative) + b"\0")

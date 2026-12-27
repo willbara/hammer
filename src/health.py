@@ -781,17 +781,19 @@ class Health:
         self.panel("Mod overlap", text, actions, "layers")
 
     def overlaps(self):
-        key = tuple(
-            sorted(
-                (n, self.lib.folders[n].stat().st_mtime_ns) for n in self.lib.enabled if n in self.lib.folders
-            )
-        )
+        # A delayed game-exit refresh can run after a mod was removed on disk.
+        folders, times = {}, []
+        for n in self.lib.order:
+            if n not in self.lib.enabled or n not in self.lib.folders:
+                continue
+            folder = self.lib.folders[n]
+            try:
+                times.append((n, folder.stat().st_mtime_ns))
+            except OSError:
+                continue
+            folders[n] = folder
+        key = tuple(times)
         if self.overlap_cache[0] != key:
-            folders = {
-                n: self.lib.folders[n]
-                for n in self.lib.order
-                if n in self.lib.enabled and n in self.lib.folders
-            }
             self.overlap_cache = (key, overlap.overlaps(folders))
         return self.overlap_cache[1]
 

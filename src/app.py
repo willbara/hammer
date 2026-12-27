@@ -256,6 +256,7 @@ class Hammer(
             return event.ignore()
         if self.downloading and not self.confirm("Quit Hammer", "Cancel the active download and quit?"):
             return event.ignore()
+        self.cancel_sso()
         self.thumbs.pool.clear()
         if "--self-test" not in sys.argv:
             self.lib.config["maximized"] = self.isMaximized()
@@ -1405,6 +1406,7 @@ class Hammer(
         if dlg.exec():
             if fields["url"].text().strip() != info.get("url", ""):
                 self.lib.meta.setdefault(n, {}).pop("nexus_picture_url", None)
+                self.lib.meta[n].pop("file_id", None)
                 self.lib.latest.pop(n, None)
                 dump(self.lib.root / "updates.json", self.lib.latest)
             edits = []
@@ -1631,8 +1633,8 @@ class Hammer(
             new = [n for n in plan.mods if n not in self.lib.folders]
             before = {n: dict(self.lib.meta.get(n, {})) for n in plan.mods}
             saved = plan.install(self.lib, activate=activate)
-            for line in lines:
-                self.log("Mods", line)
+            for message in lines:
+                self.log("Mods", message)
             for n in plan.mods:
                 if record := known.get(n):
                     entry = self.lib.meta.setdefault(n, {})
@@ -1790,6 +1792,15 @@ def main():
             import zipfile
 
             try:
+                from account import SSO_APP
+
+                if SSO_APP:
+                    from PySide6.QtNetwork import QSslSocket
+                    from PySide6.QtWebSockets import QWebSocket
+
+                    if not QSslSocket.supportsSsl():
+                        raise RuntimeError("Browser login TLS support is missing")
+                    print(QWebSocket.__name__, "backend", QSslSocket.activeBackend(), flush=True)
                 env = desktop.host_env()
                 if opener := shutil.which("kde-open", path=env.get("PATH")):
                     probe = subprocess.run(
