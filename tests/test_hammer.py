@@ -5554,3 +5554,15 @@ class Fixture(unittest.TestCase):
         text = check(several)
         self.assertNotIn("Up to date", text)
         self.assertIn("No updates found   ·   1 could not be compared", text)
+
+    def test_a_first_list_without_results_stops_loading(self):
+        w = self.window()
+        w.go("Browse")
+        self.wait_request(w)
+        with patch("public.search", return_value=(0, [])):
+            w.load_feed("New")
+            self.assertIn("Loading", w.empty_labels[0].text())
+            self.wait_request(w)
+        self.assertEqual(w.pending_feed, "")
+        self.assertEqual(w.empty_labels[0].text(), "Nothing loaded yet")
+        self.assertIn("No results on Nexus", w.status.text())

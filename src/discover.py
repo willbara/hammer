@@ -220,6 +220,7 @@ class Discover:
                     "updated": i.get("updatedAt"),
                 }
             if not remote:
+                self.show_loading("")
                 return self.hint(f"No results on Nexus for “{text}”" if text else "No results on Nexus")
             if not more:
                 self.browse_offset = 0
