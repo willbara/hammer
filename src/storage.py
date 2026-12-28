@@ -19,6 +19,7 @@ from zlib import crc32
 from desktop import host_env
 from library import (
     GLOBAL,
+    NEXUS,
     ORDER,
     PLUGIN_PATHS,
     SNAPSHOT_PATHS,
@@ -666,7 +667,11 @@ class Plan:
                     if item.get("version") and digest:
                         item["version_digest"] = digest
                     mid, fid = self.sources.get(n, (0, 0))
-                    if fid and mid and mid == nxid(lib.info(n).get("url")):
+                    if fid and mid:
+                        # These files were downloaded from that page, whatever the mod was linked to since.
+                        if mid != nxid(lib.info(n).get("url")):
+                            item["url"] = NEXUS + str(mid)
+                            item.pop("nexus_picture_url", None)
                         item["file_id"] = fid
             dump(lib.root / "metadata.json", lib.meta)
             return saved

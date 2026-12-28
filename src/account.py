@@ -143,9 +143,7 @@ class Account:
         else:
             # Retry transient failures at the next half-hour tick without polling healthy pages again.
             retry = [
-                n
-                for n in dict.fromkeys([*CORE, *self.lib.folders])
-                if self.lib.latest.get(n, {}).get("retry")
+                n for n in dict.fromkeys([*CORE, *self.lib.folders]) if self.lib.on_nexus(n).get("retry")
             ]
             if retry:
                 self.check_updates(retry, automatic=True)

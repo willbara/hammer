@@ -1084,7 +1084,7 @@ class Fixture(unittest.TestCase):
             self.assertEqual(
                 [c.args[1] for c in api.call_args_list], [GAME + "19/files.json", GAME + "19.json"]
             )
-        self.assertEqual(w.lib.latest["base"], {"ambiguous": True, "version": "2.0"})
+        self.assertEqual(w.lib.latest["base"], {"ambiguous": True, "version": "2.0", "page": 19})
         self.assertFalse(w.lib.update("base"))
         self.assertNotIn("dmf", w.lib.latest)
 
@@ -1408,7 +1408,7 @@ class Fixture(unittest.TestCase):
             w.check_updates(["First"])
             self.wait_request(w)
         self.assertFalse(w.lib.update("First"))
-        self.assertEqual(w.lib.latest["First"], {"failed": True})
+        self.assertEqual(w.lib.latest["First"], {"failed": True, "page": 123})
 
     def test_update_survives_thumbnail_error(self):
         w = self.window()
@@ -5194,3 +5194,33 @@ class Fixture(unittest.TestCase):
             go_on.set()
             self.wait_request(w)
         self.assertEqual((w.page, w.remote), ("Installed", {}))
+
+    def test_an_update_belongs_to_the_page_it_was_found_on(self):
+        w = self.window()
+        w.api_key = "demo"
+        files = {"files": [{"category_id": 1, "file_id": 455, "version": "3.0"}]}
+        with patch("online.api", return_value=files):
+            w.check_updates(["First"])
+            self.wait_request(w)
+        self.assertTrue(w.lib.update("First"))
+        self.assertEqual(w.update_item("First")[:3], ("First", 123, 455))
+        w.lib.meta["First"]["url"] = NEXUS + "456"
+        self.assertFalse(w.lib.update("First"))
+        self.assertEqual(w.lib.on_nexus("First"), {})
+        w.go("Updates")
+        w.details("First")
+        w.lib.meta["First"]["url"] = NEXUS + "123"
+        self.assertTrue(w.lib.update("First"))
+        # Results from before 1.19.2 do not name their page.
+        del w.lib.latest["First"]["page"]
+        self.assertTrue(w.lib.update("First"))
+
+    def test_restored_files_keep_the_page_they_came_from(self):
+        self.l.meta["First"].update(url=NEXUS + "55", file_id=5)
+        saved = storage.pack(self.l, self.root / "saved.zip")
+        self.l.meta["First"].update(url=NEXUS + "77", file_id=7, notes="mine")
+        self.l.meta["Third"] = {"url": NEXUS + "88"}
+        storage.restore(self.l, saved)
+        first = Library(self.cfg).meta["First"]
+        self.assertEqual((first["url"], first["file_id"], first["notes"]), (NEXUS + "55", 5, "mine"))
+        self.assertEqual(self.l.meta["Third"]["url"], NEXUS + "88", "no file is known, so the link stays")

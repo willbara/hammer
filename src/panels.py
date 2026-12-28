@@ -632,7 +632,7 @@ class Panels:
                     )
                 )
             if info.get("url"):
-                update = installed and lib.update(n) and lib.latest[n].get("file_id")
+                update = installed and lib.update(n) and lib.on_nexus(n).get("file_id")
                 footer.addLayout(
                     row(
                         btn("Nexus", lambda: self.web(info["url"]), "link"),
@@ -647,7 +647,7 @@ class Panels:
                 if update:
                     footer.addWidget(
                         btn(
-                            "Update to " + lib.latest[n]["version"],
+                            "Update to " + lib.on_nexus(n)["version"],
                             lambda: self.batch([self.update_item(n)]),
                             "updates",
                             "primary",

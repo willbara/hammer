@@ -492,9 +492,14 @@ class Library:
             return local_version
         return version_text(self.versions.get(n, {}).get("version"))
 
+    def on_nexus(self, n):
+        """What the last update check found for a mod, unless it was linked to another page then."""
+        item = self.latest.get(n, {})
+        return item if item.get("page") in (None, nxid(self.info(n).get("url"))) else {}
+
     def archive_version(self, name, archive):
         """Match a manually selected archive to a previously checked Nexus file."""
-        item = self.latest.get(name, {})
+        item = self.on_nexus(name)
         if not item.get("file_id") or item.get("file_name") != archive.name:
             return None
         if not item.get("size_in_bytes") or archive.stat().st_size != item["size_in_bytes"]:
@@ -546,12 +551,12 @@ class Library:
         if record.get("pinned"):
             return "Pinned"
         skipped = record.get("skipped")
-        return "Skipped" if skipped and skipped == self.latest.get(n, {}).get("version") else ""
+        return "Skipped" if skipped and skipped == self.on_nexus(n).get("version") else ""
 
     def newer(self, n):
         if n in CORE and not self.core_installed(n):
             return False
-        item = self.latest.get(n, {})
+        item = self.on_nexus(n)
         v = self.version(n)
         if (
             not item.get("version")

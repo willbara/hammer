@@ -627,6 +627,7 @@ class Online(Account):
                 if nxid(self.lib.info(n).get("url")) != nxid(mods[n]["url"]):
                     del results[n]
                     continue
+                f["page"] = nxid(mods[n]["url"])
                 if url := f.pop("picture", None):
                     self.lib.meta.setdefault(n, {})["nexus_picture_url"] = url
             dump(self.lib.root / "metadata.json", self.lib.meta)
@@ -679,7 +680,7 @@ class Online(Account):
         self.work(run, done, quiet if automatic else None)
 
     def update_item(self, n):
-        latest = self.lib.latest[n]
+        latest = self.lib.on_nexus(n)
         return n, nxid(self.lib.info(n)["url"]), latest["file_id"], {}, latest
 
     def set_ignored(self, n, text, **values):
@@ -696,7 +697,7 @@ class Online(Account):
     def ignore_actions(self, n):
         """Menu entries that decide whether updates for one mod are offered."""
         lib, title = self.lib, self.lib.title(n)
-        version = lib.latest.get(n, {}).get("version", "")
+        version = lib.on_nexus(n).get("version", "")
         state = lib.ignored(n)
         if state == "Pinned":
             return [
@@ -773,7 +774,7 @@ class Online(Account):
         name, mid = CORE[n]
         installed = lib.core_installed(n)
         current = lib.version(n) if installed else ""
-        f = lib.latest.get(n, {})
+        f = lib.on_nexus(n)
         version = f.get("version")
         status = (
             self.version_status(current, f) if installed else "Not installed. Mods can't load without it."
@@ -844,7 +845,7 @@ class Online(Account):
         self.section("Core components")
         for n in CORE:
             self.core_panel(n, choices)
-        updates = [n for n in linked if lib.update(n) and lib.latest[n].get("file_id")]
+        updates = [n for n in linked if lib.update(n) and lib.on_nexus(n).get("file_id")]
 
         def install():
             if not any(w.isChecked() for w in choices.values()):
@@ -869,7 +870,7 @@ class Online(Account):
                 choices[n] = w
                 self.panel(
                     lib.title(n),
-                    lib.version(n) + "   →   " + lib.latest[n]["version"],
+                    lib.version(n) + "   →   " + lib.on_nexus(n)["version"],
                     [
                         w,
                         btn("Changes", lambda n=n: self.changelog(n)),
@@ -896,7 +897,7 @@ class Online(Account):
             for n in ignored:
                 current = lib.version(n) or "Unknown"
                 if lib.newer(n):
-                    status = f"{current}   →   {lib.latest[n]['version']}"
+                    status = f"{current}   →   {lib.on_nexus(n)['version']}"
                 else:
                     status = "Version " + current
                 self.panel(
@@ -916,7 +917,7 @@ class Online(Account):
         rest = [n for n in linked if n not in updates and n not in ignored]
 
         def up_to_date(n):
-            f = lib.latest.get(n, {})
+            f = lib.on_nexus(n)
             return not f.get("failed") and f.get("version") and lib.version(n) == f.get("version")
 
         fine = [n for n in rest if up_to_date(n)]
@@ -938,7 +939,7 @@ class Online(Account):
                 "check",
             )
         for n in shown:
-            f = lib.latest.get(n, {})
+            f = lib.on_nexus(n)
             current = lib.version(n)
             listed = "" if f.get("failed") else f.get("version") or ""
             status = self.version_status(current, f)
