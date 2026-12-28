@@ -5611,3 +5611,25 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "review_install", return_value=True):
             w.install([archive])
         self.assertEqual(w.status.text(), "Installed Fps Tool, 1 game file")
+
+    def test_notifications_without_actions(self):
+        """notify-send before libnotify 0.8 refuses --action, and used to show nothing at all."""
+        tool = self.root / "bin/notify-send"
+        tool.parent.mkdir()
+        tool.write_text(
+            f'#!/bin/sh\ncase "$*" in *--action*) exit 1;; esac\nprintf "%s\\n" "$@" >> "{self.root}/sent"\n'
+        )
+        tool.chmod(0o755)
+        w = self.window()
+        with (
+            patch.dict(os.environ, {"PATH": f"{tool.parent}:{os.environ['PATH']}"}),
+            patch("health.QApplication.platformName", return_value="wayland"),
+            patch.object(w, "isActiveWindow", return_value=False),
+        ):
+            w.alert("notify_game", "Title", "Body")
+            for _ in range(60):
+                QTest.qWait(20)
+                if not w.notices:
+                    break
+        self.assertEqual((self.root / "sent").read_text().splitlines()[-3:], ["--", "Title", "Body"])
+        self.assertEqual((self.root / "sent").read_text().count("--app-name"), 1)

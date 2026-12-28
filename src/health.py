@@ -212,13 +212,18 @@ class Health:
             or not shutil.which("notify-send")
         ):
             return
+        self.send_notice(["--action=default=Open", "--", title, text])
+
+    def send_notice(self, arguments):
         process = QProcess(self)
         env = QProcessEnvironment()
         for key, value in desktop.host_env().items():
             env.insert(key, value)
         process.setProcessEnvironment(env)
 
-        def finished(*_):
+        def finished(code, _):
+            if code and arguments[0] != "--":  # Older versions of notify-send know no actions.
+                self.send_notice(arguments[1:])
             if bytes(process.readAllStandardOutput()).strip() == b"default":
                 self.receive_link("")
             self.notices.discard(process)
@@ -229,14 +234,7 @@ class Health:
         self.notices.add(process)
         process.start(
             "notify-send",
-            [
-                "--app-name=Hammer",
-                f"--icon={d.ASSETS / 'hammer.svg'}",
-                "--action=default=Open",
-                "--",
-                title,
-                text,
-            ],
+            ["--app-name=Hammer", f"--icon={d.ASSETS / 'hammer.svg'}", *arguments],
         )
 
     def end_notices(self):
