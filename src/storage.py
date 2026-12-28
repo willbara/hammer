@@ -357,32 +357,40 @@ def pack(lib, dest, extras=(), settings=False, mod_settings=False):
         total = count = 0
         with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=2, strict_timestamps=False) as z:
 
-            def add(path, key):
+            def note(size=0):
+                """Count everything that goes in, as unpacking does too."""
                 nonlocal total, count
-                total += path.stat().st_size
+                total += size
                 count += 1
                 if count >= MAX_FILES or total > MAX_BYTES:
                     raise TooLarge(
                         f"Your mods are too large to back up. The limit is {MAX_BYTES // 1024**3} GiB "
                         f"or {MAX_FILES:,} files."
                     )
+
+            def add(path, key):
+                note(path.stat().st_size)
                 z.write(path, portable(key))
+
+            def write(key, data):
+                data = data if isinstance(data, bytes) else data.encode()
+                note(len(data))
+                z.writestr(key, data)
 
             for n in [*lib.folders, *extras]:
                 for path in walk(lib.mods / n):
                     add(path, path.relative_to(lib.game))
             for n in extras:
+                note()
                 z.mkdir(portable(f"mods/{n}"))  # Also when it is empty.
             for rel in SNAPSHOT_PATHS:
                 p = lib.game / rel
                 if p.is_file():
                     safe_parent(lib, p)
                     add(p, rel)
-            z.writestr(
-                "mods/" + ORDER, lib.raw if lib.raw is not None else lib.render(lib.order, lib.enabled)
-            )
-            z.writestr("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.folders}))
-            z.writestr(
+            write("mods/" + ORDER, lib.raw if lib.raw is not None else lib.render(lib.order, lib.enabled))
+            write("hammer-versions.json", json.dumps({n: lib.version(n) for n in lib.folders}))
+            write(
                 SOURCES,
                 json.dumps(
                     {
@@ -396,7 +404,7 @@ def pack(lib, dest, extras=(), settings=False, mod_settings=False):
             if mod_settings and lib.settings.is_file():
                 block = mod_settings_block(lib.settings.read_bytes().decode("utf-8-sig", "replace"))
                 if block:
-                    z.writestr(MOD_SETTINGS, block)
+                    write(MOD_SETTINGS, block)
         temp.replace(dest)
     return dest
 

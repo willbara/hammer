@@ -6010,3 +6010,27 @@ class Fixture(unittest.TestCase):
         storage.restore(self.l, saved)
         self.assertTrue((self.mods / "Hollow").is_dir())
         self.assertEqual(self.l.order, ["First", "Second", "Third"])
+
+    def test_the_limits_count_everything_in_a_backup(self):
+        (self.mods / "Hollow").mkdir()
+        self.l.scan()
+
+        def entries(path):
+            with zipfile.ZipFile(path) as z:
+                return len(z.infolist()), sum(e.file_size for e in z.infolist())
+
+        full = storage.pack(self.l, self.root / "full.zip", ["Hollow"])
+        count, size = entries(full)
+        for limit, most in (("MAX_FILES", count), ("MAX_BYTES", size - 1)):
+            with (
+                self.subTest(limit),
+                patch("storage." + limit, most),
+                self.assertRaises(storage.TooLarge),
+            ):
+                storage.pack(self.l, self.root / "over.zip", ["Hollow"])
+            self.assertFalse((self.root / "over.zip").exists())
+        for limit, most in (("MAX_FILES", count + 1), ("MAX_BYTES", size)):
+            with self.subTest(limit), patch("storage." + limit, most):
+                storage.extract(
+                    storage.pack(self.l, self.root / f"{limit}.zip", ["Hollow"]), self.root / limit
+                )
