@@ -234,7 +234,7 @@ class Health:
         self.notices.add(process)
         process.start(
             "notify-send",
-            ["--app-name=Hammer", f"--icon={d.ASSETS / 'hammer.svg'}", *arguments],
+            ["--app-name=Hammer", f"--icon={self.icon_path}", *arguments],
         )
 
     def end_notices(self):

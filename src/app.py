@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QSize, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QIcon, QKeySequence
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -103,7 +103,6 @@ class Hammer(
     def __init__(self, root=ROOT):
         super().__init__()
         self.setWindowTitle("Hammer")
-        self.setWindowIcon(QIcon(str(d.ASSETS / "hammer.svg")))
         self.setAcceptDrops(True)
         # A small screen, or a larger scale on it, can be smaller than that. The title bar needs room as well.
         screen = self.screen().availableSize()
@@ -405,7 +404,7 @@ class Hammer(
             self.rail.addWidget(toggle)
             self.rail.addWidget(find)
         else:
-            logo = label("")
+            logo = label("", "hammerLogo")
             logo.setPixmap(self.windowIcon().pixmap(30))
             logo.setContentsMargins(7, 0, 2, 0)
             self.rail.addLayout(row(logo, label("Hammer", "brand"), None, find, toggle, space=4))
@@ -594,6 +593,7 @@ class Hammer(
         if getattr(self, "last_theme", None) != (accent, lib.pref("black")):
             self.last_theme = accent, lib.pref("black")
             d.theme(*self.last_theme)
+            self.update_icon()
         base = QWidget()
         base.setObjectName("base")
         self.page_layout.addWidget(base)

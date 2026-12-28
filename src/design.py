@@ -80,9 +80,13 @@ def icon(key, color="#d6d4d3"):
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
         f'stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">{ICONS[key].replace("currentColor", color)}</svg>'
     )
+    return svg_icon(svg, ICON_SIZES)
+
+
+def svg_icon(svg, sizes):
     renderer = QSvgRenderer(svg.encode())
     result = QIcon()
-    for size in ICON_SIZES:
+    for size in sizes:
         pm = QPixmap(size, size)
         pm.fill(Qt.transparent)
         p = QPainter(pm)

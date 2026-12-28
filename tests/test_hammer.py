@@ -297,6 +297,44 @@ class Fixture(unittest.TestCase):
         w.select_all()
         self.assertEqual(w.selection, {"First"})
 
+    def test_hammer_icon_follows_the_accent(self):
+        def check(window, accent):
+            self.app.processEvents()
+            logo = window.sidebar.findChild(QLabel, "hammerLogo")
+            self.assertIn(f'fill="{accent}"', (self.cfg / "hammer.svg").read_text())
+            images = [logo.pixmap(), window.windowIcon().pixmap(64)]
+            if window.tray:
+                images.append(window.tray.icon().pixmap(32))
+            for pixmap in images:
+                image = pixmap.toImage()
+                pixels = [
+                    image.pixelColor(x, y).name()
+                    for x in range(image.width())
+                    for y in range(image.height())
+                    if image.pixelColor(x, y).alpha() == 255
+                ]
+                self.assertGreater(pixels.count(accent), len(pixels) // 4)
+                self.assertGreater(len(set(pixels)), 2)  # The bevel and grip keep their shading.
+
+        w = self.window()
+        check(w, "#ff8138")
+        w.lib.config["tray"] = True
+        with patch("presence.tray_available", return_value=True):
+            w.set_tray()
+        try:
+            self.assertIsNotNone(w.tray)
+            w.change_accent("#65c9a4")
+            check(w, "#65c9a4")
+            w.change_accent("#368BD2")
+            check(w, "#368bd2")
+        finally:
+            w.lib.config["tray"] = False
+            w.set_tray()
+        reopened = self.window()
+        check(reopened, "#368bd2")
+        reopened.replace_prefs({})
+        check(reopened, "#ff8138")
+
     def test_click_toggle(self):
         w = self.window()
         c = w.cards[0]
@@ -2273,7 +2311,9 @@ class Fixture(unittest.TestCase):
                 if not w.notices:
                     break
             opened.assert_called_once_with("")
-        self.assertEqual((self.root / "sent").read_text().splitlines()[-3:], ["--", "-Title", "Body"])
+        arguments = (self.root / "sent").read_text().splitlines()
+        self.assertIn(f"--icon={self.cfg / 'hammer.svg'}", arguments)
+        self.assertEqual(arguments[-3:], ["--", "-Title", "Body"])
 
     def test_waiting_notifications_end_with_hammer(self):
         """Each one used to report an error when the window it belonged to was destroyed."""
@@ -5486,7 +5526,11 @@ class Fixture(unittest.TestCase):
         ):
             w.shortcut()
         self.assertIn(str(desk / "hammer.desktop"), confirm.call_args[0][1])
-        self.assertIn("Name=Hammer", (desk / "hammer.desktop").read_text())
+        shortcut = (desk / "hammer.desktop").read_text()
+        self.assertIn("Name=Hammer", shortcut)
+        self.assertIn(f"Icon={self.cfg / 'hammer.svg'}", shortcut)
+        w.change_accent("#bd94fb")
+        self.assertIn('fill="#bd94fb"', (self.cfg / "hammer.svg").read_text())
 
     def test_a_desktop_that_refuses_the_link_handler(self):
         w = self.window()

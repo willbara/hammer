@@ -1492,7 +1492,7 @@ class Pages:
         ):
             return
         iconpath = self.lib.root / "hammer.svg"
-        atomic(iconpath, (d.ASSETS / "hammer.svg").read_bytes())
+        atomic(iconpath, self.icon_svg)
         cmd = " ".join(
             s if re.fullmatch(r"[A-Za-z0-9_./+-]+", s) else '"' + s.replace('"', r"\"") + '"' for s in command
         )

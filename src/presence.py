@@ -8,7 +8,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from library import VERSION, load
+import design as d
+from library import VERSION, atomic, load, read
 from options import accepts
 
 active_scale = 100
@@ -44,6 +45,22 @@ class Presence:
     quitting = False
     restarting = False
     summon = False  # Bring the window forward when a panel opens.
+
+    def update_icon(self):
+        """Tint the body of the hammer. Its translucent highlights and shadows follow the tint."""
+        asset = d.ASSETS / "hammer.svg"
+        self.icon_svg = asset.read_text("utf-8").replace("#ff8138", d.ACCENT)
+        icon = d.svg_icon(self.icon_svg, (16, 22, 24, 30, 32, 48, 60, 64, 96, 128, 256))
+        self.setWindowIcon(icon)
+        if self.tray:
+            self.tray.setIcon(icon)
+        # Launchers and notify-send need a file that survives the AppImage unmounting.
+        self.icon_path = self.lib.root / "hammer.svg"
+        try:
+            if read(self.icon_path) != self.icon_svg:
+                atomic(self.icon_path, self.icon_svg)
+        except OSError:
+            self.icon_path = asset
 
     def begin(self, links=False):
         """Show the window in the way the person chose."""
