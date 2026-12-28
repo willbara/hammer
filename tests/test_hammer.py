@@ -5536,3 +5536,21 @@ class Fixture(unittest.TestCase):
             w.go(page)
             self.app.processEvents()
             self.assertLessEqual(w.content.width(), w.area.viewport().width(), page)
+
+    def test_a_check_that_could_not_compare_is_not_up_to_date(self):
+        w = self.window()
+        w.api_key = "demo"
+        w.lib.meta["First"]["version"] = "1.0"
+
+        def check(files):
+            with patch("online.api", return_value={"files": files, "picture_url": None}):
+                w.check_updates(["First"])
+                self.wait_request(w)
+            return w.status.text()
+
+        main = {"category_name": "MAIN", "name": "First", "uploaded_timestamp": 5}
+        self.assertIn("Up to date", check([{**main, "file_id": 1, "version": "1.0"}]))
+        several = [{**main, "name": f"Part {i}", "file_id": i, "version": "2"} for i in (1, 2)]
+        text = check(several)
+        self.assertNotIn("Up to date", text)
+        self.assertIn("No updates found   ·   1 could not be compared", text)

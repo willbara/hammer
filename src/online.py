@@ -646,6 +646,13 @@ class Online(Account):
                 self.go("Updates")
             waiting = [self.lib.title(n) for n in self.lib.folders if self.lib.update(n)]
             updates = len(waiting)
+            # Without a version on both sides there is nothing to compare. The rows say what is missing.
+            unknown = sum(
+                not v or (f.get("version") != v and bool(f.get("ambiguous") or not f.get("version")))
+                for n, f in results.items()
+                if n in self.lib.folders and not f.get("failed")
+                for v in [self.lib.version(n)]
+            )
             if automatic and updates:
                 self.alert(
                     "notify_updates",
@@ -663,7 +670,10 @@ class Online(Account):
                             if updates
                             else ""
                             if errors
+                            else "No updates found"
+                            if unknown
                             else "Up to date",
+                            f"{unknown} could not be compared" if unknown else "",
                             f"{len(errors)} failed" if errors else "",
                         ],
                     )
