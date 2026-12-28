@@ -461,7 +461,8 @@ class CrashPage:
             l.addWidget(label("What to try", "head"))
             for step in dict.fromkeys(verdict.steps):
                 l.addLayout(self.step_row(step))
-        copy = btn("Copy report", lambda: self.copy_report(crash, copy), "copy")
+        tip = "Read it through before you post it"
+        copy = btn("Copy report", lambda: self.copy_report(crash, copy), "copy", tip=tip)
         extra = row(copy, btn("Open log", lambda: self.open_path(crash.log), "link"), None)
         l.addLayout(extra)
         parts = [(c.title, c.text) for c in verdict.clues if c.title == evidence.LAST_MESSAGES]
@@ -523,7 +524,9 @@ class CrashPage:
         n = self.suspect(crash)
         QApplication.clipboard().setText(self.report_text(crash))
         self.web(NEXUS + f"{nxid(self.lib.info(n).get('url'))}?tab=bugs")
-        self.hint(f"Copied the report. Paste it on the bug page of {self.lib.title(n)}.")
+        self.hint(
+            f"Copied the report. Read it through, then paste it on the bug page of {self.lib.title(n)}."
+        )
 
     def copy_report(self, crash, button):
         QApplication.clipboard().setText(self.report_text(crash))
