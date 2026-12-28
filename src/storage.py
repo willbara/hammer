@@ -637,15 +637,16 @@ class Plan:
             if restore is not None:
                 raw = restore
             else:
-                new = [
-                    n
+                new = {
+                    n: p
                     for n, p in self.mods.items()
                     if n not in lib.order and n not in SYSTEM and (p / (n + ".mod")).is_file()
-                ]
+                }
                 enabled = lib.enabled - remove
                 if activate:
                     enabled.update(new)
-                raw = lib.render([n for n in lib.order if n not in remove] + new, enabled).encode()
+                raw = lib.render(lib.with_new([n for n in lib.order if n not in remove], new), enabled)
+                raw = raw.encode()
             mapping[lib.orderfile] = raw
             with transaction(lib, mapping):
                 if lib.orderfile.read_bytes() != raw:

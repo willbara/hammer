@@ -5489,3 +5489,25 @@ class Fixture(unittest.TestCase):
             w.change_patch(False)  # Nothing is in the way of a vanilla launch now.
             press("Enable")
         self.assertTrue(all(p.exists() for p in plugins))
+
+    def test_a_requirement_installed_later_loads_first(self):
+        (self.mods / "Third/Third.mod").write_text('return {\n require = {\n  "Needed",\n },\n}\n')
+        self.l.scan()
+        plan = storage.Plan()
+        plan.add(self.archive({"Needed/Needed.mod": "return {}", "Other/Other.mod": "return {}"}))
+        plan.install(self.l, activate=True)
+        self.assertEqual(self.l.order, ["First", "Second", "Needed", "Third", "Other"])
+        self.assertEqual([i for i in self.l.issues() if i.kind == "Priority" and i.target == "Needed"], [])
+        self.assertTrue(self.order.read_bytes().startswith(b"-- my order\r\nFirst\r\n"))
+        plan = storage.Plan()
+        plan.add(
+            self.archive(
+                {
+                    "Able/Able.mod": 'return {\n require = {\n  "Zeal",\n },\n}\n',
+                    "Zeal/Zeal.mod": 'return {\n load_before = {\n  "Second",\n },\n}\n',
+                }
+            )
+        )
+        plan.install(self.l, activate=True)
+        self.assertEqual(self.l.order, ["First", "Zeal", "Second", "Needed", "Third", "Other", "Able"])
+        self.assertEqual([i for i in self.l.issues() if i.kind == "Priority" and i.target == "Zeal"], [])

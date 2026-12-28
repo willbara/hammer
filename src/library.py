@@ -854,6 +854,24 @@ class Library:
             for n in pair["after"]:
                 yield pair["before"], n, None
 
+    def with_new(self, order, new):
+        """The order with new mods in it: before the first mod that has to load after them, or at the end.
+        new has the folder each one comes from."""
+        from manifest import parse
+
+        order = list(order)
+        pairs = [(a, b) for a, b, _ in self.edges()]
+        for n, folder in new.items():
+            rules = parse(read(folder / (n + ".mod"))) or {}
+            pairs += [(a, n) for a in (*rules.get("require", []), *rules.get("load_after", []))]
+            pairs += [(n, b) for b in rules.get("load_before", [])]
+        later = {}
+        for a, b in pairs:
+            later.setdefault(a, set()).add(b)
+        for n in new:
+            order.insert(next((i for i, x in enumerate(order) if x in later.get(n, ())), len(order)), n)
+        return order
+
     def sorted_order(self):
         """Mods in the sort order file first, in its order, then the rest as they are. Rules and .mod
         files then move a mod only as far as they require."""
