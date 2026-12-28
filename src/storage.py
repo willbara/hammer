@@ -211,6 +211,13 @@ def contents(src):
     }
 
 
+def broken_in(src):
+    """Folders in a snapshot without a .mod file of their own name. Removing one from Issues saves it."""
+    with zipfile.ZipFile(src) as z:
+        parts = [s.split("/") for s in z.namelist()]
+    return {p[1] for p in parts if len(p) > 2 and p[0] == "mods" and valid(p[1])} - contents(src).keys()
+
+
 def different_files(lib, src, mods):
     """Compare local files with the ZIP directory, including edits without a version change."""
     with zipfile.ZipFile(src) as z:
@@ -268,16 +275,19 @@ def enabled_in(src):
 
 
 def take(src, name, root):
-    """Unpack one mod from a snapshot and return its folder."""
+    """Unpack one folder from a snapshot and return where it is."""
     with zipfile.ZipFile(src) as z:
         for item in z.infolist():
-            if item.filename.startswith(f"mods/{name}/") and not item.is_dir():
+            if item.filename.startswith(f"mods/{name}/"):
                 path = destination(root, item.filename)
+                if item.is_dir():
+                    path.mkdir(parents=True, exist_ok=True)
+                    continue
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(item) as data, path.open("xb") as out:
                     shutil.copyfileobj(data, out)
     folder = root / "mods" / name
-    if not (folder / (name + ".mod")).is_file():
+    if not folder.is_dir():
         raise ValueError(f"{Path(src).name} does not contain {name}")
     return folder
 
@@ -314,6 +324,8 @@ def pack(lib, dest, extras=(), settings=False, mod_settings=False):
             for n in [*lib.folders, *extras]:
                 for path in walk(lib.mods / n):
                     add(path, path.relative_to(lib.game))
+            for n in extras:
+                z.mkdir(portable(f"mods/{n}"))  # Also when it is empty.
             for rel in SNAPSHOT_PATHS:
                 p = lib.game / rel
                 if p.is_file():
@@ -588,7 +600,11 @@ class Plan:
             if restore is not None:
                 raw = restore
             else:
-                new = [n for n in self.mods if n not in lib.order and n not in SYSTEM]
+                new = [
+                    n
+                    for n, p in self.mods.items()
+                    if n not in lib.order and n not in SYSTEM and (p / (n + ".mod")).is_file()
+                ]
                 enabled = lib.enabled - remove
                 if activate:
                     enabled.update(new)
@@ -634,10 +650,12 @@ def restore(lib, src, only=None):
             order = candidates[0]
             root = order.parent.parent
         plan = Plan()
+        # Hammer's own backups can hold folders without a matching .mod file, or no mods at all yet.
+        own = Path(src).parent == lib.root / "backups"
         for path in order.parent.iterdir():
-            if path.is_dir() and valid(path.name) and (path / (path.name + ".mod")).is_file():
+            if path.is_dir() and valid(path.name) and (own or (path / (path.name + ".mod")).is_file()):
                 plan.mods[path.name] = path
-        if not plan.mods:
+        if not plan.mods and not own:
             raise ValueError("This archive contains no restorable mod folders.")
         versions = json.loads(read(root / "hammer-versions.json", "{}"))
         plan.sources = sources(read(root / SOURCES, "{}"))
@@ -647,14 +665,15 @@ def restore(lib, src, only=None):
             if only not in plan.mods:
                 raise ValueError("This backup does not contain " + only)
             plan.mods = {only: plan.mods[only]}
-            plan.install(lib, reason="Restore mod", versions=versions)
+            plan.install(lib, plan.mods.keys() & lib.broken.keys(), reason="Restore mod", versions=versions)
         else:
             for rel in SNAPSHOT_PATHS:
                 if (root / rel).is_file():
                     plan.files[rel] = root / rel
             if any(n.lower() in SYSTEM and n not in SYSTEM for n in plan.mods):
                 raise ValueError("Invalid core folder")
-            plan.install(lib, set(lib.order) - set(plan.mods), order.read_bytes(), "Restore", versions)
+            remove = (set(lib.order) - set(plan.mods)) | (plan.mods.keys() & lib.broken.keys())
+            plan.install(lib, remove, order.read_bytes(), "Restore", versions)
 
 
 def patch(lib, enable):

@@ -4922,3 +4922,56 @@ class Fixture(unittest.TestCase):
         self.assertEqual(confirm.call_args[0][1], "Replace bad and reinstall as Fresh?")
         self.assertIn("Fresh", w.lib.folders)
         self.assertEqual(self.snapshots(), [])
+
+    def test_a_removed_broken_folder_comes_back(self):
+        w = self.window()
+        (self.mods / "bad").mkdir()
+        (self.mods / "bad/Wrong.mod").write_text("return {}")
+        (self.mods / "hollow").mkdir()
+        w.reload()
+        before = self.order.read_bytes()
+        with patch.object(w, "confirm", return_value=True):
+            w.remove(["bad", "hollow"])
+        self.assertFalse((self.mods / "bad").exists() or (self.mods / "hollow").exists())
+        backup = next((self.cfg / "backups").glob("*.zip"))
+        self.assertEqual(storage.broken_in(backup), {"bad", "hollow"})
+        w.status.action.click()
+        self.assertTrue((self.mods / "bad/Wrong.mod").is_file() and (self.mods / "hollow").is_dir())
+        self.assertEqual(self.order.read_bytes(), before)
+        self.assertEqual(w.lib.broken, {"bad": "Wrong", "hollow": ""})
+        # The Backups page offers the same folders, also while a broken one is in the way.
+        (self.mods / "bad/Wrong.mod").write_text("changed")
+        storage.restore(w.lib, backup)
+        self.assertEqual((self.mods / "bad/Wrong.mod").read_text(), "return {}")
+        shutil.rmtree(self.mods / "bad")
+        w.reload()
+        storage.restore(w.lib, backup, "bad")
+        self.assertEqual((self.mods / "bad/Wrong.mod").read_text(), "return {}")
+        self.assertNotIn("bad", w.lib.order + self.order.read_text().splitlines())
+        names = []
+
+        def look(sheet):
+            items = sheet.inner.findChild(QListWidget)
+            names.extend(items.item(i).text() for i in range(items.count()))
+            return 0
+
+        with patch("panels.Sheet.exec", look):
+            w.snapshot_mods(backup)
+        self.assertIn("bad", names)
+
+    def test_a_backup_without_mods_restores_an_empty_setup(self):
+        w = self.window()
+        for n in ("First", "Second", "Third"):
+            shutil.rmtree(self.mods / n)
+        self.order.write_text("-- nothing yet\n")
+        w.reload()
+        path = storage.backup(w.lib, "Install First")
+        plan = storage.Plan()
+        plan.add(self.archive({"First/First.mod": "return {}"}))
+        plan.install(w.lib)
+        self.assertEqual(w.lib.order, ["First"])
+        with patch.object(w, "decision", return_value=1) as ask:
+            w.restore(path)
+        self.assertIn("holds no mods", ask.call_args[0][1])
+        self.assertEqual((w.lib.order, self.order.read_text()), ([], "-- nothing yet\n"))
+        self.assertTrue((self.mods / "dmf").is_dir())

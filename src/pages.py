@@ -444,7 +444,8 @@ class Pages:
     def snapshot_mods(self, path):
         """The mods in a snapshot beside what is installed now, with a way to restore one."""
         mods = {n: v for n, v in storage.contents(path).items() if n not in CORE}
-        if not mods:
+        broken = storage.broken_in(path)
+        if not mods and not broken:
             raise ValueError("No mods in this backup.")
         on = storage.enabled_in(path)
         dlg, l = self.dialog(storage.snapshot_name(path), 560)
@@ -466,6 +467,10 @@ class Pages:
             elif now != mods[n]:
                 note += f", now {now or 'unknown version'}"
             item.setData(d.Columns.ROLE, note)
+        for n in sorted(broken, key=str.casefold):
+            item = QListWidgetItem(n, items)
+            item.setData(Qt.UserRole, n)
+            item.setData(d.Columns.ROLE, "Folder that needs a repair")
         l.addWidget(items, 1)
         one = btn("Restore this mod", dlg.accept, "backup")
         one.setEnabled(False)
@@ -505,6 +510,8 @@ class Pages:
         choices = [(1, "Continue", "primary")]
         if settings is not None:
             choices = [(1, "Mods only", ""), (2, "Mods and settings", "primary")]
+        own = path.parent == self.lib.root / "backups"
+        empty = own and not only and not (storage.contents(path).keys() - CORE.keys())
         answer = self.decision(
             "Restore backup",
             "Replace "
@@ -512,6 +519,7 @@ class Pages:
             + " from "
             + path.name
             + "? Hammer backs up your current mods first."
+            + (" This one holds no mods, so yours are removed." if empty else "")
             + (" This one also contains your game settings." if settings is not None else ""),
             choices,
         )
