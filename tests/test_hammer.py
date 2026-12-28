@@ -5095,3 +5095,24 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "decision", return_value=1):
             w.restore(path)
         self.assertEqual(w.lib.enabled, {"First", "Third"})
+
+    def test_reset_to_last_sync_includes_mod_settings(self):
+        config = self.root / "user_settings.config"
+        saved = 'mods_settings = {\n\tFirst = {\n\t\ttext = "a"\n\t}\n}\n'
+        config.write_text("fullscreen = true\n" + saved)
+        w = self.window()
+        w.lib.settings = config
+        w.sync_profile()
+        path = w.profile_path("Default")
+        config.write_text("fullscreen = false\n" + saved.replace('"a"', '"b"'))
+        shutil.rmtree(self.mods / "Third")
+        w.reload()
+        w.lib.settings = config
+        with patch.object(w, "confirm", return_value=False):
+            w.reset_profile(path)
+        self.assertNotIn("Third", w.lib.folders)
+        with patch.object(w, "confirm", return_value=True):
+            w.reset_profile(path)
+        self.assertIn("Third", w.lib.folders)
+        self.assertEqual(config.read_text(), "fullscreen = false\n" + saved)
+        self.assertTrue(list((self.cfg / "settings-backups").glob("*.config")))

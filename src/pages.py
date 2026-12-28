@@ -189,7 +189,7 @@ class Pages:
             ("Export ZIP", lambda: self.export_profile(path, active), "save"),
         ]
         if active and path.exists():
-            items.append(("Reset to last sync", lambda: self.restore(path), "backup"))
+            items.append(("Reset to last sync", lambda: self.reset_profile(path), "backup"))
         if not active:
             items.append(("Delete profile", lambda: self.delete_profile(path), "trash"))
         items.append(("Open profiles folder", lambda: self.open_dir(path.parent), "folder"))
@@ -224,6 +224,23 @@ class Pages:
         self.pack_profile(p)
         self.redraw()
         self.notify("Synced profile " + p.stem, "Backups")
+
+    def reset_profile(self, path):
+        """Put the active profile back to its saved copy, mod settings included."""
+        if self.finder_busy() or not self.clean():
+            return
+        if not self.confirm(
+            "Reset to last sync",
+            f"Put {path.stem} back to its saved copy, {self.date_size(path)}? Hammer backs up your mods first.",
+            "Reset",
+        ):
+            return
+        if not self.game_closed():
+            return
+        storage.restore(self.lib, path)
+        self.redraw()
+        self.load_mod_settings(path)
+        self.notify(f"Reset profile {path.stem} to its last sync", "Backups")
 
     def switch(self, path):
         if self.job:
