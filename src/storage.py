@@ -676,11 +676,12 @@ class Plan:
                 base = rel.removesuffix(".disabled")
                 if base in PLUGIN_PATHS:
                     disabled = base + ".disabled"
-                    if base in self.files and disabled in self.files:
+                    both = base in self.files and disabled in self.files
+                    if both and restore is None:
                         raise ValueError("Both enabled and disabled copies of the autopatcher are present.")
-                    if restore is not None:
+                    if restore is not None:  # Exactly as it was, also when that was both.
                         alternate = lib.game / (disabled if rel == base else base)
-                        if alternate.is_file():
+                        if alternate.is_file() and not both:
                             mapping[alternate] = None
                     elif (lib.game / disabled).is_file():
                         rel = disabled

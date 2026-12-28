@@ -5748,3 +5748,17 @@ class Fixture(unittest.TestCase):
                     self.assertEqual(len(left), 3, "the limit counts again after a success")
                 else:
                     self.assertLessEqual(sum(p.stat().st_size for p in left), 1024**2)
+
+    def test_backup_with_both_autopatcher_states_can_be_restored(self):
+        plugin = self.game / "binaries/_dt_mod_autopatch.dll"
+        disabled = plugin.with_name(plugin.name + ".disabled")
+        plugin.write_bytes(b"on")
+        disabled.write_bytes(b"off")
+        saved = storage.backup(self.l, "Update First")
+        disabled.unlink()
+        plugin.write_bytes(b"new")
+        (self.mods / "First/First.mod").write_text("changed")
+        self.l.scan()
+        storage.restore(self.l, saved)
+        self.assertIn('version = "1.0"', (self.mods / "First/First.mod").read_text())
+        self.assertEqual((plugin.read_bytes(), disabled.read_bytes()), (b"on", b"off"))
