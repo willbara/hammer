@@ -451,7 +451,7 @@ def prune(lib):
         total += f.stat().st_size
         if i and ((limit and i >= limit) or (size and total > size)):
             f.unlink()
-            lib.log("Backups", f"Deleted the old automatic backup “{f.stem}”")
+            lib.log("Backups", f"Deleted the old automatic backup “{snapshot_name(f)}”")
 
 
 # Each automatic snapshot that can be turned off. Restoring and switching profiles always saves one.

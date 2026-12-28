@@ -5679,3 +5679,21 @@ class Fixture(unittest.TestCase):
             w.setup_guide()
         choose.assert_called_once_with("game")
         self.assertEqual(len(seen), 2, "the steps are shown again")
+
+    def test_backup_messages_use_the_name_on_the_page(self):
+        w = self.window()
+        path = storage.backup(w.lib, "Update First")
+        title = f"“Before updating First” of {w.saved_at(path)}"
+        with (
+            patch.object(w, "ask_item", side_effect=lambda title, prompt, items: (items[0], True)) as offered,
+            patch.object(w, "decision", return_value=1) as question,
+        ):
+            w.single_restore("First")
+        self.assertEqual(offered.call_args[0][0], "Restore First Mod")
+        self.assertTrue(offered.call_args[0][2][0].endswith("   Before updating First"))
+        self.assertIn(f"Replace First Mod with the copy in {title}?", question.call_args[0][1])
+        self.assertEqual(w.status.text(), f"Restored First Mod from {title}")
+        with patch.object(w, "confirm", return_value=True) as asked:
+            w.delete_backup(path)
+        self.assertEqual(asked.call_args[0][1], f"Permanently delete {title}?")
+        self.assertFalse(path.exists())

@@ -194,12 +194,16 @@ class Pages:
                 "layers",
             )
 
+    def saved_at(self, path):
+        when = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+        return when.strftime(self.lib.pref("date") + " at %H:%M")
+
     def date_size(self, path):
-        stat = path.stat()
-        return (
-            datetime.fromtimestamp(stat.st_mtime).astimezone().strftime(self.lib.pref("date") + " at %H:%M")
-            + f", {stat.st_size / 1048576:.2f} MB"
-        )
+        return f"{self.saved_at(path)}, {path.stat().st_size / 1048576:.2f} MB"
+
+    def backup_title(self, path):
+        """A backup as a message names it."""
+        return f"“{storage.snapshot_name(path)}” of {self.saved_at(path)}"
 
     def profile_menu(self, path, active):
         items = [
@@ -486,8 +490,9 @@ class Pages:
             text="" if now == "Manual" else now,
         )
         if ok and (name.strip() or not storage.manual(path)):
+            old = self.backup_title(path)
             named = storage.rename_snapshot(path, name)
-            self.log("Backups", f"Named the backup {path.stem} “{storage.snapshot_name(named)}”")
+            self.log("Backups", f"Named the backup {old} “{storage.snapshot_name(named)}”")
             self.redraw()
 
     def snapshot_mods(self, path):
@@ -539,10 +544,11 @@ class Pages:
         self.hint(f"Saved the backup {storage.snapshot_name(path)}" if name.strip() else "Mods backed up")
 
     def delete_backup(self, path):
-        if self.confirm("Delete backup", f"Permanently delete {path.stem}?", "Delete", "danger"):
+        title = self.backup_title(path)
+        if self.confirm("Delete backup", f"Permanently delete {title}?", "Delete", "danger"):
             path.unlink(missing_ok=True)
             self.redraw()
-            self.notify("Deleted backup " + path.stem, "Backups")
+            self.notify("Deleted the backup " + title, "Backups")
 
     def game_closed(self):
         """Changes made while the game runs are ignored until restart, or overwritten when it exits."""
@@ -559,14 +565,15 @@ class Pages:
         choices = [(1, "Continue", "primary")]
         if settings is not None:
             choices = [(1, "Mods only", ""), (2, "Mods and settings", "primary")]
+        title = self.backup_title(path)
         own = path.parent == self.lib.root / "backups"
         empty = own and not only and not (storage.contents(path).keys() - CORE.keys())
         answer = self.decision(
             "Restore backup",
             "Replace "
-            + (only or "managed mods and saved loader files")
-            + " from "
-            + path.name
+            + (self.lib.title(only) if only else "managed mods and saved loader files")
+            + " with the copy in "
+            + title
             + "? Hammer backs up your current mods first."
             + (" This one holds no mods, so yours are removed." if empty else "")
             + (" This one also contains your game settings." if settings is not None else ""),
@@ -580,22 +587,26 @@ class Pages:
                 atomic(self.lib.settings, settings)
             self.redraw()
             self.notify(
-                f"Restored {only or 'mods'} from {path.stem}"
+                f"Restored {self.lib.title(only) if only else 'mods'} from {title}"
                 + (" with game settings" if answer == 2 else ""),
                 "Backups",
             )
 
     def single_restore(self, n):
-        files = []
+        found = {}
         for p in sorted((self.lib.root / "backups").glob("*.zip"), reverse=True):
             with zipfile.ZipFile(p) as z:
-                if f"mods/{n}/{n}.mod" in z.namelist():
-                    files.append(p.name)
-        if not files:
-            return self.message("Restore", "No backups contain " + n)
-        name, ok = self.ask_item("Restore " + n, "Backup", files)
+                if f"mods/{n}/{n}.mod" not in z.namelist():
+                    continue
+            title = f"{self.saved_at(p)}   {storage.snapshot_name(p)}"
+            if title in found:  # Two in one minute.
+                title += f" ({p.stem[17:19]} s)"
+            found[title] = p
+        if not found:
+            return self.message("Restore", "No backups contain " + self.lib.title(n))
+        name, ok = self.ask_item("Restore " + self.lib.title(n), "Backup", list(found))
         if ok:
-            self.restore(self.lib.root / "backups" / name, n)
+            self.restore(found[name], n)
 
     def restore_order(self):
         if self.finder_busy() or not self.clean():
