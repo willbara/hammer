@@ -96,11 +96,15 @@ def from_snapshot(lib, path):
             versions = json.loads(z.read("hammer-versions.json")) if "hammer-versions.json" in names else {}
         except ValueError:
             versions = {}
-    mods, seen = [], set()
+    listed = []
     for line in order.splitlines():
         s = line.strip()
         on = not s.startswith("--")
-        n = (s if on else s[2:]).split("--")[0].strip()
+        listed.append(((s if on else s[2:]).split("--")[0].strip(), on))
+    # Mods the load order does not name are off and come last, as in the live setup.
+    listed += [(n, False) for n in sorted(folders, key=str.casefold) if f"mods/{n}/{n}.mod" in names]
+    mods, seen = [], set()
+    for n, on in listed:
         if n in folders and n not in seen and valid(n) and n.casefold() not in SYSTEM:
             seen.add(n)
             # Different variants often share a version. Never infer a saved file ID from the live mod.

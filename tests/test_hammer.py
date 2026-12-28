@@ -5224,3 +5224,17 @@ class Fixture(unittest.TestCase):
         first = Library(self.cfg).meta["First"]
         self.assertEqual((first["url"], first["file_id"], first["notes"]), (NEXUS + "55", 5, "mine"))
         self.assertEqual(self.l.meta["Third"]["url"], NEXUS + "88", "no file is known, so the link stays")
+
+    def test_profile_code_has_mods_the_order_does_not_name(self):
+        import profilecode
+
+        self.order.write_text("Third\nFirst\n")
+        for n in ("zeta", "Alpha"):
+            (self.mods / n).mkdir()
+            (self.mods / n / (n + ".mod")).write_text("return {}")
+        self.l.scan()
+        saved = storage.pack(self.l, self.root / "saved.zip")
+        mods = profilecode.from_snapshot(self.l, saved)
+        self.assertEqual([m[0] for m in mods], ["Third", "First", "Alpha", "Second", "zeta"])
+        self.assertEqual([m[3] for m in mods], [True, True, False, False, False])
+        self.assertEqual(mods, profilecode.from_library(self.l))
