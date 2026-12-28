@@ -13,12 +13,14 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/installed.png"><img src="docs/screenshots/installed.png" width="800" alt="Hammer’s Installed page with mod covers, load order numbers and individual switches"></a>
+  <a href="docs/screenshots/installed.png"><img src="docs/screenshots/installed.png" width="800" alt="Hammer’s Installed page: a grid of mods, each with its place in the load order, its version and a switch"></a>
 </p>
 
 ## Quick start
 
-Hammer runs on **x86-64 Linux** with glibc 2.28 or newer, including SteamOS, and needs `libarchive.so.13`. Run these commands from the folder containing the AppImage.
+Hammer runs on **x86-64 Linux** with glibc 2.28 or newer, including SteamOS, and needs `libarchive.so.13`.
+
+[Download Hammer-x86_64.AppImage](https://github.com/willbara/hammer/releases/latest/download/Hammer-x86_64.AppImage) and move it to a folder where it can stay. Then run these commands in that folder.
 
 ```sh
 chmod +x Hammer-x86_64.AppImage
