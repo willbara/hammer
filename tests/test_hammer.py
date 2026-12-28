@@ -5955,3 +5955,45 @@ class Fixture(unittest.TestCase):
             with self.subTest(files), self.assertRaisesRegex(ValueError, "no restorable mod folders"):
                 storage.restore(w.lib, self.zipped(files))
         self.assertEqual(w.lib.order, ["New"])
+
+    def test_a_profile_zip_inside_another_folder(self):
+        import profilecode
+
+        w = self.window()
+        mod = 'return {\n version = "5.0",\n}\n'
+        for folder in ("group/mods/", "a/b/mods/", "First pack/", "./mods/", ""):
+            with self.subTest(folder):
+                path = self.zipped(
+                    {
+                        folder + ORDER: "First\n-- Third\n",
+                        folder + "First/First.mod": mod,
+                        folder + "Third/Third.mod": mod,
+                    }
+                )
+                changes = dict(w.profile_changes(path))
+                self.assertEqual(changes["Turns off"], ["Third"])
+                self.assertEqual(changes["Not in this profile"], ["Second"])
+                self.assertEqual(changes["Other files"], ["First Mod, Third"])
+                self.assertEqual(
+                    [(n, on) for n, _, _, on, _ in profilecode.from_snapshot(w.lib, path)],
+                    [("First", True), ("Third", False)],
+                )
+                before = {p: p.read_bytes() for p in self.mods.rglob("*") if p.is_file()}
+                kept = storage.pack(w.lib, self.root / "kept.zip")
+                storage.restore(w.lib, path)
+                self.assertEqual((w.lib.order, w.lib.enabled), (["First", "Third"], {"First"}))
+                self.assertEqual((self.mods / "First/First.mod").read_text(), mod)
+                storage.restore(w.lib, kept)
+                self.assertEqual({p: p.read_bytes() for p in self.mods.rglob("*") if p.is_file()}, before)
+        two = self.zipped({f"{n}/mods/{f}": mod for n in "ab" for f in (ORDER, "First/First.mod")})
+        with (
+            patch.object(w, "pick_path", return_value=str(two)),
+            patch.object(w, "name_dialog", return_value=w.profile_path("Two")),
+            self.assertRaisesRegex(ValueError, "mod_load_order.txt"),
+        ):
+            w.import_profile()
+        self.assertFalse(w.profile_path("Two").exists())
+        with patch.object(w, "fail") as fail, patch.object(w, "dialog") as dialog:
+            w.share_profile(self.zipped({"readme.txt": "x"}), False)
+        fail.assert_called_once()
+        dialog.assert_not_called()

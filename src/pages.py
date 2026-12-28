@@ -366,7 +366,7 @@ class Pages:
             settings = self.lib.pref("profile_settings")
         else:
             with zipfile.ZipFile(p) as z:
-                settings = storage.MOD_SETTINGS in z.namelist()
+                settings = storage.MOD_SETTINGS in storage.entries(z)
         if not self.confirm(
             "Export profile",
             "The ZIP includes all files inside managed mod folders, including hidden files and local edits"
@@ -387,8 +387,9 @@ class Pages:
         if src and (dest := self.name_dialog("Import ZIP", Path(src).stem)):
             with tempfile.TemporaryDirectory() as tmp:
                 storage.extract(src, Path(tmp))
-                if not list(Path(tmp).rglob(ORDER)):
-                    raise ValueError("The profile needs a mod_load_order.txt.")
+            with zipfile.ZipFile(src) as z:
+                if "mods/" + ORDER not in storage.entries(z):
+                    raise ValueError("The profile needs exactly one mod_load_order.txt.")
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest)
             self.redraw()

@@ -27,6 +27,8 @@ class ProfileShare:
         if active and not self.clean():
             return
         mods = profilecode.from_library(self.lib) if active else profilecode.from_snapshot(self.lib, path)
+        if not mods:
+            return self.fail(f"The profile {path.stem} has no mods to share.")
         code = profilecode.encode(path.stem, mods)
         local = [self.lib.title(n) for n, mid, *_ in mods if not mid]
         dlg, l = self.dialog("Share " + path.stem, 600)

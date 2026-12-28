@@ -96,9 +96,9 @@ def with_mod_settings(text, block):
 
 def saved_mod_settings(path):
     with zipfile.ZipFile(path) as z:
-        if MOD_SETTINGS not in z.namelist():
+        if not (entry := entries(z).get(MOD_SETTINGS)):
             return None
-        block = z.read(MOD_SETTINGS).decode("utf-8")
+        block = z.read(entry).decode("utf-8")
     if mod_settings_block(block) != block:
         raise ValueError("The profile's mod settings are damaged.")
     return block
@@ -197,12 +197,31 @@ def extract(src, root):
         raise ValueError("Too many files in archive")
 
 
+def entries(z):
+    """The entries of a snapshot by their path in the game folder.
+
+    A ZIP made by hand can hold everything inside another folder, or only what belongs in the mods folder."""
+    found = {}
+    for entry in z.infolist():
+        name = entry.filename.replace("\\", "/")
+        while name.startswith("./"):
+            name = name[2:]
+        found[name] = entry
+    orders = [n for n in found if n.rsplit("/", 1)[-1] == ORDER]
+    if "mods/" + ORDER in found or len(orders) != 1:
+        return found
+    mods = orders[0].removesuffix(ORDER)
+    around = mods[: mods.rstrip("/").rfind("/") + 1]
+    result = {n.removeprefix(around): e for n, e in found.items() if mods and n.startswith(around)}
+    return result | {"mods/" + n.removeprefix(mods): e for n, e in found.items() if n.startswith(mods)}
+
+
 def contents(src):
     """The mods in a snapshot with their versions."""
     with zipfile.ZipFile(src) as z:
-        inside = z.namelist()
+        inside = entries(z)
         try:
-            versions = json.loads(z.read("hammer-versions.json"))
+            versions = json.loads(z.read(inside["hammer-versions.json"]))
         except (KeyError, ValueError):
             versions = {}
     if not isinstance(versions, dict):
@@ -218,7 +237,7 @@ def contents(src):
 def broken_in(src):
     """Folders in a snapshot without a .mod file of their own name. Removing one from Issues saves it."""
     with zipfile.ZipFile(src) as z:
-        parts = [s.split("/") for s in z.namelist()]
+        parts = [s.split("/") for s in entries(z)]
     return {p[1] for p in parts if len(p) > 2 and p[0] == "mods" and valid(p[1])} - contents(src).keys()
 
 
@@ -226,8 +245,8 @@ def different_files(lib, src, mods):
     """Compare local files with the ZIP directory, including edits without a version change."""
     with zipfile.ZipFile(src) as z:
         saved = {}
-        for entry in z.infolist():
-            parts = entry.filename.split("/", 2)
+        for name, entry in entries(z).items():
+            parts = name.split("/", 2)
             if len(parts) == 3 and parts[0] == "mods" and parts[1] in mods and not entry.is_dir():
                 saved.setdefault(parts[1], {})[parts[2]] = (entry.file_size, entry.CRC)
 
@@ -255,7 +274,7 @@ def same_file(path, size, checksum):
 def different_game_files(lib, src):
     """The loader files, patch tool and autopatcher that restoring this ZIP adds or replaces."""
     with zipfile.ZipFile(src) as z:
-        saved = {e.filename: e for e in z.infolist() if e.filename in SNAPSHOT_PATHS}
+        saved = {n: e for n, e in entries(z).items() if n in SNAPSHOT_PATHS}
     return [
         rel
         for rel in SNAPSHOT_PATHS
@@ -281,7 +300,7 @@ def sources(raw):
 
 def saved_order(src):
     with zipfile.ZipFile(src) as z:
-        return z.read("mods/" + ORDER)
+        return z.read(entries(z)["mods/" + ORDER])
 
 
 def listed_in(src):
@@ -763,7 +782,8 @@ class Plan:
 
 def restore(lib, src, only=None, commit=None):
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        # One level down, as a ZIP without a folder around its mods is read from there on.
+        root = Path(td) / "files"
         extract(src, root)
         order = root / "mods" / ORDER
         if not order.exists():

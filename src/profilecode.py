@@ -88,13 +88,18 @@ def from_library(lib):
 def from_snapshot(lib, path):
     """The mods of a saved profile ZIP, read without unpacking it."""
     with zipfile.ZipFile(path) as z:
-        names = z.namelist()
+        names = storage.entries(z)
         folders = {p.split("/")[1] for p in names if p.startswith("mods/") and p.count("/") >= 2}
-        sources = storage.sources(z.read(storage.SOURCES)) if storage.SOURCES in names else {}
-        order = z.read("mods/" + ORDER).decode("utf-8-sig", "replace") if "mods/" + ORDER in names else ""
+
+        def text(name):
+            return z.read(names[name]).decode("utf-8-sig", "replace") if name in names else ""
+
+        sources, order = storage.sources(text(storage.SOURCES)), text("mods/" + ORDER)
         try:
-            versions = json.loads(z.read("hammer-versions.json")) if "hammer-versions.json" in names else {}
+            versions = json.loads(text("hammer-versions.json") or "{}")
         except ValueError:
+            versions = {}
+        if not isinstance(versions, dict):
             versions = {}
     listed = []
     for line in order.splitlines():
