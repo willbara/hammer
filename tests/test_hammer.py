@@ -5136,3 +5136,61 @@ class Fixture(unittest.TestCase):
             w.export_profile(w.profile_path("Default"), True)
         self.assertIsNone(storage.saved_mod_settings(out))
         self.assertNotIn("mod settings", asked.call_args[0][1])
+
+    def test_cancelled_login_stays_logged_out(self):
+        import threading
+
+        w = self.window()
+        w.account()
+        for late in ("validate", "store"):
+            reached, go_on, calls = threading.Event(), threading.Event(), []
+
+            def wait_at(step, late=late, reached=reached, go_on=go_on):
+                if step == late:
+                    reached.set()
+                    go_on.wait(5)
+
+            def validate(*_, wait_at=wait_at):
+                wait_at("validate")
+                return {"name": "Tester"}
+
+            def keyring(operation, key=None, calls=calls, wait_at=wait_at):
+                calls.append(operation)
+                wait_at(operation)
+                return ""
+
+            with patch("online.api", validate), patch("account.keyring", keyring):
+                w.authenticate("dummy-token", remember=True)
+                self.assertTrue(reached.wait(5))
+                w.cancel_job()
+                go_on.set()
+                self.wait_request(w)
+            self.assertEqual(calls, [] if late == "validate" else ["store", "clear"])
+            self.assertEqual((w.api_key, w.username, w.verifying), ("", "", False))
+            self.assertEqual(w.auth_state, "Logged out")
+            self.assertFalse(w.lib.config.get("remember_key"))
+            self.assertEqual(w.status.text(), "Cancelled the Nexus request")
+            self.app.processEvents()
+            self.assertTrue(w.key_edit.isVisible())
+
+    def test_cancelled_list_does_not_bring_browse_back(self):
+        import threading
+
+        w = self.window()
+        reached, go_on = threading.Event(), threading.Event()
+
+        def search(*_):
+            reached.set()
+            go_on.wait(5)
+            return 1, [{"modId": 5, "name": "Late"}]
+
+        with patch("public.search", search):
+            w.go("Browse")
+            if not w.job:
+                w.load_feed("Trending")
+            self.assertTrue(reached.wait(5))
+            w.go("Installed")
+            w.cancel_job()
+            go_on.set()
+            self.wait_request(w)
+        self.assertEqual((w.page, w.remote), ("Installed", {}))

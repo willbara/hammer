@@ -4,6 +4,7 @@
 import shutil
 import subprocess
 import time
+from contextlib import suppress
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, QWidget
@@ -75,6 +76,8 @@ class Account:
         self.login_error = ""
         self.redraw()
 
+        saved = []
+
         def run(progress):
             token = keyring("lookup") if restore else key.strip()
             if not token.isascii() or not token.isprintable():
@@ -82,11 +85,13 @@ class Account:
             user = api(token, "/v1/users/validate.json")
             if not isinstance(user, dict) or not user.get("name"):
                 raise ValueError("Nexus did not return a verified account.")
+            progress("Contacting Nexus Mods…")  # Stops here after Cancel.
             stored = restore
             if remember and not restore:
                 try:
                     keyring("store", token)
                     stored = True
+                    saved.append(True)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     stored = False
             premium = user.get("is_premium", user.get("is_premium?"))
@@ -116,7 +121,17 @@ class Account:
             elif restore:
                 self.check_if_due()
 
-        self.work(run, done, self.session_error)
+        def withdraw():
+            """After Cancel or an error nobody is logged in, and nothing new stays in the keyring."""
+            self.verifying = False
+            self.auth_state = "Logged out"
+            if saved:
+                with suppress(OSError, ValueError, subprocess.SubprocessError):
+                    keyring("clear")
+            if not self.closing:
+                self.redraw()
+
+        self.work(run, done, self.session_error, withdraw)
 
     def check_if_due(self, periods=(("Every launch", 0), ("Daily", 86400), ("Weekly", 604800))):
         c = self.lib.config

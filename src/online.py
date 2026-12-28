@@ -200,6 +200,8 @@ class Online(Account):
             self.status.hide()
             self.status.cancel.hide()
             job.deleteLater()
+            # Not every request reports progress, so a late answer can still arrive after Cancel.
+            job.cancelled = job.cancelled or job.stopped
             if cleanup and (self.closing or job.cancelled or job.error):
                 cleanup()
             if self.closing:
