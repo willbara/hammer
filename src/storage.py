@@ -17,6 +17,7 @@ from hashlib import sha256
 from pathlib import Path
 from zlib import crc32
 
+import journal
 from desktop import host_env
 from library import (
     CORE,
@@ -674,7 +675,7 @@ class Plan:
             if changed:
                 reason += " " + (changed[0] if len(changed) == 1 else f"{len(changed)} mods")
             saved = automatic(lib, reason, remove.intersection(lib.broken))
-            mapping = {lib.mods / n: None for n in remove}
+            mapping, moved = {lib.mods / n: None for n in remove}, []
             mapping.update({lib.mods / n: p for n, p in self.mods.items()})
             for rel, p in self.files.items():
                 base = rel.removesuffix(".disabled")
@@ -701,8 +702,8 @@ class Plan:
                 enabled = lib.enabled - remove
                 if activate:
                     enabled.update(new)
-                raw = lib.render(lib.with_new([n for n in lib.order if n not in remove], new), enabled)
-                raw = raw.encode()
+                order, moved = lib.with_new([n for n in lib.order if n not in remove], new)
+                raw = lib.render(order, enabled).encode()
             mapping[lib.orderfile] = raw
             record = lib.root / "metadata.json"
             meta, written = deepcopy(lib.meta), record.read_bytes() if record.is_file() else None
@@ -726,6 +727,9 @@ class Plan:
                     elif record.read_bytes() != written:
                         atomic(record, written)
                 raise
+            if moved:
+                titles = journal.names(map(lib.title, moved))
+                lib.log("Mods", f"Moved {titles} in front of the mods that need them")
             return saved
         return None
 

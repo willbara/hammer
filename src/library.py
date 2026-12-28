@@ -858,7 +858,8 @@ class Library:
 
     def with_new(self, order, new):
         """The order with new mods in it: before the first mod that has to load after them, or at the end.
-        new has the folder each one comes from."""
+        What a new mod needs moves up in front of it when it comes later. new has the folder each one comes from.
+        Returns the installed mods that moved as well."""
         from manifest import parse
 
         order = list(order)
@@ -867,12 +868,27 @@ class Library:
             rules = parse(read(folder / (n + ".mod"))) or {}
             pairs += [(a, n) for a in (*rules.get("require", []), *rules.get("load_after", []))]
             pairs += [(n, b) for b in rules.get("load_before", [])]
-        later = {}
+        later, earlier = {}, {}
         for a, b in pairs:
             later.setdefault(a, set()).add(b)
+            earlier.setdefault(b, set()).add(a)
         for n in new:
             order.insert(next((i for i, x in enumerate(order) if x in later.get(n, ())), len(order)), n)
-        return order
+
+        moved = []
+
+        def pull(n, path):
+            for a in [x for x in order[order.index(n) + 1 :] if x in earlier.get(n, ())]:
+                # Mods that need each other stay as they are, and another one can have moved this one already.
+                if a not in path and order.index(a) > order.index(n):
+                    order.remove(a)
+                    order.insert(order.index(n), a)
+                    moved.append(a)
+                    pull(a, {*path, a})
+
+        for n in new:
+            pull(n, {n})
+        return order, [n for n in order if n in moved and n not in new]
 
     def sorted_order(self):
         """Mods in the sort order file first, in its order, then the rest as they are. Rules and .mod

@@ -5862,3 +5862,56 @@ class Fixture(unittest.TestCase):
         self.assertFalse(w.status.action.isHidden())
         w.undo()
         self.assertEqual((self.mods / "dmf/dmf.mod").read_text(), "return {}")
+
+    def test_a_chain_of_new_requirements_loads_in_order(self):
+        def needs(*names):
+            return "return {\n require = {\n" + "".join(f'  "{n}",\n' for n in names) + " },\n}\n"
+
+        (self.mods / "First/First.mod").write_text(needs("Bridge"))
+        start = self.order.read_bytes()
+        mods = {"Common": "return {}", "Bridge": needs("Common")}
+
+        def install(*batches):
+            for n in mods:
+                shutil.rmtree(self.mods / n, ignore_errors=True)
+            self.order.write_bytes(start)
+            self.l.scan()
+            for batch in batches:
+                plan = storage.Plan()
+                for n in batch:
+                    folder = self.root / "new" / n
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / (n + ".mod")).write_text(mods[n])
+                    plan.mods[n] = folder
+                plan.install(self.l, activate=True)
+            return self.l.order
+
+        for batches in (
+            (["Common", "Bridge"],),
+            (["Bridge", "Common"],),
+            (["Common"], ["Bridge"]),
+            (["Bridge"], ["Common"]),
+        ):
+            with self.subTest(batches):
+                self.assertEqual(install(*batches), ["Common", "Bridge", "First", "Second", "Third"])
+                chain = {"First", "Bridge", "Common"}
+                self.assertEqual([i for i in self.l.issues() if i.kind == "Priority" and i.name in chain], [])
+        # Mods that need each other cannot be ordered, and do not stop the installation.
+        mods["Common"] = needs("Bridge")
+        self.assertEqual(
+            sorted(install(["Common", "Bridge"])), ["Bridge", "Common", "First", "Second", "Third"]
+        )
+        # A requirement of two others goes in front of both. The rest stays in the order it had.
+        mods.update(Common="return {}", Shared="return {}", Bridge=needs("Common", "Shared"))
+        mods["Common"] = needs("Shared")
+        self.assertEqual(
+            install(["Common"], ["Shared"], ["Bridge"]),
+            ["Shared", "Common", "Bridge", "First", "Second", "Third"],
+        )
+        mods["Common"] = "return {}"
+        self.order.write_text("Third\nSecond\nFirst\n")
+        start = self.order.read_bytes()
+        self.assertEqual(install(["Common"], ["Bridge"]), ["Third", "Second", "Common", "Bridge", "First"])
+        self.assertIn(
+            "Moved Common in front of the mods that need them", (self.cfg / "activity.log").read_text()
+        )
