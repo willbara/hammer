@@ -340,15 +340,22 @@ class Pages:
     def export_profile(self, p, active):
         if active and not self.clean():
             return
+        if active:
+            settings = self.lib.pref("profile_settings")
+        else:
+            with zipfile.ZipFile(p) as z:
+                settings = storage.MOD_SETTINGS in z.namelist()
         if not self.confirm(
             "Export profile",
-            "The ZIP includes all files inside managed mod folders, including hidden files and local edits. Review it before sharing. Continue?",
+            "The ZIP includes all files inside managed mod folders, including hidden files and local edits"
+            + (", and your mod settings" if settings else "")
+            + ". Review it before sharing. Continue?",
         ):
             return
         name = self.pick_path("Export ZIP", str(Path.home() / p.name), "ZIP (*.zip)", save=True)
         if name:
             if active:
-                storage.pack(self.lib, Path(name))
+                self.pack_profile(Path(name))
             else:
                 shutil.copyfile(p, name)
             self.notify(f"Exported profile {p.stem} to {name}", "Backups")

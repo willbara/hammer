@@ -5116,3 +5116,23 @@ class Fixture(unittest.TestCase):
         self.assertIn("Third", w.lib.folders)
         self.assertEqual(config.read_text(), "fullscreen = false\n" + saved)
         self.assertTrue(list((self.cfg / "settings-backups").glob("*.config")))
+
+    def test_export_includes_the_same_for_every_profile(self):
+        config = self.root / "user_settings.config"
+        config.write_text('mods_settings = {\n\tFirst = {\n\t\ttext = "a"\n\t}\n}\n')
+        w = self.window()
+        w.lib.settings = config
+        other, out = w.profile_path("Other"), self.root / "out.zip"
+        w.pack_profile(other)
+        with (
+            patch.object(w, "confirm", return_value=True) as asked,
+            patch.object(w, "pick_path", return_value=str(out)),
+        ):
+            for path, active in ((w.profile_path("Default"), True), (other, False)):
+                w.export_profile(path, active)
+                self.assertIn('"a"', storage.saved_mod_settings(out))
+                self.assertIn("and your mod settings", asked.call_args[0][1])
+            w.config("profile_settings", False)
+            w.export_profile(w.profile_path("Default"), True)
+        self.assertIsNone(storage.saved_mod_settings(out))
+        self.assertNotIn("mod settings", asked.call_args[0][1])
