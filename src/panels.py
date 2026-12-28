@@ -172,9 +172,10 @@ class ActionList(QWidget):
             b = action_row(name, rest[0] if rest else "", lambda f=fn: self.choose(f))
             self.buttons.append(b)
             layout.addWidget(b)
-            width = max(width, b.fontMetrics().horizontalAdvance(name) + 75)
             height += 38
         layout.addStretch()
+        # Measured with the final style, so the longest title is not cut off.
+        width = max([width, *(b.layout().sizeHint().width() + 14 for b in self.buttons)])
         anchor = ui.stage.mapFromGlobal(point or QCursor.pos())
         from shiboken6 import isValid
 

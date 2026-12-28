@@ -6034,3 +6034,12 @@ class Fixture(unittest.TestCase):
                 storage.extract(
                     storage.pack(self.l, self.root / f"{limit}.zip", ["Hollow"]), self.root / limit
                 )
+
+    def test_menu_titles_are_not_cut_off(self):
+        w = self.window()
+        title = "Remove group, keep its mods"
+        w.menu([(title, print, "close")])
+        self.app.processEvents()
+        (text,) = [x for x in w.actions.findChildren(QLabel) if x.text() == title]
+        self.assertGreaterEqual(text.width(), text.sizeHint().width())
+        w.dismiss_menu()
