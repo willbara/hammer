@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/installed.png"><img src="docs/screenshots/installed.png" width="800" alt="Hammer’s Installed page: a grid of mods, each with its place in the load order, its version and a switch"></a>
+  <a href="docs/screenshots/list.png"><img src="docs/screenshots/list.png" width="800" alt="Hammer’s Installed page as a list: each mod with its place in the load order, version, author and switch"></a>
 </p>
 
 ## Quick start
