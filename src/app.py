@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import subprocess
 import sys
 import tempfile
+import traceback
+import zipfile
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QFile, QSize, Qt, QThread, QTimer, QUrl
@@ -209,8 +212,10 @@ class Hammer(
         if not self.job:
             self.status.hide()
 
-    def fail(self, e):
+    def fail(self, e, details=""):
         self.log("Problems", e)
+        if details:
+            journal.record_details(self.lib.root, details)
         self.message("Hammer", str(e))
 
     def open_path(self, path):
@@ -1767,8 +1772,33 @@ class Hammer(
             self.notify(f"Repaired {n} as {t}", "Mods")
 
 
+def report(win, typ, value, tb):
+    """Log an exception that nothing handled, with where it came from, and show it when there is a window."""
+    details = "".join(traceback.format_exception(typ, value, tb))
+    print(details, file=sys.stderr)
+    # The messages of these are written for people. Others can be as short as the name of a missing key.
+    if isinstance(value, (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile)):
+        text = str(value)
+    else:
+        text = f"Unexpected error, {typ.__name__}: {value}. The activity log has the details."
+    if win and QThread.currentThread() is win.thread():
+        return win.fail(text, details)
+    root = win.lib.root if win else ROOT
+    journal.record(root, "Problems", text if win else "Hammer could not start. " + text)
+    journal.record_details(root, details)
+
+
 def main():
+    win = None
+
+    def handler(typ, value, tb):
+        if "--self-test" in sys.argv:
+            traceback.print_exception(typ, value, tb)
+            return app.exit(1)
+        report(win, typ, value, tb)
+
     app = scaled_application(ROOT, sys.argv)
+    sys.excepthook = handler
     app.setStyle("Fusion")
     app.setApplicationName("Hammer")
     app.setDesktopFileName("hammer")
@@ -1788,23 +1818,11 @@ def main():
         router.listen(win)
         app.aboutToQuit.connect(router.close)
 
-    def handler(typ, value, tb):
-        import traceback
-
-        traceback.print_exception(typ, value, tb)
-        if "--self-test" in sys.argv:
-            app.exit(1)
-        elif QThread.currentThread() is app.thread():
-            win.fail(value)
-
-    sys.excepthook = handler
     if "--self-test" in sys.argv:
         win.show()
 
         def test():
             import shutil
-            import subprocess
-            import zipfile
 
             try:
                 env = desktop.host_env()
@@ -1849,8 +1867,6 @@ def main():
                 )
                 app.quit()
             except Exception:  # noqa: BLE001 - the packaged smoke test must always return an exit code
-                import traceback
-
                 traceback.print_exc()
                 app.exit(1)
 

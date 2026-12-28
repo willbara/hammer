@@ -42,6 +42,12 @@ def record(root, kind, text):
             f.write(f"{now}   [{kind}] {' '.join(str(text).split())}\n")
 
 
+def record_details(root, text):
+    """Lines that belong to the last one, such as where an error came from. The Activity page leaves them out."""
+    with suppress(OSError), (root / "activity.log").open("a", encoding="utf-8") as f:
+        f.writelines(f"    {line}\n" for line in text.splitlines())
+
+
 def read_log(root):
     try:
         return (root / "activity.log").read_text(encoding="utf-8", errors="replace")

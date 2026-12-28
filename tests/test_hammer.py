@@ -5282,3 +5282,37 @@ class Fixture(unittest.TestCase):
         w = self.window()
         w.go("Updates")
         self.assertEqual((w.lib.errors, w.lib.latest), ([], {"Third": {"version": "2"}}))
+
+    def test_unexpected_errors_leave_their_details(self):
+        import app
+
+        w = self.window()
+
+        def raised(error):
+            try:
+                raise error
+            except type(error):
+                return sys.exc_info()
+
+        with patch("sys.stderr"), patch.object(w, "message") as shown:
+            app.report(w, *raised(KeyError("fatshark")))
+            app.report(w, *raised(ValueError("No mods in this backup.")))
+        self.assertEqual(
+            [c.args[1] for c in shown.call_args_list],
+            [
+                "Unexpected error, KeyError: 'fatshark'. The activity log has the details.",
+                "No mods in this backup.",
+            ],
+        )
+        text = (self.cfg / "activity.log").read_text()
+        self.assertRegex(
+            text, r"KeyError: 'fatshark'\..*\n    Traceback [^\0]*test_hammer\.py[^\0]*\n    KeyError"
+        )
+        kinds = [entry[2:] for entry in log_entries(text)][:2]
+        self.assertEqual(kinds[0], ("Problems", "No mods in this backup."))
+        self.assertEqual(len([e for e in log_entries(text) if "Traceback" in e[3]]), 0)
+        with patch("sys.stderr"), patch("app.ROOT", self.cfg):
+            app.report(None, *raised(RuntimeError("no window")))
+        self.assertIn(
+            "Hammer could not start. Unexpected error, RuntimeError", (self.cfg / "activity.log").read_text()
+        )
