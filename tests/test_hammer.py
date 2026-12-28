@@ -5583,3 +5583,15 @@ class Fixture(unittest.TestCase):
         w.redo()
         self.assertEqual(w.lib.enabled, set())
         w.discard()
+
+    def test_undo_keys_do_what_the_notice_offers(self):
+        w = self.window()
+        w.go("Installed")
+        with patch.object(w, "confirm", return_value=True):
+            w.remove(["Third"])
+        self.assertNotIn("Third", w.lib.folders)
+        self.assertFalse(w.status.action.isHidden())
+        w.undo()
+        self.assertIn("Third", w.lib.folders)
+        w.undo()  # Only once.
+        self.assertEqual(w.status.text(), "No pending change to undo")

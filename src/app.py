@@ -1178,7 +1178,9 @@ class Hammer(
         self.redraw()
 
     def undo(self):
-        """Take back the last pending change."""
+        """Take back the last pending change, or else what the notice on screen offers to undo."""
+        if not self.steps_back and not self.status.action.isHidden():
+            return self.status.answer()
         self.step(self.steps_back, self.steps_ahead, "No pending change to undo")
 
     def redo(self):
