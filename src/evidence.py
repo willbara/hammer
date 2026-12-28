@@ -616,6 +616,8 @@ def shareable(values):
     kept = []
     for item in re.split(r"; (?=\w+ = )", values):
         name, _, value = item.partition(" = ")
+        if not name.strip():
+            continue
         code = CODE_NAME.fullmatch(name) and re.fullmatch(r'"[\w ./()-]{0,80}"', value)
         kept.append(f"{name} = {value}" if code or PLAIN.fullmatch(value) else f"{name.split()[0]} = …")
     return "; ".join(kept)
@@ -659,10 +661,14 @@ def technical(session, share=False):
             if found and found[1].casefold() not in CORE and (step := re.match(r"\[(\d+)\]", line)):
                 keep.add(int(step[1]))
                 break
-        shown = [
-            f"[{n}] {(shareable(text) if share else text)[:600]}" for n, text in crash.values if n in keep
-        ]
-        parts.append(("Values at the time", "\n".join(shown)))
+        shown = []
+        for n, text in crash.values:
+            if n in keep:
+                values = shareable(text) if share else text
+                if values:
+                    shown.append(f"[{n}] {values[:600]}")
+        if shown:
+            parts.append(("Values at the time", "\n".join(shown)))
     if trail := native_trail(crash) if crash.cause else []:
         parts.append(("Engine trail, newest first", "\n".join(f"{n} + 0x{o:x}" for n, o in trail[:16])))
     machine = []

@@ -6230,6 +6230,14 @@ class Fixture(unittest.TestCase):
                         self.assertLessEqual(w.sidebar.minimumSizeHint().height(), w.sidebar.height())
         self.assertEqual(self.window().minimumSize(), QSize(930, 610))
 
+    def test_a_blank_locals_frame_does_not_break_a_crash_report(self):
+        self.MOD_CRASH += "\n<<Lua Locals>>  [1]  \n  [2] dt = 0.012\n<</Lua Locals>>\n"
+        w = self.crash_window()
+        report = w.report_text(w.crash)
+        self.assertIn("First.lua:88", report)
+        self.assertIn("[2] dt = 0.012", report)
+        self.assertNotIn("[1]", report.split("Values at the time:")[1])
+
     def test_a_shared_crash_report_names_nobody(self):
         account = "0a1b2c3d-1111-2222-3333-444455556666"
         self.MOD_CRASH = (
