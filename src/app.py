@@ -838,6 +838,13 @@ class Hammer(
         self.title.invalidate()
         if self.page == "Browse":
             self.fit_feeds(available - 48)
+        else:
+            for _, heading, actions, more in self.group_rows.values():
+                # Half of a long name still has to show. The three-dot menu has these actions as well.
+                widths = [min(150, heading[0].sizeHint().width())]
+                widths += [w.sizeHint().width() + 8 for w in (heading[1], *actions, more)]
+                for b in actions:
+                    b.setVisible(sum(widths) <= available - 64)
         self.unsaved.setVisible(available > 490)
         if self.page == "Browse":
             for thumb in self.content.findChildren(QWidget, "catalogCover"):
@@ -930,7 +937,7 @@ class Hammer(
             self.visible = [n for n in names if self.section_of(n) not in self.collapsed]
             if self.selecting:
                 self.selection.intersection_update(self.visible)
-        self.cards = []
+        self.cards, self.group_rows = [], {}
         if self.filter or self.category:
             self.stack.addLayout(
                 row(
@@ -976,31 +983,22 @@ class Hammer(
                 on = sum(n in l.enabled for n in group)
                 own = kind == "group"
                 count = f"{on} of {len(group)} on" if own else str(len(group))
-                actions = [
-                    btn(text, lambda ns=group, s=state: self.toggle(ns, s), "", "flat")
-                    for text, state, wanted in [
-                        ("Enable all", True, on < len(group)),
-                        ("Disable all", False, on),
-                    ]
-                    if wanted
+                actions = [btn(text, fn, "", "flat") for text, fn, _ in self.bulk_actions(group)]
+                heading = [
+                    btn(
+                        title,
+                        lambda s=section: self.collapse(s),
+                        "right" if collapsed else "down",
+                        "section",
+                    ),
+                    label(count, "muted"),
                 ]
                 if own:
                     more = btn("", lambda g=title: self.group_menu(g), "more", "flat", "Actions for " + title)
                     more.setFixedHeight(28)  # As high as the buttons beside it.
-                    actions.append(more)
-                self.stack.addLayout(
-                    row(
-                        btn(
-                            title,
-                            lambda s=section: self.collapse(s),
-                            "right" if collapsed else "down",
-                            "section",
-                        ),
-                        label(count, "muted"),
-                        None,
-                        *actions,
-                    )
-                )
+                    self.group_rows[title] = group, heading, actions, more
+                    actions = [*actions, more]
+                self.stack.addLayout(row(*heading, None, *actions))
                 if not collapsed:
                     cards = [d.Card(self, n, positions[n], compact) for n in group]
                     self.cards.extend(cards)
@@ -1009,6 +1007,18 @@ class Hammer(
 
         if installed and self.selecting:
             self.update_selection()
+
+    def bulk_actions(self, group):
+        """What a heading offers for all its mods at once."""
+        on = sum(n in self.lib.enabled for n in group)
+        return [
+            (text, lambda s=state: self.toggle(group, s), key)
+            for text, state, key, wanted in [
+                ("Enable all", True, "check", on < len(group)),
+                ("Disable all", False, "power", on),
+            ]
+            if wanted
+        ]
 
     def section_of(self, n):
         """The heading a mod is listed under on Installed: its own group first, then its state."""

@@ -6043,3 +6043,30 @@ class Fixture(unittest.TestCase):
         (text,) = [x for x in w.actions.findChildren(QLabel) if x.text() == title]
         self.assertGreaterEqual(text.width(), text.sizeHint().width())
         w.dismiss_menu()
+
+    def test_a_mixed_group_fits_a_small_window(self):
+        for group in ("HUD", "Loadout and weapon customization tools"):
+            dump(self.cfg / "metadata.json", {n: {"group": group} for n in ("First", "Second", "Third")})
+            for layout in ("grid", "list"):
+                with self.subTest(group=group, layout=layout):
+                    w = self.window()
+                    w.resize(930, 610)
+                    w.lib.config["layout"] = layout
+                    w.go("Installed")
+                    w.redraw()
+                    w.details("First")
+                    for _ in range(5):
+                        self.app.processEvents()
+                    self.assertLessEqual(w.content.width(), w.area.viewport().width())
+                    with patch.object(w, "menu") as menu:
+                        w.group_menu(group)
+                    offered = {item[0] for item in menu.call_args[0][0] if item}
+                    self.assertLessEqual({"Enable all", "Disable all"}, offered)
+                    w.close_inspector()
+                    w.resize(1280, 800)
+                    w.redraw()
+                    for _ in range(5):
+                        self.app.processEvents()
+                    shown = [b.text() for b in w.content.findChildren(QPushButton) if b.isVisible()]
+                    self.assertIn("Enable all", shown)
+                    self.assertIn("Disable all", shown)

@@ -71,6 +71,8 @@ class Groups:
     def group_menu(self, group):
         self.menu(
             [
+                *self.bulk_actions(self.group_rows[group][0]),
+                None,
                 ("Rename group", lambda: self.rename_group(group), "edit"),
                 ("Select its mods", lambda: self.select_group(group), "select"),
                 None,
