@@ -5023,3 +5023,19 @@ class Fixture(unittest.TestCase):
         self.l.scan()
         plan.install(self.l)
         self.assertEqual(self.l.sort_list, ["First", "Third"])
+
+    def test_profile_preview_names_game_files(self):
+        w = self.window()
+        tool = self.game / "tools/dtkit-patch"
+        tool.parent.mkdir()
+        tool.write_bytes(b"saved")
+        other = w.profile_path("Other")
+        w.pack_profile(other)
+        self.assertEqual(dict(w.profile_changes(other))["Game files"], [])
+        tool.write_bytes(b"newer")  # The same size, so only the checksum differs.
+        self.assertEqual(dict(w.profile_changes(other))["Game files"], ["tools/dtkit-patch"])
+        tool.unlink()
+        (self.game / "binaries/mod_loader").unlink()
+        self.assertEqual(
+            dict(w.profile_changes(other))["Game files"], ["binaries/mod_loader, tools/dtkit-patch"]
+        )

@@ -230,17 +230,34 @@ def different_files(lib, src, mods):
     def matches(folder, files):
         for path in walk(folder):
             name = path.relative_to(folder).as_posix()
-            if name not in files or files[name][0] != path.stat().st_size:
-                return False
-            checksum = 0
-            with path.open("rb") as stream:
-                while chunk := stream.read(256 * 1024):
-                    checksum = crc32(chunk, checksum)
-            if files.pop(name)[1] != checksum:
+            if name not in files or not same_file(path, *files.pop(name)):
                 return False
         return not files
 
     return {n for n in mods if not matches(lib.folders[n], saved.get(n, {}))}
+
+
+def same_file(path, size, checksum):
+    """Whether a file has the size and checksum from a ZIP directory."""
+    if path.stat().st_size != size:
+        return False
+    found = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(256 * 1024):
+            found = crc32(chunk, found)
+    return found == checksum
+
+
+def different_game_files(lib, src):
+    """The loader files, patch tool and autopatcher that restoring this ZIP adds or replaces."""
+    with zipfile.ZipFile(src) as z:
+        saved = {e.filename: e for e in z.infolist() if e.filename in SNAPSHOT_PATHS}
+    return [
+        rel
+        for rel in SNAPSHOT_PATHS
+        if (entry := saved.get(rel))
+        and not ((live := lib.game / rel).is_file() and same_file(live, entry.file_size, entry.CRC))
+    ]
 
 
 def sources(raw):

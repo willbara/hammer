@@ -271,6 +271,7 @@ class Pages:
             ("Not in this profile", listing(gone)),
             ("Other versions", sorted(changed, key=str.casefold)),
             ("Other files", listing(replaced)),
+            ("Game files", [names(files, 40)] if (files := storage.different_game_files(lib, path)) else []),
             ("Moves", listing(history.moved(now, then))),
         ]
 
