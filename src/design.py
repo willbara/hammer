@@ -456,7 +456,7 @@ class Folding(QLabel):
 
     def minimumSizeHint(self):
         full = self.sizeHint()
-        return QSize(int(full.width() * 0.62), full.height())
+        return QSize(int(full.width() * 0.5), full.height())
 
 
 class Search(QLineEdit):
