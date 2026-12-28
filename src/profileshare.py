@@ -2,6 +2,7 @@
 """Profile codes, and mod settings that follow each profile."""
 
 import time
+from contextlib import nullcontext
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
@@ -162,17 +163,32 @@ class ProfileShare:
     def apply_code(self, name, mods):
         """Order and switch mods as the code says. The ones it does not list go to the end, turned off."""
         l = self.lib
-        before = l.config.get("profile", "Default")
-        # First, as no profile has this name yet. If the order cannot be saved, it changes back.
-        self.config("profile", name)
+        path = self.profile_path(name)
         listed = [n for n, *_ in mods if n in l.folders and n in l.order]
         l.order = listed + [n for n in l.order if n not in listed]
         l.enabled = {n for n, _, _, on, _ in mods if on and n in listed}
-        if l.dirty and not self.apply(True):
-            self.config("profile", before)
-            self.discard()  # Redraw the profile and its actions under the restored name.
+        if l.dirty and not self.confirm_order():
+            self.discard()
             return False
-        self.pack_profile(self.profile_path(name))
+        # Keep the displaced order until both the new ZIP and its active name are saved.
+        change = l.describe_changes() if l.dirty else None
+        try:
+            order = storage.transaction(l, {l.orderfile: l.prepare_order()}) if change else nullcontext()
+            with order:
+                if change:
+                    l.scan()
+                self.pack_profile(path)
+                try:
+                    self.config("profile", name)
+                except BaseException:
+                    path.unlink(missing_ok=True)  # The import always uses a fresh name.
+                    raise
+        except BaseException:
+            l.scan()
+            self.redraw()
+            raise
+        if change:
+            self.log("Mods", change)
         self.redraw()
         return True
 

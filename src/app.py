@@ -1206,16 +1206,19 @@ class Hammer(
             self.lib.order, self.lib.enabled = (v.copy() for v in self.lib.initial)
             self.redraw()
 
-    def apply(self, force=False):
-        if not (self.lib.dirty or force):
-            return True
+    def confirm_order(self):
         if self.lib.aml and not self.confirm(
             "Auto Mod Loading", "AML may override this list. Write it anyway?"
         ):
             return False
-        if any(i.kind in ("Missing", "Order") for i in self.lib.problems) and not self.confirm(
+        return not any(i.kind in ("Missing", "Order") for i in self.lib.problems) or self.confirm(
             "Clean order", "Omit missing and duplicate entries? The original order will be backed up."
-        ):
+        )
+
+    def apply(self, force=False):
+        if not (self.lib.dirty or force):
+            return True
+        if not self.confirm_order():
             return False
         try:
             self.lib.apply()

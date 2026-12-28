@@ -809,13 +809,17 @@ class Library:
         bom = "\ufeff" if original.startswith(b"\xef\xbb\xbf") else ""
         return bom + ("\r\n" if b"\r\n" in original else "\n").join(lines + [""])
 
-    def apply(self):
+    def prepare_order(self):
+        """Check the proposed order and keep the previous one before replacing it."""
         self.check()
         if set(self.order) != self.saved_dirs - SYSTEM:
             raise ValueError("Order does not match installed folders.")
         if self.raw is not None:
             atomic(self.root / "orders" / (stamp() + ".txt"), self.raw)
-        atomic(self.orderfile, self.render(self.order, self.enabled))
+        return self.render(self.order, self.enabled).encode()
+
+    def apply(self):
+        atomic(self.orderfile, self.prepare_order())
         self.log("Mods", self.describe_changes())
         self.scan()
 

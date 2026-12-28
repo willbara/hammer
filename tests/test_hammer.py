@@ -5079,7 +5079,9 @@ class Fixture(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(any(x.text() == "Friends" and x.isVisible() for x in w.findChildren(QLabel)))
         with patch.object(w, "share_profile") as share:
-            next(b for b in w.findChildren(QPushButton) if b.isVisible() and b.text().strip() == "Share").click()
+            next(
+                b for b in w.findChildren(QPushButton) if b.isVisible() and b.text().strip() == "Share"
+            ).click()
             share.assert_called_once_with(w.profile_path("Default"), True)
         with (
             patch("panels.Sheet.exec", return_value=1),
@@ -5868,7 +5870,40 @@ class Fixture(unittest.TestCase):
             w.apply_code("Shared", mods)
         self.assertEqual(self.order.read_bytes(), before)
         self.assertEqual(w.lib.config.get("profile", "Default"), "Default")
+        self.assertFalse(w.profile_path("Shared").exists())
         self.assertFalse(w.lib.dirty)
+
+    def test_failed_import_zip_keeps_the_previous_profile_and_order(self):
+        import profilecode
+
+        w = self.window()
+        shared = profilecode.encode("Friends", [("Third", 0, "", True, 0), ("Gone", 9, "", True, 5)])
+        pack = w.pack_profile
+
+        def fail_new(path):
+            if path.stem == "Friends":
+                raise OSError("disk full")
+            pack(path)
+
+        for before in (self.order.read_bytes(), None):
+            if before is None:
+                self.order.unlink()
+                w.reload()
+            with (
+                self.subTest(before=before),
+                patch("panels.Sheet.exec", return_value=1),
+                patch.object(w, "pack_profile", fail_new),
+                patch.object(w, "download_code") as fetch,
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                w.import_code(shared)
+            fetch.assert_not_called()
+            self.assertTrue(w.profile_path("Default").is_file())
+            self.assertFalse(w.profile_path("Friends").exists())
+            for lib in (w.lib, Library(self.cfg)):
+                self.assertEqual(lib.config.get("profile", "Default"), "Default")
+                self.assertEqual(lib.raw, before)
+                self.assertFalse(lib.dirty)
 
     def test_no_undo_for_a_new_framework(self):
         shutil.rmtree(self.mods / "dmf")
