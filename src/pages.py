@@ -11,7 +11,7 @@ import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -1449,7 +1449,13 @@ class Pages:
 
     def shortcut(self, nxm=False):
         command = desktop.command()
-        dest = Path.home() / (".local/share/applications" if nxm else "Desktop") / "hammer.desktop"
+        # The desktop folder has a translated name on many systems.
+        folder = (
+            Path.home() / ".local/share/applications"
+            if nxm
+            else Path(QStandardPaths.writableLocation(QStandardPaths.DesktopLocation))
+        )
+        dest = folder / "hammer.desktop"
         if not self.confirm(
             "Desktop integration",
             (
@@ -1472,11 +1478,18 @@ class Pages:
         if nxm:
             env = desktop.host_env()
             if shutil.which("update-desktop-database"):
-                subprocess.run(["update-desktop-database", str(dest.parent)], env=env, check=True)
+                # Only a cache. Desktops also find the file without it.
+                subprocess.run(["update-desktop-database", str(dest.parent)], env=env, check=False)
             cmd = (
                 ["gio", "mime", "x-scheme-handler/nxm", "hammer.desktop"]
                 if shutil.which("gio")
                 else ["xdg-mime", "default", "hammer.desktop", "x-scheme-handler/nxm"]
             )
-            subprocess.run(cmd, check=True, env=env)
+            try:
+                subprocess.run(cmd, check=True, env=env)
+            except (OSError, subprocess.CalledProcessError) as error:
+                raise ValueError(
+                    "Your desktop did not accept Hammer for Nexus links. "
+                    "Choose Hammer for nxm links in the default apps of your desktop."
+                ) from error
         self.notify("Registered Hammer for Nexus links" if nxm else "Saved a desktop shortcut", "Settings")

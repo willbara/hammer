@@ -5395,3 +5395,33 @@ class Fixture(unittest.TestCase):
         shown = [x.text() for x in w.findChildren(QLabel) if x.isVisible()]
         self.assertIn("Game folder not found", shown)
         self.assertNotIn("No setup problems", shown)
+
+    def test_the_shortcut_goes_to_the_translated_desktop_folder(self):
+        w = self.window()
+        desk = self.root / "Schreibtisch"
+        with (
+            patch("pages.QStandardPaths.writableLocation", return_value=str(desk)),
+            patch.object(w, "confirm", return_value=True) as confirm,
+        ):
+            w.shortcut()
+        self.assertIn(str(desk / "hammer.desktop"), confirm.call_args[0][1])
+        self.assertIn("Name=Hammer", (desk / "hammer.desktop").read_text())
+
+    def test_a_desktop_that_refuses_the_link_handler(self):
+        w = self.window()
+        ran = []
+
+        def run(command, **kw):
+            ran.append(command[0])
+            if kw.get("check"):
+                raise subprocess.CalledProcessError(4, command)
+
+        with (
+            patch("pages.Path.home", return_value=self.root),
+            patch("pages.shutil.which", side_effect=lambda name: "/usr/bin/" + name),
+            patch("pages.subprocess.run", side_effect=run),
+            patch.object(w, "confirm", return_value=True),
+            self.assertRaisesRegex(ValueError, "^Your desktop did not accept Hammer for Nexus links"),
+        ):
+            w.shortcut(True)
+        self.assertEqual(ran, ["update-desktop-database", "gio"])
