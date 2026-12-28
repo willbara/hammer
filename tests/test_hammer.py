@@ -4456,7 +4456,8 @@ class Fixture(unittest.TestCase):
         with patch("panels.Sheet.exec", return_value=1):
             with self.assertRaises(UnicodeDecodeError):
                 w.switch(other)
-            self.assertEqual(Library(self.cfg).config["profile"], "Other")
+            self.assertEqual(Library(self.cfg).config.get("profile", "Default"), "Default")
+            self.assertIn("Extra", w.lib.folders)
             w.sync_profile()
         with zipfile.ZipFile(w.profile_path("Default")) as z:
             self.assertIn("mods/Extra/Extra.mod", z.namelist())
@@ -5762,3 +5763,60 @@ class Fixture(unittest.TestCase):
         storage.restore(self.l, saved)
         self.assertIn('version = "1.0"', (self.mods / "First/First.mod").read_text())
         self.assertEqual((plugin.read_bytes(), disabled.read_bytes()), (b"on", b"off"))
+
+    def test_failed_switch_leaves_the_old_profile_whole(self):
+        """Every file a switch writes can fail. The old profile must still fit its files then."""
+        from hashlib import sha256
+
+        settings = self.root / "user_settings.config"
+        w = self.window()
+        w.config("settings_path", str(settings))
+        w.lib.settings = settings
+        first = self.mods / "First/First.mod"
+
+        def block(n):
+            return "fullscreen = true\nmods_settings = {\n\tFirst = {\n\t\tvalue = " + str(n) + "\n\t}\n}\n"
+
+        settings.write_text(block(1))
+        w.pack_profile(w.profile_path("Other"))
+        first.write_text('return {\n version = "9.0",\n}\n')
+        settings.write_text(block(2))
+        w.reload()
+        w.lib.settings = settings
+        w.lib.meta["First"]["notes"] = "mine"
+        dump(self.cfg / "metadata.json", w.lib.meta)
+
+        def state():
+            kept = [first, settings, self.order, self.cfg / "metadata.json"]
+            return [sha256(p.read_bytes()).hexdigest() for p in kept]
+
+        before, meta = state(), json.loads(json.dumps(w.lib.meta))
+        real = library.atomic
+        for name in ("metadata.json", "user_settings.config", "settings.json"):
+            with self.subTest(name):
+
+                def fail(path, data, name=name):
+                    if path.name == name:
+                        raise OSError("disk full")
+                    return real(path, data)
+
+                with (
+                    patch("library.atomic", fail),
+                    patch("storage.atomic", fail),
+                    patch("profileshare.atomic", fail),
+                    patch.object(w, "approve_switch", return_value=True),
+                    self.assertRaisesRegex(OSError, "disk full"),
+                ):
+                    w.switch(w.profile_path("Other"))
+                self.assertEqual(w.lib.config.get("profile", "Default"), "Default")
+                self.assertEqual(state(), before)
+                self.assertEqual(w.lib.meta, meta)
+                again = Library(self.cfg)
+                self.assertEqual(
+                    (again.config.get("profile", "Default"), again.version("First")), ("Default", "9.0")
+                )
+        with patch.object(w, "approve_switch", return_value=True):
+            w.switch(w.profile_path("Other"))
+        self.assertEqual(w.lib.config["profile"], "Other")
+        self.assertIn("value = 1", settings.read_text())
+        self.assertIn("1.0", first.read_text())

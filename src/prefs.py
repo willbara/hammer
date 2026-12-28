@@ -35,8 +35,13 @@ class Preferences:
     limit_timer = None
 
     def config(self, k, v):
+        before = dict(self.lib.config)
         self.lib.config[k] = v
-        self.lib.save()
+        try:
+            self.lib.save()
+        except OSError:
+            self.lib.config = before
+            raise
 
     def set_pref(self, key, value, title, caption):
         """A change made by the person, which belongs in the activity log."""

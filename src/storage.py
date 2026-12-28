@@ -12,6 +12,7 @@ import tempfile
 import time
 import zipfile
 from contextlib import contextmanager
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from zlib import crc32
@@ -552,9 +553,9 @@ def safe_parent(lib, path):
 
 @contextmanager
 def transaction(lib, mapping):
-    """Stage all copies before swapping. Retain displaced files until commit."""
+    """Stage all copies before swapping. An error inside puts the old files back."""
     lib.check()
-    with tempfile.TemporaryDirectory(prefix=".hammer-", dir=lib.game) as td:
+    with tempfile.TemporaryDirectory(prefix=".hammer-", dir=lib.game, ignore_cleanup_errors=True) as td:
         stage = Path(td)
         moves = []
         for i, (dst, src) in enumerate(mapping.items()):
@@ -592,7 +593,6 @@ def transaction(lib, mapping):
                 if old.exists():
                     old.rename(dst)
             raise
-    lib.scan()
 
 
 class Plan:
@@ -643,17 +643,21 @@ class Plan:
         self.files.update(other.files)
         self.sorting = other.sorting or self.sorting
 
-    def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
-        """Put the planned mods and files in place. Returns the snapshot that was made first, if any."""
+    def install(
+        self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None, commit=None
+    ):
+        """Put the planned mods and files in place. Returns the snapshot that was made first, if any.
+
+        commit writes what belongs to the same change, as its last step. When it fails, nothing changes."""
         with keeping(lib):
-            saved = self.place(lib, set(remove), restore, reason, versions, activate)
+            saved = self.place(lib, set(remove), restore, reason, versions, activate, commit)
             # Last, so an installation that fails leaves the sort order alone too.
             if self.sorting:
                 lib.set_sort_file(read(self.sorting), self.sorting.name)
                 lib.log("Mods", "Set the sort order file to " + self.sorting.name)
         return saved
 
-    def place(self, lib, remove, restore, reason, versions, activate):
+    def place(self, lib, remove, restore, reason, versions, activate, commit):
         if activate is None:
             activate = lib.pref("activate")
         if not remove <= set(lib.folders) | set(lib.broken):
@@ -700,39 +704,60 @@ class Plan:
                 raw = lib.render(lib.with_new([n for n in lib.order if n not in remove], new), enabled)
                 raw = raw.encode()
             mapping[lib.orderfile] = raw
-            with transaction(lib, mapping):
-                if lib.orderfile.read_bytes() != raw:
-                    raise OSError("Failed to verify saved order")
-            for n in set(self.mods) | remove:
-                item = lib.meta.setdefault(n, {})
-                for k in VERSION_FIELDS:
-                    item.pop(k, None)
-                if versions and versions.get(n):
-                    item["version"] = versions[n]
-                    item["version_source"] = "Snapshot"
-                elif n in self.mods:
-                    item["version_source"] = "Unversioned install"
-                # What the mod looked like when it was installed, to notice edits before an update.
-                item.pop("installed_digest", None)
-                item.pop("installed_at", None)
-                if n in self.mods:
-                    item["installed_at"] = time.time()
-                    item["installed_digest"] = digest = folder_digest(lib.mods / n)
-                    if item.get("version") and digest:
-                        item["version_digest"] = digest
-                    mid, fid = self.sources.get(n, (0, 0))
-                    if fid and mid:
-                        # These files were downloaded from that page, whatever the mod was linked to since.
-                        if mid != nxid(lib.info(n).get("url")):
-                            item["url"] = NEXUS + str(mid)
-                            item.pop("nexus_picture_url", None)
-                        item["file_id"] = fid
-            dump(lib.root / "metadata.json", lib.meta)
+            record = lib.root / "metadata.json"
+            meta, written = deepcopy(lib.meta), record.read_bytes() if record.is_file() else None
+            swapped = False
+            try:
+                with transaction(lib, mapping):
+                    swapped = True
+                    lib.scan()
+                    if lib.orderfile.read_bytes() != raw:
+                        raise OSError("Failed to verify saved order")
+                    self.describe(lib, remove, versions)
+                    dump(record, lib.meta)
+                    if commit:
+                        commit()
+            except BaseException:
+                if swapped:
+                    lib.meta = meta
+                    lib.scan()
+                    if written is None:
+                        record.unlink(missing_ok=True)
+                    elif record.read_bytes() != written:
+                        atomic(record, written)
+                raise
             return saved
         return None
 
+    def describe(self, lib, remove, versions):
+        """Note where the new files come from in the mods' records."""
+        for n in set(self.mods) | remove:
+            item = lib.meta.setdefault(n, {})
+            for k in VERSION_FIELDS:
+                item.pop(k, None)
+            if versions and versions.get(n):
+                item["version"] = versions[n]
+                item["version_source"] = "Snapshot"
+            elif n in self.mods:
+                item["version_source"] = "Unversioned install"
+            # What the mod looked like when it was installed, to notice edits before an update.
+            item.pop("installed_digest", None)
+            item.pop("installed_at", None)
+            if n in self.mods:
+                item["installed_at"] = time.time()
+                item["installed_digest"] = digest = folder_digest(lib.mods / n)
+                if item.get("version") and digest:
+                    item["version_digest"] = digest
+                mid, fid = self.sources.get(n, (0, 0))
+                if fid and mid:
+                    # These files were downloaded from that page, whatever the mod was linked to since.
+                    if mid != nxid(lib.info(n).get("url")):
+                        item["url"] = NEXUS + str(mid)
+                        item.pop("nexus_picture_url", None)
+                    item["file_id"] = fid
 
-def restore(lib, src, only=None):
+
+def restore(lib, src, only=None, commit=None):
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         extract(src, root)
@@ -759,7 +784,8 @@ def restore(lib, src, only=None):
             if only not in plan.mods:
                 raise ValueError("This backup does not contain " + only)
             plan.mods = {only: plan.mods[only]}
-            plan.install(lib, plan.mods.keys() & lib.broken.keys(), reason="Restore mod", versions=versions)
+            broken = plan.mods.keys() & lib.broken.keys()
+            plan.install(lib, broken, reason="Restore mod", versions=versions, commit=commit)
         else:
             for rel in SNAPSHOT_PATHS:
                 if (root / rel).is_file():
@@ -767,7 +793,7 @@ def restore(lib, src, only=None):
             if any(n.lower() in SYSTEM and n not in SYSTEM for n in plan.mods):
                 raise ValueError("Invalid core folder")
             remove = (set(lib.order) - set(plan.mods)) | (plan.mods.keys() & lib.broken.keys())
-            plan.install(lib, remove, order.read_bytes(), "Restore", versions)
+            plan.install(lib, remove, order.read_bytes(), "Restore", versions, commit=commit)
 
 
 def patch(lib, enable):

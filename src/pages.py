@@ -262,9 +262,8 @@ class Pages:
             return
         if not self.game_closed():
             return
-        storage.restore(self.lib, path)
+        storage.restore(self.lib, path, commit=lambda: self.adopt(path))
         self.redraw()
-        self.load_mod_settings(path)
         self.notify(f"Reset profile {path.stem} to its last sync", "Backups")
 
     def switch(self, path):
@@ -275,11 +274,9 @@ class Pages:
         if not self.clean() or not self.approve_switch(path) or not self.game_closed():
             return
         self.pack_profile(self.profile_path(self.lib.config.get("profile", "Default")))
-        storage.restore(self.lib, path)
-        # Before anything else can fail. Under the old name, the next sync would replace the wrong profile.
-        self.config("profile", path.stem)
+        # The files and the name change together. Under the old name, the next sync would replace the wrong profile.
+        storage.restore(self.lib, path, commit=lambda: self.adopt(path))
         self.pending_code = None
-        self.load_mod_settings(path)
         self.show_page()
         self.notify("Switched to profile " + path.stem, "Backups")
 

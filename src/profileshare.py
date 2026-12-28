@@ -243,6 +243,19 @@ class ProfileShare:
     def pack_profile(self, path):
         storage.pack(self.lib, path, mod_settings=self.lib.pref("profile_settings"))
 
+    def adopt(self, path):
+        """Take over a profile's mod settings and name, as the last step of restoring it. Both or neither."""
+        settings = self.lib.settings
+        before = settings.read_bytes() if settings.is_file() else None
+        try:
+            self.load_mod_settings(path)
+            if self.lib.config.get("profile", "Default") != path.stem:
+                self.config("profile", path.stem)
+        except BaseException:
+            if before is not None and settings.read_bytes() != before:
+                atomic(settings, before)
+            raise
+
     def load_mod_settings(self, path):
         """Put a profile's saved mod settings into the game's settings file."""
         settings = self.lib.settings
