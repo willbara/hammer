@@ -4523,11 +4523,7 @@ class Fixture(unittest.TestCase):
             self.wait_request(w)
         self.assertIn("last_check", w.lib.config)
         self.assertTrue(w.lib.latest["First"]["retry"])
-        w.lib.meta["First"]["nexus_file_pattern"] = "stable"
-        files = [
-            {"name": name, "file_id": fid, "category_id": 1, "version": "2.0"}
-            for fid, name in enumerate(("Stable", "Experimental"), 10)
-        ]
+        files = [{"name": "Stable", "file_id": 10, "category_id": 1, "version": "2.0"}]
         with patch("online.api", return_value={"files": files}) as api:
             w.recheck()
             self.wait_request(w)
@@ -4537,8 +4533,6 @@ class Fixture(unittest.TestCase):
             api.reset_mock()
             w.recheck()
             api.assert_not_called()
-        self.assertIsNone(choose_file(files, "e"))
-        self.assertIsNone(choose_file(files, "absent"))
 
     def test_one_missing_mod_does_not_repeat_the_update_check(self):
         w = self.window()

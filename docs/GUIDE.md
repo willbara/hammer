@@ -48,7 +48,7 @@ Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://w
 
 Use **Skip** to ignore one release or **Pin** to keep the current version until you unpin it. Find both under **Ignored updates**. If Hammer cannot identify a release, check [Files](screenshots/files.png) before choosing a download.
 
-Daily and weekly checks retry temporary server errors on the next half-hour check while Hammer is open. If a mod has several main files, Hammer uses its saved `nexus_file_pattern` in `metadata.json` when it matches exactly one name or filename.
+Daily and weekly checks retry temporary server errors on the next half-hour check while Hammer is open.
 
 ### Browser links and collections
 
