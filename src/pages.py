@@ -203,7 +203,7 @@ class Pages:
 
     def backup_title(self, path):
         """A backup as a message names it."""
-        return f"“{storage.snapshot_name(path)}” of {self.saved_at(path)}"
+        return f"“{storage.snapshot_name(path, self.lib)}” of {self.saved_at(path)}"
 
     def profile_menu(self, path, active):
         items = [
@@ -425,7 +425,7 @@ class Pages:
         for p in files if self.show_older else files[:RECENT]:
             own = storage.manual(p)
             self.panel(
-                storage.snapshot_name(p),
+                storage.snapshot_name(p, self.lib),
                 self.date_size(p),
                 [
                     *([d.badge("Kept", "badgeQuiet")] if own else []),
@@ -483,7 +483,8 @@ class Pages:
         )
 
     def name_backup(self, path):
-        now = storage.snapshot_name(path)
+        # A mod's title can have characters that a file name cannot.
+        now = " ".join(re.sub(r'[\\/:*?"<>|]', " ", storage.snapshot_name(path, self.lib))[:80].split())
         name, ok = self.ask_text(
             "Name this backup",
             "Named backups are never deleted automatically.",
@@ -492,7 +493,7 @@ class Pages:
         if ok and (name.strip() or not storage.manual(path)):
             old = self.backup_title(path)
             named = storage.rename_snapshot(path, name)
-            self.log("Backups", f"Named the backup {old} “{storage.snapshot_name(named)}”")
+            self.log("Backups", f"Named the backup {old} “{storage.snapshot_name(named, self.lib)}”")
             self.redraw()
 
     def snapshot_mods(self, path):
@@ -502,7 +503,7 @@ class Pages:
         if not mods and not broken:
             raise ValueError("No mods in this backup.")
         on = storage.enabled_in(path)
-        dlg, l = self.dialog(storage.snapshot_name(path), 560)
+        dlg, l = self.dialog(storage.snapshot_name(path, self.lib), 560)
         l.addWidget(
             label(
                 f"{len(mods)} mods, {len(on & set(mods))} of them on. {self.date_size(path)}.", "muted", True
@@ -541,7 +542,9 @@ class Pages:
             return
         path = storage.backup(self.lib, storage.manual_reason(name))
         self.show_page()
-        self.hint(f"Saved the backup {storage.snapshot_name(path)}" if name.strip() else "Mods backed up")
+        self.hint(
+            f"Saved the backup {storage.snapshot_name(path, self.lib)}" if name.strip() else "Mods backed up"
+        )
 
     def delete_backup(self, path):
         title = self.backup_title(path)
@@ -598,7 +601,7 @@ class Pages:
             with zipfile.ZipFile(p) as z:
                 if f"mods/{n}/{n}.mod" not in z.namelist():
                     continue
-            title = f"{self.saved_at(p)}   {storage.snapshot_name(p)}"
+            title = f"{self.saved_at(p)}   {storage.snapshot_name(p, self.lib)}"
             if title in found:  # Two in one minute.
                 title += f" ({p.stem[17:19]} s)"
             found[title] = p

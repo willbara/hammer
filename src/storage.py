@@ -387,7 +387,9 @@ def backup(lib, reason="Manual", extras=()):
         extras,
         lib.pref("backup_settings"),
     )
-    lib.log("Backups", f"Saved backup “{snapshot_name(path)}”   ·   {path.stat().st_size / 1048576:.1f} MB")
+    lib.log(
+        "Backups", f"Saved backup “{snapshot_name(path, lib)}”   ·   {path.stat().st_size / 1048576:.1f} MB"
+    )
     if not manual(path):
         prune(lib)
     return path
@@ -416,13 +418,18 @@ BEFORE = {
 }
 
 
-def snapshot_name(path):
+def snapshot_name(path, lib):
     """What a snapshot is called, without its time."""
     reason = path.stem.split(" ", 2)[-1]
     if manual(path):
         return reason.removeprefix("Manual ") or reason
     start = next((s for s in BEFORE if f"{reason} ".startswith(s + " ")), "")
-    return f"Before {BEFORE[start]}{reason.removeprefix(start)}" if start else reason
+    if not start:
+        return reason
+    what = reason.removeprefix(start).strip()
+    if what and not re.fullmatch(r"\d+ mods", what):
+        what = lib.title(what)
+    return f"Before {BEFORE[start]} {what}".strip()
 
 
 def manual_reason(name):
@@ -451,7 +458,7 @@ def prune(lib):
         total += f.stat().st_size
         if i and ((limit and i >= limit) or (size and total > size)):
             f.unlink()
-            lib.log("Backups", f"Deleted the old automatic backup “{snapshot_name(f)}”")
+            lib.log("Backups", f"Deleted the old automatic backup “{snapshot_name(f, lib)}”")
 
 
 # Each automatic snapshot that can be turned off. Restoring and switching profiles always saves one.

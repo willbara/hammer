@@ -1707,8 +1707,10 @@ class Fixture(unittest.TestCase):
             plan.add(self.archive(files))
             plan.install(self.l)
         storage.Plan().install(self.l, remove={"A"}, reason="Removal")
-        names = [storage.snapshot_name(p) for p in sorted((self.cfg / "backups").glob("*.zip"))]
-        self.assertEqual(names, ["Before updating First", "Before installing 2 mods", "Before removing A"])
+        names = [storage.snapshot_name(p, self.l) for p in sorted((self.cfg / "backups").glob("*.zip"))]
+        self.assertEqual(
+            names, ["Before updating First Mod", "Before installing 2 mods", "Before removing A"]
+        )
 
     def test_numbered_browser_download(self):
         from nexus_downloads import Approvals
@@ -3832,7 +3834,7 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "ask_text", return_value=("x", False)):
             w.manual_backup()
         files = sorted((self.cfg / "backups").glob("*.zip"))
-        self.assertEqual([storage.snapshot_name(p) for p in files], ["Before the patch", "Manual"])
+        self.assertEqual([storage.snapshot_name(p, self.l) for p in files], ["Before the patch", "Manual"])
         self.assertIn("Before the patch", self.texts(w))
         # Named ones survive the limit, and naming an automatic one keeps it too.
         w.config("limit", 1)
@@ -3841,7 +3843,7 @@ class Fixture(unittest.TestCase):
             w.name_backup(first)
         for _ in range(3):
             storage.backup(w.lib, "Manualish Update")
-        names = [storage.snapshot_name(p) for p in sorted((self.cfg / "backups").glob("*.zip"))]
+        names = [storage.snapshot_name(p, self.l) for p in sorted((self.cfg / "backups").glob("*.zip"))]
         self.assertEqual(names, ["Before the patch", "Manual", "Good one", "Manualish Update"])
 
     def test_snapshot_lists_its_mods(self):
@@ -5683,16 +5685,23 @@ class Fixture(unittest.TestCase):
     def test_backup_messages_use_the_name_on_the_page(self):
         w = self.window()
         path = storage.backup(w.lib, "Update First")
-        title = f"“Before updating First” of {w.saved_at(path)}"
+        title = f"“Before updating First Mod” of {w.saved_at(path)}"
         with (
             patch.object(w, "ask_item", side_effect=lambda title, prompt, items: (items[0], True)) as offered,
             patch.object(w, "decision", return_value=1) as question,
         ):
             w.single_restore("First")
         self.assertEqual(offered.call_args[0][0], "Restore First Mod")
-        self.assertTrue(offered.call_args[0][2][0].endswith("   Before updating First"))
+        self.assertTrue(offered.call_args[0][2][0].endswith("   Before updating First Mod"))
         self.assertIn(f"Replace First Mod with the copy in {title}?", question.call_args[0][1])
         self.assertEqual(w.status.text(), f"Restored First Mod from {title}")
+        w.lib.meta["First"]["name"] = 'First: "A/B"'
+        with patch.object(w, "ask_text", return_value=("", False)) as named:
+            w.name_backup(path)
+        self.assertEqual(
+            storage.manual_reason(named.call_args[1]["text"]), "Manual Before updating First A B"
+        )
+        w.lib.meta["First"]["name"] = "First Mod"
         with patch.object(w, "confirm", return_value=True) as asked:
             w.delete_backup(path)
         self.assertEqual(asked.call_args[0][1], f"Permanently delete {title}?")
