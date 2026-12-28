@@ -4990,3 +4990,21 @@ class Fixture(unittest.TestCase):
             self.l.config["backup_install"] = False
             plan.install(self.l)
         self.assertTrue((self.mods / "Fresh").is_dir())
+
+    def test_removal_says_how_many_mods_it_covers(self):
+        w = self.window()
+        for i in range(30):
+            (self.mods / f"Mod{i:02}").mkdir()
+            (self.mods / f"Mod{i:02}/Mod{i:02}.mod").write_text("return {}")
+        w.reload()
+        asked = []
+        with patch.object(w, "confirm", lambda title, text, *a: asked.append(text)):
+            w.remove([f"Mod{i:02}" for i in range(30)])
+            w.config("backup_remove", False)
+            w.remove([f"Mod{i:02}" for i in range(30)])
+            w.remove(["Mod01"])
+        self.assertIn("remove these 30 folders?", asked[0])
+        self.assertTrue(asked[0].endswith("Mod24\nand 5 more"), asked[0])
+        self.assertIn("Permanently delete these 30 folders?", asked[1])
+        self.assertIn("Permanently delete this folder?", asked[2])
+        self.assertNotIn("more", asked[2])

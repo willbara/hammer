@@ -1686,15 +1686,19 @@ class Hammer(
             else ""
         )
         saved = storage.wanted(self.lib, "Removal")
+        these = "this folder" if len(names) == 1 else f"these {len(names)} folders"
         question = (
-            "Back up and remove these folders?"
+            f"Back up and remove {these}?"
             if saved
-            else "Permanently delete these folders? Automatic backups before removing are off."
+            else f"Permanently delete {these}? Automatic backups before removing are off."
         )
+        listed = sorted(names)[:25]
+        if len(names) > len(listed):
+            listed.append(f"and {len(names) - len(listed)} more")
         if (
             self.confirm(
                 "Remove mods",
-                question + "\n\n" + "\n".join(sorted(names)[:25]) + warning,
+                question + "\n\n" + "\n".join(listed) + warning,
                 "Remove",
                 "danger",
             )
