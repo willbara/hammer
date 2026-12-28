@@ -1442,9 +1442,8 @@ class Hammer(
         self.menu(
             [
                 ("Install archives…", self.files, "download"),
-                ("Install folder…", self.folder, "folder"),
+                ("Install folder or Vortex staging…", self.folder, "folder"),
                 ("Paste NXM link…", self.paste_link, "link"),
-                ("Import Vortex staging folder…", self.folder, "layers"),
                 ("Browse mods", lambda: self.go("Browse"), "compass"),
             ]
         )
