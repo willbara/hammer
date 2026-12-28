@@ -8,7 +8,7 @@
 
 - **Install** by dropping folders, archives or a Vortex staging directory onto Hammer. Vortex imports copy the mods and leave the original deployment, rules and profiles alone. Review replacements carefully. Installing a replacement overwrites the whole mod folder. Hammer names any mod whose files changed since it installed them, because those changes would be lost.
 - **New downloads** are offered at the top of the window when a mod archive arrives in your download folder. Turn this off in **Settings → Nexus Mods**.
-- **Enable or disable** several mods, then select **Apply changes** to save them together. Until then, **Ctrl+Z** takes back one change at a time and **Ctrl+Shift+Z** repeats it. After you install, update or remove a mod, the notice at the bottom has its own **Undo** button for a few seconds if Hammer made a backup.
+- **Enable or disable** several mods, then select **Apply changes** to save them together. Until then, **Ctrl+Z** takes back one change at a time and **Ctrl+Shift+Z** repeats it. After you install, update or remove a mod, the notice at the bottom has its own **Undo** button for a few seconds if Hammer made a backup. **Ctrl+Z** uses it too when nothing else is pending. Installations that include loader files or a sort order have no Undo. Use [Backups](#backups) for the loader files.
 - **Select several mods** with Shift+click for a range or Ctrl+click for one more. `Ctrl+A` selects all of them and `Delete` removes the selected ones after a question.
 - **Reset a mod** to its default settings with **Reset to defaults** in its [mod settings](screenshots/mod-settings.png). Presets and positions it saved are reset too. Hammer backs up your settings first.
 - **Copy mod list** in the **More** menu copies your mods in load order with their versions, ready to paste in a chat or bug report.
@@ -42,29 +42,31 @@ Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://w
 
 ### Update mods
 
+With a free account, first select **Settings → Nexus Mods → Register NXM**, so that the download buttons on the website open in Hammer. [Browser links](#browser-links-and-collections) explains what this changes.
+
 1. Open [Updates](screenshots/updates.png) and select **Check updates**. Hammer also checks the [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8).
 2. Choose the mods you want and select **Update selected**. Premium accounts can download directly. With a free account, choose **Open Nexus** for each file in [Nexus downloads](screenshots/nexus-downloads.png) and approve it in your browser using the same account.
 3. Review the versions and requirements, then select **Install**. If some files fail, Hammer names them and offers the rest. If a link expires, request another or choose **Manual** and save the archive to your download folder.
 
-Use **Skip** to ignore one release or **Pin** to keep the current version until you unpin it. Find both under **Ignored updates**. If Hammer cannot identify a release, check [Files](screenshots/files.png) before choosing a download.
+Use **Skip** to ignore one release or **Pin** to keep the current version until you unpin it. Find both under **Ignored updates**. The loader and framework stay under **Core components** with a badge instead. When a mod has several main files on Nexus, Hammer cannot tell which one is yours. Select **Files** beside the mod to choose one.
 
 Daily and weekly checks retry temporary server errors on the next half-hour check while Hammer is open.
 
 ### Browser links and collections
 
-**Settings → Nexus Mods → Register NXM** changes the desktop's default handler for Nexus links **across all games**. Hammer accepts Darktide links only. To keep your existing handler, use **Add mods → Paste NXM link**.
+**Settings → Nexus Mods → Register NXM** changes the desktop's default handler for Nexus links **across all games**. Hammer accepts Darktide links only. To keep your existing handler, use **Add mods → Paste NXM link**. The links open the AppImage from where it was when you registered it. If you move or rename the file, select **Register again**.
 
 Collections install into the active setup. Switch to a separate profile first if you want to keep the collection separate. Hammer skips custom collection installers and third-party overrides.
 
 ## Profiles
 
-The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** lists what changes, including mods it adds turned off and files that differ within the same version. It saves the outgoing setup and makes a backup, then replaces your mod folders, local edits included. **Sync** updates the saved copy of your active profile. **Reset to last sync** restores it. Finish or stop the problem finder before you save or change profiles.
+The active profile is your live game setup. In [Profiles](screenshots/profiles.png), **New profile** saves a separate copy. **Switch** lists what changes, including mods it adds turned off and files that differ within the same version. It saves the outgoing setup and makes a backup, then replaces your mod folders, local edits included. **Sync** updates the saved copy of your active profile. **Reset to last sync** goes back to that copy, mod settings included. Finish or stop the problem finder before you save or change profiles, or restore a full backup or load order.
 
-By default, each profile keeps its own mod options. Graphics settings, other game settings and Hammer notes are shared.
+By default, each profile keeps its own mod settings. Graphics settings, other game settings and Hammer notes are shared.
 
 - [Share](screenshots/share-profile.png) creates a code containing mod names, order, enabled states, Nexus pages and exact file IDs when known. It contains no mod files. Older saved profiles may lack file IDs.
 - **Import → Profile code** saves your setup, activates the imported profile and disables unlisted mods. Hammer can download missing Nexus mods. Install local mods separately.
-- **Export ZIP** includes files and can contain hidden files and local edits. Review the archive before sharing it.
+- **Export ZIP** includes the mod files, your mod settings, and possibly hidden files and local edits. Review the archive before sharing it.
 
 ## Backups
 
@@ -90,13 +92,15 @@ Hammer writes down the load order and versions when the game starts while Hammer
 | A bug has no obvious cause | Start **Problem finder** in Issues. It tests the likeliest mods first. Play, then answer **Still broken** or **Problem gone**. When you look for a crash, Hammer reads the game's log and suggests the answer. **Take back answer** returns to the test before. **Stop and restore** brings back your setup. |
 | Something changed unexpectedly | Search [Game tools → Hammer activity](screenshots/activity.png) for installs, updates, launches and errors. |
 
+Found a bug in Hammer? [Report it on GitHub](https://github.com/willbara/hammer/issues) with what you did and the matching lines of `activity.log`. Check the lines for personal details first, such as folder names.
+
 Ignoring an issue suppresses its launch warning. Restore it from **Issues → Ignored**. Crash reports and overlap checks offer clues, and some problems involve several mods.
 
 ## Settings and data
 
 Search [Settings](screenshots/settings.png) for any preference. [Appearance](screenshots/appearance.png) covers colours, scale and card size. If you keep Hammer in the system tray, select **Quit** from its tray menu to exit.
 
-Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/share/Hammer`. Open it from **Settings → Locations**. If one of its own files is damaged, Hammer keeps it beside the new one with `damaged` in its name, so you can repair it. Exporting preferences excludes folder paths, login details, profiles and window size.
+Hammer stores profiles, backups, cached files and `activity.log` in `~/.local/share/Hammer`. Open it from **Settings → Locations**. If one of its own files is damaged or has values Hammer cannot use, Hammer keeps a copy with `damaged` in its name and carries on with what it can read. Exporting preferences excludes folder paths, login details, profiles and window size.
 
 ## Keyboard shortcuts
 
@@ -108,7 +112,7 @@ Change these in [Settings → Shortcuts](screenshots/shortcuts.png), where more 
 | `Ctrl+F` | Search the current page |
 | `Ctrl+O` | Choose archives |
 | `Ctrl+S` | Apply pending switches and load order |
-| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo or redo one pending change |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo or redo one pending change. `Ctrl+Z` also takes back a mod you just installed or removed |
 | `Ctrl+M` | Select several mods |
 | `Ctrl+A`, `Delete` | Select all mods on Installed, or remove the selected ones |
 | `Ctrl+U` | Check for updates |
