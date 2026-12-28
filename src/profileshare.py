@@ -186,8 +186,8 @@ class ProfileShare:
             items, unavailable = result
             if unavailable:
                 self.message(
-                    "Choose files on Nexus",
-                    "No unique matching file was available for " + ", ".join(unavailable) + ".",
+                    "Choose these files on Nexus",
+                    "Hammer cannot tell which file to get for " + ", ".join(unavailable) + ".",
                 )
             if items:
                 self.batch(items)

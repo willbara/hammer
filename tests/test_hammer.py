@@ -378,8 +378,8 @@ class Fixture(unittest.TestCase):
         shutil.rmtree(self.mods / "Second")
         w.lib.scan()
         changes = dict(w.profile_changes(other))
-        self.assertEqual(changes["Installs disabled"], ["Second"])
-        self.assertEqual(changes["Replaces different files"], ["First Mod"])
+        self.assertEqual(changes["Adds, turned off"], ["Second"])
+        self.assertEqual(changes["Other files"], ["First Mod"])
         with patch("panels.Sheet.exec", return_value=1):
             w.switch(other)
         with zipfile.ZipFile(w.profile_path("Default")) as outgoing:

@@ -204,7 +204,7 @@ class CrashPage:
         title = lib.title(n)
         choice = self.decision(
             "Restore earlier version",
-            f"Replace {title} {now} with {version} from a backup? Hammer backs up the current files first.",
+            f"Replace {title} {now} with {version} from your backups?",
             [(2, f"Restore and skip {now}", ""), (1, "Restore only", "primary")],
         )
         if not choice or not self.game_closed():

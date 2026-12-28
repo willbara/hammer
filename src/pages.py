@@ -264,13 +264,13 @@ class Pages:
         common = lib.folders.keys() & versions.keys()
         replaced = storage.different_files(lib, path, common - versions_changed.keys())
         return [
-            ("Installs disabled", listing(versions.keys() - lib.folders.keys() - on - CORE.keys())),
-            ("Installs components", listing((versions.keys() & CORE.keys()) - lib.folders.keys())),
+            ("Adds, turned off", listing(versions.keys() - lib.folders.keys() - on - CORE.keys())),
+            ("Adds", listing((versions.keys() & CORE.keys()) - lib.folders.keys())),
             ("Turns on", listing(on - now.mods)),
             ("Turns off", listing(now.mods - on - gone)),
             ("Not in this profile", listing(gone)),
             ("Other versions", sorted(changed, key=str.casefold)),
-            ("Replaces different files", listing(replaced)),
+            ("Other files", listing(replaced)),
             ("Moves", listing(history.moved(now, then))),
         ]
 
@@ -288,12 +288,7 @@ class Pages:
         dlg, l = self.dialog("Switch to " + path.stem, 560)
         active = self.lib.config.get("profile", "Default")
         l.addWidget(
-            label(
-                f"Saves your setup as {active} first, then replaces managed folders and local edits. "
-                "Only switch to profiles you trust.",
-                "muted",
-                True,
-            )
+            label(f"Saves your setup as {active} first. Only switch to profiles you trust.", "muted", True)
         )
         try:
             parts = self.profile_changes(path)
@@ -302,7 +297,7 @@ class Pages:
         else:
             self.list_changes(l, parts)
             if not any(lines for _, lines in parts):
-                l.addWidget(label("No changes to mod files or load order detected.", "", True))
+                l.addWidget(label("It has the same mods as your setup now.", "", True))
         l.addLayout(row(None, btn("Cancel", dlg.reject), btn("Switch", dlg.accept, "layers", "primary")))
         return bool(dlg.exec())
 
