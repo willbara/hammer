@@ -5432,3 +5432,14 @@ class Fixture(unittest.TestCase):
         w.follow_game("starting", time.time())  # The first copy ended after a moment.
         self.assertTrue(w.second_copy)
         self.assertFalse(w.restarting)  # Read after closing, to open Hammer again.
+
+    def test_a_folder_hammer_cannot_manage_does_not_block_changes(self):
+        odd = self.mods / "#old"
+        odd.mkdir()
+        (odd / "#old.mod").write_text("return {}")
+        self.l.scan()
+        self.assertIn("Unmanaged", [i.kind for i in self.l.issues()])
+        self.l.enabled.add("Second")
+        self.l.apply()
+        self.assertIn(b"\r\nSecond", self.order.read_bytes())
+        self.assertTrue((odd / "#old.mod").is_file())

@@ -777,7 +777,11 @@ class Library:
         if (self.orderfile.read_bytes() if self.orderfile.exists() else None) != self.raw:
             raise ValueError("Load order changed outside Hammer. Refresh to review it before writing.")
         current = (
-            {p.name for p in self.mods.iterdir() if not p.is_symlink() and (p / (p.name + ".mod")).is_file()}
+            {
+                p.name
+                for p in self.mods.iterdir()
+                if valid(p.name) and not p.is_symlink() and (p / (p.name + ".mod")).is_file()
+            }
             if self.mods.exists()
             else set()
         )
