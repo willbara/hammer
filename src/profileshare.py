@@ -139,8 +139,8 @@ class ProfileShare:
         current = self.profile_path(l.config.get("profile", "Default"))
         self.pack_profile(current)
         self.pending_code = None
-        self.config("profile", name)
-        self.apply_code(name, mods)
+        if not self.apply_code(name, mods):
+            return
         self.log("Backups", f"Created profile {name} from a code   ·   {len(mods)} mods")
         if missing:
             self.pending_code = (name, mods, time.monotonic(), {n for n, *_ in missing})
@@ -154,15 +154,19 @@ class ProfileShare:
         return candidate
 
     def apply_code(self, name, mods):
-        """Order and switch mods as the code says. The ones it does not list go to the end, turned off."""
+        """Order and switch mods as the code says. The ones it does not list go to the end, turned off.
+        The profile only becomes the active one when that is saved."""
         l = self.lib
         listed = [n for n, *_ in mods if n in l.folders and n in l.order]
         l.order = listed + [n for n in l.order if n not in listed]
         l.enabled = {n for n, _, _, on, _ in mods if on and n in listed}
-        if l.dirty:
-            self.apply(True)
+        if l.dirty and not self.apply(True):
+            self.discard()
+            return False
+        self.config("profile", name)
         self.pack_profile(self.profile_path(name))
         self.redraw()
+        return True
 
     def download_code(self, missing):
         def run(progress):
@@ -226,7 +230,7 @@ class ProfileShare:
                 position = order.index(n) + 1
         lib.order = order
         if lib.dirty and not self.apply(True):
-            return
+            return self.discard()
         self.pack_profile(self.profile_path(name))
         self.redraw()
 

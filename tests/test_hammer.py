@@ -5039,3 +5039,32 @@ class Fixture(unittest.TestCase):
         self.assertEqual(
             dict(w.profile_changes(other))["Game files"], ["binaries/mod_loader, tools/dtkit-patch"]
         )
+
+    def test_declined_order_keeps_the_active_profile(self):
+        import profilecode
+
+        w = self.window()
+        (self.mods / "AML").mkdir()
+        (self.mods / "AML/AML.mod").write_text("return {}")
+        w.reload()
+        before, order, on = self.order.read_bytes(), w.lib.order.copy(), w.lib.enabled.copy()
+        shared = profilecode.encode("Friends", [("Third", 0, "", True, 0), ("Gone", 9, "", True, 5)])
+        with (
+            patch("panels.Sheet.exec", return_value=1),
+            patch.object(w, "confirm", return_value=False) as asked,
+            patch.object(w, "download_code") as fetch,
+        ):
+            w.import_code(shared)
+            asked.assert_called_once()
+            fetch.assert_not_called()
+        self.assertEqual(w.lib.config.get("profile", "Default"), "Default")
+        self.assertFalse(w.profile_path("Friends").exists() or w.pending_code)
+        self.assertEqual((self.order.read_bytes(), w.lib.order, w.lib.enabled), (before, order, on))
+        with (
+            patch("panels.Sheet.exec", return_value=1),
+            patch.object(w, "confirm", return_value=True),
+            patch.object(w, "download_code") as fetch,
+        ):
+            w.import_code(shared)
+            fetch.assert_called_once()
+        self.assertEqual((w.lib.config["profile"], Library(self.cfg).enabled), ("Friends", {"Third"}))
