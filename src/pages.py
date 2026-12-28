@@ -114,9 +114,9 @@ class Pages:
         if key:
             l.addWidget(d.glyph(key, d.tone(tone, key), 20))
         text = box(QVBoxLayout, space=4)
-        text.addWidget(label(title, "head", True))
+        text.addWidget(label(d.breakable(title), "head", True))
         if desc:
-            text.addWidget(label(desc, "muted", True))
+            text.addWidget(label(d.breakable(desc), "muted", True))
         l.addLayout(text, 1)
         for w in actions:
             l.addWidget(w)

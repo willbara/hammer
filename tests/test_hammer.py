@@ -5511,3 +5511,28 @@ class Fixture(unittest.TestCase):
         plan.install(self.l, activate=True)
         self.assertEqual(self.l.order, ["First", "Zeal", "Second", "Needed", "Third", "Other", "Able"])
         self.assertEqual([i for i in self.l.issues() if i.kind == "Priority" and i.target == "Zeal"], [])
+
+    def test_long_names_stay_inside_a_small_window(self):
+        group = "Loadout and weapon customization tools"
+        dump(
+            self.cfg / "metadata.json",
+            {
+                "First": {"name": "First Mod", "group": group},
+                "Second": {"name": "NoSpacesInThisName" * 6, "url": NEXUS + "2", "version": "1"},
+            },
+        )
+        dump(self.cfg / "updates.json", {"Second": {"version": "2", "file_id": 5, "page": 2}})
+        w = self.window()
+        w.resize(930, 610)
+        w.go("Installed")
+        w.details("First")
+        for _ in range(3):
+            self.app.processEvents()
+        heading = next(b for b in w.content.findChildren(design.Heading) if b.text().strip() == group)
+        self.assertLessEqual(w.content.width(), w.area.viewport().width())
+        self.assertEqual(heading.minimumSizeHint().width(), 90)
+        w.close_inspector()
+        for page in ("Updates", "Issues"):
+            w.go(page)
+            self.app.processEvents()
+            self.assertLessEqual(w.content.width(), w.area.viewport().width(), page)

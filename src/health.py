@@ -332,7 +332,7 @@ class Health:
         frame.setAttribute(Qt.WA_StyledBackground)
         content = box(QHBoxLayout, frame, (14, 9, 10, 9), 11)
         content.addWidget(d.glyph(key, d.tone(tone), 18))
-        content.addWidget(label(title, "head"))
+        content.addWidget(d.Folding(title))
         content.addWidget(d.Elided(text), 1)
         for w in actions:
             content.addWidget(w)

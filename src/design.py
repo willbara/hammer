@@ -33,7 +33,9 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStyle,
     QStyledItemDelegate,
+    QStyleOptionButton,
     QStyleOptionViewItem,
+    QStylePainter,
     QVBoxLayout,
     QWidget,
 )
@@ -264,6 +266,11 @@ def label(s, style="", wrap=False):
     return w
 
 
+def breakable(s):
+    """Let very long words, such as some folder names, break onto the next line instead of widening the page."""
+    return re.sub(r"\S{28,}", lambda m: re.sub(r"(.{14})(?=.)", "\\1\u200b", m[0]), str(s))
+
+
 def rich(head, detail):
     """One label with a main part and a quieter one after it."""
     w = label("", "", True)
@@ -358,8 +365,29 @@ class Columns(QStyledItemDelegate):
         p.restore()
 
 
+class Heading(QPushButton):
+    """The name of a group, which folds it. Shortens to the available width."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+    def minimumSizeHint(self):
+        full = super().minimumSizeHint()
+        return QSize(min(90, full.width()), full.height())
+
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        room = self.width() - self.iconSize().width() - 4
+        option.text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, room, Qt.TextShowMnemonic)
+        self.setToolTip("" if option.text == self.text() else self.text().strip().replace("&&", "&"))
+        QStylePainter(self).drawControl(QStyle.CE_PushButton, option)
+
+
 def btn(s, fn=None, key="", style="", tip=""):
-    b = QPushButton(("  " if key and s else "") + s.replace("&", "&&"))
+    kind = Heading if style == "section" else QPushButton
+    b = kind(("  " if key and s else "") + s.replace("&", "&&"))
     b.setObjectName(style)
     if style not in ("section", "flat"):
         b.setMinimumHeight(36)
@@ -409,6 +437,26 @@ class Elided(QLabel):
 
     def resizeEvent(self, event):
         self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width()))
+
+
+class Folding(QLabel):
+    """One line of text that takes a second one when it runs out of space."""
+
+    def __init__(self, text, style="head"):
+        super().__init__(text)
+        self.setObjectName(style)
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+
+    def sizeHint(self):
+        self.ensurePolished()
+        width = self.fontMetrics().horizontalAdvance(self.text()) + 2
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self):
+        full = self.sizeHint()
+        return QSize(int(full.width() * 0.62), full.height())
 
 
 class Search(QLineEdit):
