@@ -552,9 +552,11 @@ class Library:
         return version_text(self.versions.get(n, {}).get("version"))
 
     def on_nexus(self, n):
-        """What the last update check found for a mod, unless it was linked to another page then."""
+        """What the last update check found for a mod on the page it is linked to now.
+
+        Before 1.19.2 the results did not say which page they were for. They count as not checked yet."""
         item = self.latest.get(n, {})
-        return item if item.get("page") in (None, nxid(self.info(n).get("url"))) else {}
+        return item if item.get("page") and item["page"] == nxid(self.info(n).get("url")) else {}
 
     def archive_version(self, name, archive):
         """Match a manually selected archive to a previously checked Nexus file."""

@@ -1316,8 +1316,8 @@ class Fixture(unittest.TestCase):
                 (scripts / "Third.lua").write_text(
                     'mod._info = {\n title="Third",\n version = "1.7.6"\n}\nerror("never run")'
                 )
-        self.l.latest["First"] = {"version": "2.7.4"}
-        self.l.meta["First"] = {"version": "unknown"}
+        self.l.latest["First"] = {"version": "2.7.4", "page": 123}
+        self.l.meta["First"] = {"version": "unknown", "url": NEXUS + "123"}
         self.l.scan()
         self.assertEqual(self.l.version("First"), "2.6.9")
         self.assertEqual(self.l.version_source("First"), "info.json")
@@ -1348,8 +1348,8 @@ class Fixture(unittest.TestCase):
         self.assertTrue(self.l.edited("First"), "an update would replace this change")
 
     def test_local_build_date_is_not_a_release(self):
-        self.l.meta["First"] = {"version": "Local 2026-11-07"}
-        self.l.latest["First"] = {"version": "2027.01.01"}
+        self.l.meta["First"] = {"version": "Local 2026-11-07", "url": NEXUS + "123"}
+        self.l.latest["First"] = {"version": "2027.01.01", "page": 123}
         self.assertFalse(self.l.update("First"))
 
     def test_snapshot_recovers_loader_framework_and_disabled_plugin(self):
@@ -1393,8 +1393,8 @@ class Fixture(unittest.TestCase):
             ("1.2.9", "1.2.10", True),
             ("26.06.01", "26.5.9", False),
         ]:
-            self.l.meta["First"] = {"version": current}
-            self.l.latest["First"] = {"version": new}
+            self.l.meta["First"] = {"version": current, "url": NEXUS + "123"}
+            self.l.latest["First"] = {"version": new, "page": 123}
             self.assertEqual(self.l.update("First"), expected, (current, new))
 
     def test_selection_excludes_hidden_mods(self):
@@ -1413,7 +1413,7 @@ class Fixture(unittest.TestCase):
 
     def test_failed_recheck_clears_stale_update(self):
         w = self.window()
-        w.lib.latest["First"] = {"version": "2", "file_id": 10}
+        w.lib.latest["First"] = {"version": "2", "file_id": 10, "page": 123}
         w.api_key = "demo"
         with patch("online.api", side_effect=ValueError("Not available")), patch.object(w, "fail"):
             w.check_updates(["First"])
@@ -1458,6 +1458,7 @@ class Fixture(unittest.TestCase):
             "version": "2.0",
             "size_in_bytes": path.stat().st_size,
             "file_name": path.name,
+            "page": 123,
         }
         dump(self.cfg / "updates.json", {"First": record})
         dump(self.cfg / "imported-versions.json", {"First": {"version": "1.0"}})
@@ -1475,7 +1476,7 @@ class Fixture(unittest.TestCase):
         from PySide6.QtWidgets import QCheckBox, QPushButton
 
         w = self.window()
-        w.lib.latest["First"] = {"version": "2.0", "file_id": 10}
+        w.lib.latest["First"] = {"version": "2.0", "file_id": 10, "page": 123}
         w.go("Updates")
         QTest.qWait(40)
         buttons = {b.text().strip(): b for b in w.main.findChildren(QPushButton) if b.isVisible()}
@@ -1496,8 +1497,8 @@ class Fixture(unittest.TestCase):
             ("6.5.0b", "6.5.0", False),
             ("6.5.0b", "6.5.1", True),
         ]:
-            self.l.meta["First"] = {"version": current}
-            self.l.latest["First"] = {"version": new}
+            self.l.meta["First"] = {"version": current, "url": NEXUS + "123"}
+            self.l.latest["First"] = {"version": new, "page": 123}
             self.assertEqual(self.l.update("First"), expected, (current, new))
 
     def test_backup_accepts_old_dates_and_legacy_names(self):
@@ -1864,7 +1865,7 @@ class Fixture(unittest.TestCase):
     def test_up_to_date_mods_fold_into_one_row(self):
         w = self.window()
         w.lib.meta["First"] = {"version": "1.0", "url": NEXUS + "123"}
-        w.lib.latest["First"] = {"version": "1.0", "file_id": 5}
+        w.lib.latest["First"] = {"version": "1.0", "file_id": 5, "page": 123}
         w.go("Updates")
 
         def shown():
@@ -2357,7 +2358,7 @@ class Fixture(unittest.TestCase):
 
     def update_for(self, w, n, version):
         w.lib.meta[n] = {"version": "1.0", "url": NEXUS + "123"}
-        w.lib.latest[n] = {"version": version, "file_id": 5}
+        w.lib.latest[n] = {"version": version, "file_id": 5, "page": 123}
 
     def test_unusable_preferences_fall_back(self):
         config = {"limit": True, "scale": 101, "cards": "Huge", "accent": "red", "notify": 1, "date": None}
@@ -2424,7 +2425,7 @@ class Fixture(unittest.TestCase):
         w = self.window()
         (self.game / "binaries/mod_loader").touch()
         w.lib.meta["dmf"] = {"version": "1.0", "pinned": True}
-        w.lib.latest["dmf"] = {"version": "2.0", "file_id": 5}
+        w.lib.latest["dmf"] = {"version": "2.0", "file_id": 5, "page": 8}
         w.go("Updates")
         texts = [x.text() for x in w.content.findChildren(QLabel)]
         self.assertTrue(any("Pinned" in t for t in texts))
@@ -4128,7 +4129,7 @@ class Fixture(unittest.TestCase):
     def test_crash_offers_the_version_from_before_an_update(self):
         w = self.crash_window()
         path = w.crash.log
-        dump(self.cfg / "updates.json", {"First": {"version": "3.0"}})
+        dump(self.cfg / "updates.json", {"First": {"version": "3.0", "page": 123}})
         self.assertEqual(w.updated_before(w.crash), [], "no backup holds another version")
         self.update_first(w, "2.0")
         self.update_first(w, "3.0")
@@ -4165,7 +4166,7 @@ class Fixture(unittest.TestCase):
         after = time.time() + 60
         os.utime(w.crash.log, (after, after))
         w.find_crash()
-        dump(self.cfg / "updates.json", {"First": {"version": "2.0"}})
+        dump(self.cfg / "updates.json", {"First": {"version": "2.0", "page": 123}})
         (clue,) = w.updated_before(w.crash)
         with patch.object(w, "decision", return_value=1):
             w.return_version(*clue.back)
@@ -5221,8 +5222,21 @@ class Fixture(unittest.TestCase):
         w.details("First")
         w.lib.meta["First"]["url"] = NEXUS + "123"
         self.assertTrue(w.lib.update("First"))
-        # Results from before 1.19.2 do not name their page.
+        # Results from before 1.19.2 do not name their page, so they are for no page until they are checked again.
         del w.lib.latest["First"]["page"]
+        dump(self.cfg / "updates.json", w.lib.latest)
+        w.reload()
+        self.assertEqual((w.lib.on_nexus("First"), w.lib.update("First")), ({}, False))
+        w.config("last_check", time.time())
+        w.config("check", "Daily")
+        with patch("online.api", return_value=files) as asked:
+            w.recheck()
+            self.wait_request(w)
+            self.assertIn("mods/123", asked.call_args.args[1])
+            before = asked.call_count
+            w.recheck()
+            self.wait_request(w)
+            self.assertEqual(asked.call_count, before, "once is enough")
         self.assertTrue(w.lib.update("First"))
 
     def test_restored_files_keep_the_page_they_came_from(self):

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QLineEdit, QVBoxLayout, Q
 import design as d
 from design import box, btn, label, row
 from desktop import host_env, nxm_handler
-from library import CORE
+from library import CORE, nxid
 from nexus_downloads import downloads_dir
 
 KEYS = "https://www.nexusmods.com/settings/api-keys"
@@ -142,8 +142,13 @@ class Account:
             self.check_updates(automatic=True)
         else:
             # Retry transient failures at the next half-hour tick without polling healthy pages again.
+            # Results from before 1.19.2 do not say which page they are for, so those are checked again too.
+            lib = self.lib
             retry = [
-                n for n in dict.fromkeys([*CORE, *self.lib.folders]) if self.lib.on_nexus(n).get("retry")
+                n
+                for n in dict.fromkeys([*CORE, *lib.folders])
+                if lib.on_nexus(n).get("retry")
+                or (n in lib.latest and not lib.latest[n].get("page") and nxid(lib.info(n).get("url")))
             ]
             if retry:
                 self.check_updates(retry, automatic=True)
