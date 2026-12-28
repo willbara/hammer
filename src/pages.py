@@ -395,12 +395,15 @@ class Pages:
     def backups_page(self):
         self.title.addWidget(btn("Open folder", lambda: self.open_dir(self.lib.root / "backups"), "folder"))
         self.title.addWidget(self.with_game(btn("Back up mods", self.manual_backup, "plus", "primary")))
+        l = self.lib
         self.section("Mod backups")
         files = sorted((self.lib.root / "backups").glob("*.zip"), reverse=True)
         if not files:
             self.stack.addWidget(
                 label(
-                    "Hammer saves one before it installs, updates or removes a mod.",
+                    "Hammer saves one before it installs, updates or removes a mod."
+                    if l.pref("backup_install") and l.pref("backup_remove")
+                    else "No backups yet.",
                     "muted",
                     True,
                 )
