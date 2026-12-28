@@ -130,9 +130,9 @@ class FactsBox(QWidget):
         have = folder in ui.lib.folders
         on = have and (folder in ui.lib.enabled or folder not in ui.lib.order)
         caption = box(QVBoxLayout, space=2)
-        caption.addWidget(label(name, "", True))
+        caption.addWidget(label(d.breakable(name), "", True))
         if note:
-            caption.addWidget(label(note, "muted", True))
+            caption.addWidget(label(d.breakable(note), "muted", True))
         items = [
             d.glyph("check" if on else "issues", "#73d6a4" if on else d.ACCENT, 16),
             caption,

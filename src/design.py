@@ -7,11 +7,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
+    QClipboard,
     QColor,
     QDrag,
     QFont,
     QFontMetrics,
     QIcon,
+    QKeySequence,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -26,6 +28,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -437,6 +440,39 @@ class Elided(QLabel):
 
     def resizeEvent(self, event):
         self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, self.width()))
+
+
+class Value(QLabel):
+    """Text to select, such as a folder name. Long words break, but are copied in one piece."""
+
+    def __init__(self, text):
+        super().__init__(breakable(text))
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+    def copy(self, mode=QClipboard.Clipboard):
+        if text := self.selectedText().replace("\u200b", ""):
+            QApplication.clipboard().setText(text, mode)
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.Copy):
+            self.copy()
+        else:
+            super().keyPressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if QApplication.clipboard().supportsSelection():
+            self.copy(QClipboard.Selection)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.addAction("Copy", self.copy).setEnabled(self.hasSelectedText())
+        menu.addAction("Select all", lambda: self.setSelection(0, len(self.text())))
+        menu.popup(event.globalPos())
 
 
 class Folding(QLabel):

@@ -6070,3 +6070,48 @@ class Fixture(unittest.TestCase):
                     shown = [b.text() for b in w.content.findChildren(QPushButton) if b.isVisible()]
                     self.assertIn("Enable all", shown)
                     self.assertIn("Disable all", shown)
+
+    def test_long_names_stay_inside_the_details(self):
+        name = "NoSpacesInThisName" * 4
+        (self.mods / name).mkdir()
+        (self.mods / name / (name + ".mod")).write_text("return {}")
+        dump(
+            self.cfg / "metadata.json",
+            {
+                name: {
+                    "name": name,
+                    "author": name,
+                    "description": name,
+                    "notes": name,
+                    "category": name,
+                    "group": name[:40],
+                }
+            },
+        )
+        w = self.window()
+        w.resize(930, 610)
+        w.go("Installed")
+        for tab in (w.details, w.mod_menu):
+            tab(name)
+            for _ in range(5):
+                self.app.processEvents()
+            area = w.inspector.findChild(QScrollArea)
+            self.assertLessEqual(area.widget().width(), area.viewport().width())
+        w.details(name)
+        (folder,) = [
+            v for v in w.inspector.findChildren(design.Value) if v.text().replace("\u200b", "") == name
+        ][:1]
+        folder.setSelection(0, len(folder.text()))
+        QTest.keyClick(folder, Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(QApplication.clipboard().text(), name, "copied in one piece")
+        fits = []
+
+        def look():
+            sheet = w.steps[-1]
+            fits.append(sheet.inner.width() <= sheet.scroll.viewport().width())
+            sheet.reject()
+
+        for ask in (lambda: w.remove([name]), lambda: w.message("Hammer", name)):
+            QTimer.singleShot(100, look)
+            ask()
+        self.assertEqual(fits, [True, True])

@@ -45,7 +45,7 @@ class Sheet(QWidget):
         self.surface.setAttribute(Qt.WA_StyledBackground)
         outer = box(QVBoxLayout, self.surface, space=0)
         header = box(QHBoxLayout, margin=(22, 15, 16, 14))
-        header.addWidget(label(title, "sheetTitle", True), 1)
+        header.addWidget(label(d.breakable(title), "sheetTitle", True), 1)
         header.addWidget(btn("", self.reject, "close", "flat", "Close panel"))
         outer.addLayout(header)
         outer.addWidget(line())
@@ -225,11 +225,13 @@ def action_row(title, key, fn, danger=False, arrow=False):
     for kind in (key, "text", "right" if arrow else None):
         if kind is None:
             continue
-        w = label(title if kind == "text" else "")
+        w = d.Elided(title, "") if kind == "text" else label("")
         w.setAttribute(Qt.WA_TransparentForMouseEvents)
         if kind == "text":
             if danger:
                 w.setStyleSheet("color:#ff9289")
+            w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+            w.setMinimumWidth(1)
             content.addWidget(w, 1)
         else:
             w.setFixedWidth(20)
@@ -269,15 +271,13 @@ class Panels:
 
     def message(self, title, s):
         dlg, l = self.dialog(title, 460)
-        body = label(s, "", True)
-        body.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        l.addWidget(body)
+        l.addWidget(d.Value(s))
         l.addLayout(row(None, btn("Done", dlg.accept, "check", "primary")))
         dlg.exec()
 
     def decision(self, title, text, choices):
         dlg, l = self.dialog(title, 485)
-        l.addWidget(label(text, "", True))
+        l.addWidget(label(d.breakable(text), "", True))
         buttons = [btn("Cancel", dlg.reject)]
         for value, caption, style in choices:
             buttons.append(btn(caption, lambda v=value: dlg.finish(v), "", style))
@@ -577,10 +577,10 @@ class Panels:
         if tab == "Details":
             cover = Cover(self, n, info)
             body.addWidget(cover)
-        body.addWidget(label(title, "sheetTitle", True))
+        body.addWidget(label(d.breakable(title), "sheetTitle", True))
         if tab == "Details":
             if info.get("description"):
-                body.addWidget(label(info["description"], "description", True))
+                body.addWidget(label(d.breakable(info["description"]), "description", True))
             body.addSpacing(3)
             body.addWidget(line())
             for key, value in [
@@ -610,15 +610,14 @@ class Panels:
                     continue
                 k = label(key, "muted")
                 k.setFixedWidth(88)
-                v = label(value, "", True)
-                v.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                v = d.Value(value)
                 if key == "Version" and installed:
                     v.setToolTip("From: " + lib.version_source(n))
                 body.addLayout(row(k, v))
             for key, caption in [("notes", "My notes")]:
                 if info.get(key):
                     body.addWidget(label(caption, "label"))
-                    body.addWidget(label(info[key], "description", True))
+                    body.addWidget(label(d.breakable(info[key]), "description", True))
             if facts := self.facts_box(n, info):
                 body.addWidget(facts)
             body.addStretch()
