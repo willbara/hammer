@@ -5062,6 +5062,7 @@ class Fixture(unittest.TestCase):
         (self.mods / "AML").mkdir()
         (self.mods / "AML/AML.mod").write_text("return {}")
         w.reload()
+        w.go("Profiles")
         before, order, on = self.order.read_bytes(), w.lib.order.copy(), w.lib.enabled.copy()
         shared = profilecode.encode("Friends", [("Third", 0, "", True, 0), ("Gone", 9, "", True, 5)])
         with (
@@ -5075,6 +5076,11 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.lib.config.get("profile", "Default"), "Default")
         self.assertFalse(w.profile_path("Friends").exists() or w.pending_code)
         self.assertEqual((self.order.read_bytes(), w.lib.order, w.lib.enabled), (before, order, on))
+        self.app.processEvents()
+        self.assertFalse(any(x.text() == "Friends" and x.isVisible() for x in w.findChildren(QLabel)))
+        with patch.object(w, "share_profile") as share:
+            next(b for b in w.findChildren(QPushButton) if b.isVisible() and b.text().strip() == "Share").click()
+            share.assert_called_once_with(w.profile_path("Default"), True)
         with (
             patch("panels.Sheet.exec", return_value=1),
             patch.object(w, "confirm", return_value=True),

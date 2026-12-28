@@ -169,8 +169,8 @@ class ProfileShare:
         l.order = listed + [n for n in l.order if n not in listed]
         l.enabled = {n for n, _, _, on, _ in mods if on and n in listed}
         if l.dirty and not self.apply(True):
-            self.discard()
             self.config("profile", before)
+            self.discard()  # Redraw the profile and its actions under the restored name.
             return False
         self.pack_profile(self.profile_path(name))
         self.redraw()
