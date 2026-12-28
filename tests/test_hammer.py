@@ -5465,3 +5465,27 @@ class Fixture(unittest.TestCase):
         w.sort = "Recently modified"
         w.redraw()
         self.assertEqual(w.visible[-1], "Third")
+
+    def test_autopatcher_in_both_places_turns_off_together(self):
+        plugins = [self.game / rel for rel in library.PLUGIN_PATHS]
+        for p in plugins:
+            p.parent.mkdir(exist_ok=True)
+            p.write_text("dll")
+        w = self.window()
+
+        def press(name):
+            w.go("Game tools")
+            self.app.processEvents()
+            panel = next(
+                f
+                for f in w.content.findChildren(QWidget, "panel")
+                if any(x.text() == "Autopatcher" for x in f.findChildren(QLabel))
+            )
+            next(b for b in panel.findChildren(QPushButton) if b.text() == name).click()
+
+        with patch.object(w, "confirm", return_value=True):
+            press("Disable")
+            self.assertFalse(any(p.exists() for p in plugins))
+            w.change_patch(False)  # Nothing is in the way of a vanilla launch now.
+            press("Enable")
+        self.assertTrue(all(p.exists() for p in plugins))

@@ -37,10 +37,10 @@ from journal import KINDS, names, read_log
 from journal import entries as log_entries
 from library import (
     CORE,
-    GLOBAL,
     NEXUS,
     NO_GAME,
     ORDER,
+    PLUGIN_PATHS,
     RULE_KINDS,
     SORT_FILE,
     atomic,
@@ -1100,7 +1100,7 @@ class Pages:
 
     def change_patch(self, enabled):
         l = self.lib
-        if not enabled and any((l.game / f).exists() for f in GLOBAL if f.endswith(".dll")):
+        if not enabled and any((l.game / f).exists() for f in PLUGIN_PATHS):
             raise ValueError("Disable the autopatcher in Game tools before launching vanilla.")
         if l.patched != enabled and not self.game_closed():
             return False
@@ -1110,15 +1110,22 @@ class Pages:
         self.redraw()
         return True
 
-    def toggle_plugin(self, p):
-        dest = p.with_name(
-            p.name.removesuffix(".disabled") if p.name.endswith(".disabled") else p.name + ".disabled"
-        )
-        storage.safe_parent(self.lib, p)
-        if dest.exists():
-            raise ValueError("The destination exists already.")
+    def toggle_plugin(self, paths):
+        """Turn the autopatcher on or off. An older version can have left a second copy, so all of them go along."""
+        moves = {
+            p: p.with_name(
+                p.name.removesuffix(".disabled") if p.name.endswith(".disabled") else p.name + ".disabled"
+            )
+            for p in paths
+        }
+        for p, dest in moves.items():
+            storage.safe_parent(self.lib, p)
+            if dest.exists():
+                raise ValueError(f"The destination exists already.\n{dest}")
+        p, dest = next(iter(moves.items()))
         if self.confirm("Autopatcher", f"Rename {p.name} to {dest.name}? Close the game before continuing."):
-            p.rename(dest)
+            for p, dest in moves.items():
+                p.rename(dest)
             self.redraw()
             self.notify("Autopatcher " + ("off" if dest.suffix == ".disabled" else "on"), "Game")
 
@@ -1232,24 +1239,13 @@ class Pages:
         )
         for n in CORE:
             self.core_panel(n)
-        plugin = next(
-            (
-                l.game / (rel + suffix)
-                for rel in GLOBAL
-                if rel.endswith(".dll")
-                for suffix in ("", ".disabled")
-                if (l.game / (rel + suffix)).exists()
-            ),
-            None,
-        )
+        on = [l.game / rel for rel in PLUGIN_PATHS if (l.game / rel).exists()]
+        off = [
+            l.game / (rel + ".disabled") for rel in PLUGIN_PATHS if (l.game / (rel + ".disabled")).exists()
+        ]
         actions = []
-        if plugin:
-            actions.append(
-                btn(
-                    "Enable" if plugin.suffix == ".disabled" else "Disable",
-                    lambda: self.toggle_plugin(plugin),
-                )
-            )
+        if on or off:
+            actions.append(btn("Disable" if on else "Enable", lambda: self.toggle_plugin(on or off)))
         actions.extend(
             [
                 self.with_game(btn("Files", lambda: self.get_files("autopatch"), "download")),
@@ -1258,9 +1254,9 @@ class Pages:
         )
         self.panel(
             "Autopatcher",
-            ("Disabled" if plugin.suffix == ".disabled" else "Enabled") if plugin else "Optional",
+            "Enabled" if on else "Disabled" if off else "Optional",
             actions,
-            "check" if plugin else "box",
+            "check" if on or off else "box",
         )
         self.section("Configuration")
         self.launch_options_panel()
