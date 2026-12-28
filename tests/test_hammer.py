@@ -5657,3 +5657,25 @@ class Fixture(unittest.TestCase):
             self.assertEqual(pick.call_args[0][1], str(games))
             w.choose_path("settings_path")
             self.assertTrue(Path(pick.call_args[0][1]).is_dir())
+
+    def test_set_up_returns_to_the_steps(self):
+        w = self.window()
+        seen = []
+
+        def press(sheet):
+            buttons = [b for b in sheet.inner.findChildren(QPushButton) if b.text().strip()]
+            seen.append(len(seen))
+            if len(seen) == 1:
+                next(b for b in buttons if b.text() == "Nexus files").click()  # Leaves the panel open.
+                self.assertTrue(opened.called)
+                next(b for b in buttons if b.text() == "Choose").click()
+            return 0
+
+        with (
+            patch("panels.Sheet.exec", press),
+            patch.object(w, "web") as opened,
+            patch.object(w, "choose_path") as choose,
+        ):
+            w.setup_guide()
+        choose.assert_called_once_with("game")
+        self.assertEqual(len(seen), 2, "the steps are shown again")

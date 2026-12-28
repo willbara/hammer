@@ -1144,15 +1144,22 @@ class Pages:
             )
         )
 
+        chosen = []
+
         def step(title, desc, ready, action, fn, game=False):
-            badge = label("Ready" if ready else "Pending", "badge" if ready else "muted")
+            badge = label("Ready" if ready else "Pending", "badgeQuiet" if ready else "muted")
             badge.setMaximumHeight(23)
             items = [label(title, "head"), badge, None]
             if action:
-                button = btn(action, lambda: (dlg.accept(), fn()))
+                # Nexus opens in the browser, so the steps stay in view.
+                button = btn(
+                    action, fn if action == "Nexus files" else lambda: (chosen.append(fn), dlg.accept())
+                )
                 items.append(self.with_game(button) if game else button)
-            layout.addLayout(row(*items))
-            layout.addWidget(label(desc, "muted", True))
+            text = box(QVBoxLayout, space=0)
+            text.addLayout(row(*items))
+            text.addWidget(label(desc, "muted", True))
+            layout.addLayout(text)
 
         step(
             "1    Game folder",
@@ -1204,6 +1211,9 @@ class Pages:
             )
         )
         dlg.exec()
+        if chosen:
+            chosen[0]()
+            self.setup_guide()  # Back to the steps, with the new state.
 
     def install_patcher(self):
         if not self.clean():
