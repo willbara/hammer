@@ -205,7 +205,7 @@ class Commands:
                 ("Edit game settings", "settings", self.mod_settings, "user_settings config"),
                 ("New profile", "layers", lambda: (self.go("Profiles"), self.create_profile()), "copy"),
                 ("Import profile code…", "link", self.import_code, "share paste"),
-                ("Steam launch options", "rocket", self.launch_options, "gamemode mangohud arguments memory"),
+                ("Steam launch options", "rocket", self.launch_options, "arguments gamemode mangohud"),
                 ("Undo the last change", "undo", self.undo, "pending"),
                 ("Redo", "refresh", self.redo, "pending change again"),
                 ("Discard all changes", "close", self.discard, "pending undo"),

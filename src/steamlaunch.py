@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Darktide's launch options in Steam's own config, and the common switches people put there.
+"""Darktide's launch options in Steam's own config.
 
 Steam keeps them in userdata/<account>/config/localconfig.vdf and writes that file again when it closes, so
 they can only be changed while Steam is closed.
@@ -7,19 +7,11 @@ they can only be changed while Steam is closed.
 
 import os
 import re
-import shutil
 from pathlib import Path
 
 GAME_ID = "1361210"
 APPS = ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps", GAME_ID)
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|\{|\}')
-HEAP = re.compile(r"(?:^|\s)--lua-heap-mb-size(?:\s+|=)(\d+)(?=\s|$)")
-HEAPS = (1024, 2048, 3072, 4096)
-# Programs that run the game: (switch, title, description).
-WRAPPERS = (
-    ("gamemoderun", "GameMode", "Asks the system for full performance while Darktide runs."),
-    ("mangohud", "MangoHud", "Shows frame rate and frame times over the game."),
-)
 
 
 def roots():
@@ -117,47 +109,3 @@ def steam_running():
             except OSError:
                 continue
     return False
-
-
-def parts(value):
-    """The options as (programs before the game, arguments after it)."""
-    before, marker, after = value.partition("%command%")
-    return (before, after) if marker else ("", before)
-
-
-def join(before, after):
-    before, after = " ".join(before.split()), " ".join(after.split())
-    if before:
-        return f"{before} %command% {after}".strip()
-    return after
-
-
-def has(value, program):
-    return program in parts(value)[0].split()
-
-
-def wrap(value, program, on):
-    before, after = parts(value)
-    words = [w for w in before.split() if w != program]
-    if on:
-        # Environment settings such as PROTON_LOG=1 stay first.
-        at = next((i for i, w in enumerate(words) if "=" not in w), len(words))
-        words.insert(at, program)
-    return join(" ".join(words), after)
-
-
-def heap(value):
-    m = HEAP.search(parts(value)[1])
-    return int(m[1]) if m else 0
-
-
-def set_heap(value, size):
-    before, after = parts(value)
-    after = HEAP.sub(" ", after)
-    if size:
-        after += f" --lua-heap-mb-size {int(size)}"
-    return join(before, after)
-
-
-def installed(program):
-    return bool(shutil.which(program))

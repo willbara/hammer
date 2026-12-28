@@ -2894,24 +2894,17 @@ class Fixture(unittest.TestCase):
         self.assertIn('"-x"', vdf.read_text())
         self.assertIn('"LaunchOptions"\t\t"no"', vdf.read_text())
         self.assertEqual((self.root / "b1/localconfig.vdf").read_text().count("gamemoderun"), 0)
-        value = "PROTON_LOG=1 %command% --lua-heap-mb-size=1024 -x"
-        self.assertEqual(steamlaunch.heap(value), 1024)
-        value = steamlaunch.set_heap(steamlaunch.wrap(value, "mangohud", True), 2048)
-        self.assertEqual(value, "PROTON_LOG=1 mangohud %command% -x --lua-heap-mb-size 2048")
-        self.assertEqual(
-            steamlaunch.wrap(steamlaunch.set_heap(value, 0), "mangohud", False), "PROTON_LOG=1 %command% -x"
-        )
-        self.assertEqual(steamlaunch.wrap("", "gamemoderun", True), "gamemoderun %command%")
-        self.assertEqual(steamlaunch.wrap("gamemoderun %command%", "gamemoderun", False), "")
 
         w = self.window()
-        from PySide6.QtWidgets import QComboBox, QLineEdit
+        from PySide6.QtWidgets import QLineEdit
+
+        typed = """FOO="/a  b" gamemoderun %command% --lua-heap-mb-size 3072"""
 
         def edit(running):
             def act():
                 dlg = w.steps[-1]
-                dlg.findChild(QComboBox).setCurrentIndex(3)
-                self.assertTrue(dlg.findChild(QLineEdit).text().endswith("--lua-heap-mb-size 3072"))
+                self.assertEqual(dlg.findChild(QLineEdit).text(), 'gamemoderun %command% --name "a b"')
+                dlg.findChild(QLineEdit).setText(f" {typed} ")
                 with (
                     patch("steamlaunch.steam_running", return_value=running),
                     patch.object(w, "message") as told,
@@ -2927,7 +2920,7 @@ class Fixture(unittest.TestCase):
         edit(True)
         self.assertNotIn("3072", steamlaunch.read(vdf))
         edit(False)
-        self.assertEqual(steamlaunch.read(vdf), 'gamemoderun %command% --name "a b" --lua-heap-mb-size 3072')
+        self.assertEqual(steamlaunch.read(vdf), typed)
         self.assertIn(
             "Settings: Changed Steam launch options", " | ".join(f"{k}: {t}" for k, t in self.activity())
         )

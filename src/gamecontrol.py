@@ -4,13 +4,12 @@
 import time
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLineEdit
 
 import crashes
-import design as d
 import desktop
 import steamlaunch
-from design import box, btn, label, row
+from design import btn, label, row
 from library import stamp
 
 # How long Darktide gets to close by itself before Hammer offers to end it.
@@ -63,73 +62,12 @@ class GameControl:
             )
         )
         text = QLineEdit(original)
-        text.setAccessibleName("All launch options")
+        text.setAccessibleName("Launch options")
         text.setPlaceholderText("For example: gamemoderun %command%")
-        switches = {}
-        updating = []
-
-        def option(title, description, control):
-            frame = QWidget()
-            frame.setObjectName("panel")
-            line = box(QHBoxLayout, frame, (16, 11, 14, 11), 13)
-            words = box(QVBoxLayout, space=3)
-            words.addWidget(label(title, "head", True))
-            words.addWidget(label(description, "muted", True))
-            line.addLayout(words, 1)
-            line.addWidget(control)
-            l.addWidget(frame)
-
-        def from_switches():
-            if updating:
-                return
-            value = text.text()
-            for program, switch in switches.items():
-                value = steamlaunch.wrap(value, program, switch.isChecked())
-            value = steamlaunch.set_heap(value, heap.currentData())
-            updating.append(True)
-            text.setText(value)
-            updating.clear()
-
-        def from_text(value):
-            if updating:
-                return
-            updating.append(True)
-            for program, switch in switches.items():
-                switch.setChecked(steamlaunch.has(value, program))
-            size = steamlaunch.heap(value)
-            if heap.findData(size) < 0:
-                heap.addItem(f"{size} MB", size)
-            heap.setCurrentIndex(heap.findData(size))
-            updating.clear()
-
-        for program, title, description in steamlaunch.WRAPPERS:
-            if steamlaunch.installed(program) or steamlaunch.has(original, program):
-                switch = d.Switch(steamlaunch.has(original, program))
-                switch.setAccessibleName(title)
-                switch.toggled.connect(lambda _: from_switches())
-                switches[program] = switch
-                option(title, description, switch)
-        heap = QComboBox()
-        heap.setAccessibleName("Script memory")
-        heap.addItem("Game default", 0)
-        for size in steamlaunch.HEAPS:
-            heap.addItem(f"{size} MB", size)
-        current = steamlaunch.heap(original)
-        if heap.findData(current) < 0:
-            heap.addItem(f"{current} MB", current)
-        heap.setCurrentIndex(heap.findData(current))
-        heap.currentIndexChanged.connect(lambda _: from_switches())
-        option(
-            "Script memory",
-            "With many mods the game can run out of it and crash.",
-            heap,
-        )
-        l.addWidget(label("All options", "head"))
         l.addWidget(text)
-        text.textChanged.connect(from_text)
 
         def save():
-            value = " ".join(text.text().split())
+            value = text.text().strip()
             if value == original:
                 return dlg.accept()
             if steamlaunch.steam_running():
