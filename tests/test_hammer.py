@@ -4975,3 +4975,18 @@ class Fixture(unittest.TestCase):
         self.assertIn("holds no mods", ask.call_args[0][1])
         self.assertEqual((w.lib.order, self.order.read_text()), ([], "-- nothing yet\n"))
         self.assertTrue((self.mods / "dmf").is_dir())
+
+    def test_a_setup_too_large_to_back_up_says_what_to_do(self):
+        plan = storage.Plan()
+        plan.add(self.archive({"Fresh/Fresh.mod": "return {}"}))
+        with patch("storage.MAX_FILES", 3):
+            with self.assertRaisesRegex(ValueError, "too large to back up.*turn off this automatic backup"):
+                plan.install(self.l)
+            self.assertFalse((self.mods / "Fresh").exists())
+            with self.assertRaises(ValueError) as failed:
+                storage.pack(self.l, self.root / "profile.zip")
+            self.assertNotIn("turn off", str(failed.exception))
+            self.assertFalse((self.root / "profile.zip").exists())
+            self.l.config["backup_install"] = False
+            plan.install(self.l)
+        self.assertTrue((self.mods / "Fresh").is_dir())

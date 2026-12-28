@@ -305,6 +305,10 @@ def walk(root):
             yield path
 
 
+class TooLarge(ValueError):
+    """More than Hammer could restore again."""
+
+
 def pack(lib, dest, extras=(), settings=False, mod_settings=False):
     lib.check()
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -318,7 +322,10 @@ def pack(lib, dest, extras=(), settings=False, mod_settings=False):
                 total += path.stat().st_size
                 count += 1
                 if count >= MAX_FILES or total > MAX_BYTES:
-                    raise ValueError("Snapshot exceeds the restore limit.")
+                    raise TooLarge(
+                        f"Your mods are too large to back up. The limit is {MAX_BYTES // 1024**3} GiB "
+                        f"or {MAX_FILES:,} files."
+                    )
                 z.write(path, portable(key))
 
             for n in [*lib.folders, *extras]:
@@ -425,7 +432,14 @@ def wanted(lib, reason):
 
 
 def automatic(lib, reason, extras=()):
-    return backup(lib, reason, extras) if wanted(lib, reason) else None
+    if not wanted(lib, reason):
+        return None
+    try:
+        return backup(lib, reason, extras)
+    except TooLarge as error:
+        if reason.split(" ")[0] not in TRIGGERS:
+            raise
+        raise TooLarge(f"{error} To go on without one, turn off this automatic backup in Backups.") from None
 
 
 def fingerprint(lib):
