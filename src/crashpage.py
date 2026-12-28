@@ -215,7 +215,7 @@ class CrashPage:
         with tempfile.TemporaryDirectory() as tmp:
             plan = storage.Plan()
             plan.mods[n] = storage.take(backup, n, Path(tmp))
-            saved = plan.install(lib, reason="Go back", versions={n: version})
+            saved = plan.install(lib, reason="Downgrade", versions={n: version})
         skipped = ""
         if choice == 2:
             lib.meta[n]["skipped"] = now

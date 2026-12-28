@@ -1707,8 +1707,8 @@ class Fixture(unittest.TestCase):
             plan.add(self.archive(files))
             plan.install(self.l)
         storage.Plan().install(self.l, remove={"A"}, reason="Removal")
-        names = [p.stem.split(" ", 2)[-1] for p in sorted((self.cfg / "backups").glob("*.zip"))]
-        self.assertEqual(names, ["Update First", "Install 2 mods", "Removal A"])
+        names = [storage.snapshot_name(p) for p in sorted((self.cfg / "backups").glob("*.zip"))]
+        self.assertEqual(names, ["Before updating First", "Before installing 2 mods", "Before removing A"])
 
     def test_numbered_browser_download(self):
         from nexus_downloads import Approvals
@@ -2481,11 +2481,14 @@ class Fixture(unittest.TestCase):
         def titles():
             panels = w.content.findChildren(QWidget, "panel")
             return [
-                t for p in panels for x in p.findChildren(QLabel) if (t := x.text()).startswith("Install ")
+                t
+                for p in panels
+                for x in p.findChildren(QLabel)
+                if (t := x.text()).startswith("Before installing ") and t[-1].isdigit()
             ]
 
         w.go("Backups")
-        self.assertEqual(titles(), ["Install 5", "Install 4", "Install 3"])
+        self.assertEqual(titles(), ["Before installing 5", "Before installing 4", "Before installing 3"])
         self.assertIn("2 older backups", [x.text() for x in w.content.findChildren(QLabel)])
         self.click(w, "Show")
         self.assertEqual(len(titles()), 5)
@@ -3198,7 +3201,7 @@ class Fixture(unittest.TestCase):
         with patch.object(w, "review_install", return_value=True):
             w.install([path])
         self.assertIn("Mods: Installed New · New 3.1", seen())
-        self.assertIn("Backups: Saved backup “Install New”", seen())
+        self.assertIn("Backups: Saved backup “Before installing New”", seen())
         w.config("limit", 1)
         with patch.object(w, "confirm", return_value=True):
             w.remove({"New", "Third"})

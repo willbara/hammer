@@ -398,10 +398,31 @@ def manual(path):
     return bool(re.match(r"\S+ \S+ Manual( |$)", path.stem))
 
 
+# What automatic snapshots are called. The first word of their file name also says which setting they follow.
+BEFORE = {
+    "Restore mod": "restoring",
+    "Install": "installing",
+    "Update": "updating",
+    "Removal": "removing",
+    "Repair": "repairing",
+    "Replacement": "repairing",
+    "Go back": "going back",
+    "Downgrade": "downgrading",
+    "Restore": "a restore",
+    "Undo": "an undo",
+    "Launch": "a modded launch",
+    "Manifest": "editing a .mod file",
+    "Patcher": "installing the patch tool",
+}
+
+
 def snapshot_name(path):
     """What a snapshot is called, without its time."""
     reason = path.stem.split(" ", 2)[-1]
-    return (reason.removeprefix("Manual ") or reason) if manual(path) else reason
+    if manual(path):
+        return reason.removeprefix("Manual ") or reason
+    start = next((s for s in BEFORE if f"{reason} ".startswith(s + " ")), "")
+    return f"Before {BEFORE[start]}{reason.removeprefix(start)}" if start else reason
 
 
 def manual_reason(name):
