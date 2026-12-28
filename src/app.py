@@ -1415,7 +1415,8 @@ class Hammer(
             if isinstance(w, QPlainTextEdit):
                 w.setFixedHeight(90)
             fields[k] = w
-            form.addRow(k.replace("_", " ").capitalize(), w)
+            names = {"url": "Nexus page", "source_code_url": "Source code link"}
+            form.addRow(names.get(k, k.capitalize()), w)
         l.addLayout(row(None, btn("Cancel", dlg.reject), btn("Save", dlg.accept, "save", "primary")))
         if dlg.exec():
             if fields["url"].text().strip() != info.get("url", ""):
