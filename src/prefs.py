@@ -86,7 +86,11 @@ class Preferences:
         self.section_note = ""
         if not words:
             return build[self.pref_tab]()
-        for name, fill in {**build, "Backups": self.backup_prefs}.items():
+        build["Backups"] = self.backup_prefs
+        # Folder names and shortcuts mention most words, so their matches come last.
+        for name in ("Locations", "Shortcuts"):
+            build[name] = build.pop(name)
+        for name, fill in build.items():
             self.section_note = name
             fill()
         self.section_note = ""

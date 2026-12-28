@@ -5633,3 +5633,12 @@ class Fixture(unittest.TestCase):
                     break
         self.assertEqual((self.root / "sent").read_text().splitlines()[-3:], ["--", "Title", "Body"])
         self.assertEqual((self.root / "sent").read_text().count("--app-name"), 1)
+
+    def test_shortcuts_come_last_in_a_settings_search(self):
+        w = self.window()
+        w.queries["Settings"] = "backup"
+        w.go("Settings")
+        self.app.processEvents()
+        heads = [x.property("plain") for x in w.content.findChildren(QLabel, "label") if x.isVisible()]
+        self.assertTrue(heads[0].endswith("Backups"), heads)
+        self.assertTrue(heads[-1].endswith("Shortcuts"), heads)
