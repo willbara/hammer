@@ -5922,6 +5922,23 @@ class Fixture(unittest.TestCase):
         w.undo()
         self.assertEqual((self.mods / "dmf/dmf.mod").read_text(), "return {}")
 
+    def test_new_dependencies_follow_the_incoming_version_of_an_installed_mod(self):
+        needs = 'return {\n require = {\n  "Common",\n },\n}\n'
+        w = self.window()
+        for old, incoming, expected in (
+            ("return {}", needs, ["Common", "First", "Second", "Third"]),
+            (needs, "return {}", ["First", "Second", "Third", "Common"]),
+        ):
+            with self.subTest(incoming=incoming), patch.object(w, "review_install", return_value=True):
+                (self.mods / "First/First.mod").write_text(old)
+                w.reload()
+                w.install([self.zipped({"First/First.mod": incoming, "Common/Common.mod": "return {}"})])
+                self.assertEqual(w.lib.order, expected)
+                self.assertEqual(Library(self.cfg).order, expected)
+                self.assertIn("Common", w.lib.enabled)
+                w.undo()
+                self.assertEqual(w.lib.order, ["First", "Second", "Third"])
+
     def test_a_chain_of_new_requirements_loads_in_order(self):
         def needs(*names):
             return "return {\n require = {\n" + "".join(f'  "{n}",\n' for n in names) + " },\n}\n"

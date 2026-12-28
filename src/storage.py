@@ -721,15 +721,13 @@ class Plan:
             if restore is not None:
                 raw = restore
             else:
-                new = {
-                    n: p
-                    for n, p in self.mods.items()
-                    if n not in lib.order and n not in SYSTEM and (p / (n + ".mod")).is_file()
+                incoming = {
+                    n: p for n, p in self.mods.items() if n not in SYSTEM and (p / (n + ".mod")).is_file()
                 }
                 enabled = lib.enabled - remove
                 if activate:
-                    enabled.update(new)
-                order, moved = lib.with_new([n for n in lib.order if n not in remove], new)
+                    enabled.update(incoming.keys() - lib.order)
+                order, moved = lib.with_new([n for n in lib.order if n not in remove], incoming)
                 raw = lib.render(order, enabled).encode()
             mapping[lib.orderfile] = raw
             record = lib.root / "metadata.json"

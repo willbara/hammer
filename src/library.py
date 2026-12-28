@@ -847,8 +847,10 @@ class Library:
             parts.append("Moved " + journal.names(self.title(n) for n in displaced(order, self.order)))
         return "   ·   ".join(parts)
 
-    def edges(self):
-        for n, rules in self.constraints.items():
+    def edges(self, constraints=None):
+        if constraints is None:
+            constraints = self.constraints
+        for n, rules in constraints.items():
             for a in rules.get("require", []):
                 yield a, n, self.info(a).get("url", "")
             for a in rules.get("load_after", []):
@@ -862,20 +864,22 @@ class Library:
             for n in pair["after"]:
                 yield pair["before"], n, None
 
-    def with_new(self, order, new):
+    def with_new(self, order, incoming):
         """The order with new mods in it: before the first mod that has to load after them, or at the end.
-        What a new mod needs moves up in front of it when it comes later. new has the folder each one comes from.
+        What a new mod needs moves up in front of it when it comes later.
         Returns the installed mods that moved as well."""
         from manifest import parse
 
         order = list(order)
-        pairs = [(a, b) for a, b, _ in self.edges()]
-        for n, folder in new.items():
-            rules = parse(read(folder / (n + ".mod"))) or {}
-            pairs += [(a, n) for a in (*rules.get("require", []), *rules.get("load_after", []))]
-            pairs += [(n, b) for b in rules.get("load_before", [])]
+        new = [n for n in incoming if n not in order]
+        if not new:
+            return order, []
+        # An update in the same batch can add or drop a requirement for a new mod.
+        constraints = self.constraints.copy()
+        for n, folder in incoming.items():
+            constraints[n] = parse(read(folder / (n + ".mod"))) or {}
         later, earlier = {}, {}
-        for a, b in pairs:
+        for a, b, _ in self.edges(constraints):
             later.setdefault(a, set()).add(b)
             earlier.setdefault(b, set()).add(a)
         for n in new:
