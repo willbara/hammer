@@ -10,7 +10,7 @@ app="$base/Hammer.AppDir"
 "$python" -m PyInstaller --noconfirm --onedir --name hammer --log-level WARN \
     --workpath "$base/work" --specpath "$base" --distpath "$app/usr" \
     --paths src --add-data "$PWD/src/assets:assets" --hidden-import PySide6.QtSvg --exclude-module tkinter \
-    --exclude-module PySide6.QtDBus --optimize 2 src/app.py
+    --exclude-module PySide6.QtNetwork --exclude-module PySide6.QtDBus --optimize 2 src/app.py
 mkdir -p "$app/usr/bin" "$app/usr/share/licenses/hammer"
 cp LICENSE "$app/usr/share/licenses/hammer/LICENSE"
 ln -sfn ../hammer/hammer "$app/usr/bin/hammer"
@@ -38,15 +38,15 @@ if [[ -n "${LICENSES:-}" ]]; then
 fi
 if [[ -f README.md ]]; then cp README.md "$app/usr/share/"; fi
 
-# Browser sign-in uses Qt WebSockets and its TLS backend. Other requests use Python.
+# Trim only PyInstaller's staged files. Hammer uses Fusion, Qt Widgets and the desktop portal, and Python for
+# every network request.
 libs="$app/usr/hammer/_internal"
 qt="$libs/PySide6/Qt"
 plugins="$qt/plugins"
-rm -rf "$qt/translations" "$plugins"/{egldeviceintegrations,generic,networkinformation} \
+rm -rf "$qt/translations" "$plugins"/{egldeviceintegrations,generic,networkinformation,tls} \
     "$plugins/wayland-graphics-integration-server"
 rm -f "$plugins/platformthemes/libqgtk3.so" "$plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so" \
-    "$plugins"/imageformats/libq{pdf,tiff,tga,wbmp,icns,ico}.so "$libs"/PySide6/QtDBus.abi3.so
-test -f "$plugins/tls/libqopensslbackend.so"
+    "$plugins"/imageformats/libq{pdf,tiff,tga,wbmp,icns,ico}.so "$libs"/PySide6/Qt{Network,DBus}.abi3.so
 for plugin in "$plugins"/platforms/*.so; do
     case "${plugin##*/}" in
         libqxcb.so|libqwayland-*.so|libqoffscreen.so) ;;
@@ -59,8 +59,6 @@ done
 desktop=" libGL.so.1 libEGL.so.1 libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libstdc++.so.6 libgcc_s.so.1 \
 libXau.so.6 libzstd.so.1 libglib-2.0.so.0 libgthread-2.0.so.0 libdbus-1.so.3 libfontconfig.so.1 libfreetype.so.6 libz.so.1 \
 libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 "
-# Only QtNetwork needs GSSAPI. Load the system's Kerberos stack with optional browser login.
-desktop+="libgssapi_krb5.so.2 "
 glibc=" libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1 libresolv.so.2 ld-linux-x86-64.so.2 "
 for name in $desktop; do rm -f "$libs/$name" "$qt/lib/$name"; done
 # Qt needs these on X11, and many systems lack some of them. Debian 11 builds run on old and new systems.

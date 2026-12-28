@@ -256,7 +256,6 @@ class Hammer(
             return event.ignore()
         if self.downloading and not self.confirm("Quit Hammer", "Cancel the active download and quit?"):
             return event.ignore()
-        self.cancel_sso()
         self.thumbs.pool.clear()
         if "--self-test" not in sys.argv:
             self.lib.config["maximized"] = self.isMaximized()
@@ -1792,15 +1791,6 @@ def main():
             import zipfile
 
             try:
-                from account import SSO_APP
-
-                if SSO_APP:
-                    from PySide6.QtNetwork import QSslSocket
-                    from PySide6.QtWebSockets import QWebSocket
-
-                    if not QSslSocket.supportsSsl():
-                        raise RuntimeError("Browser login TLS support is missing")
-                    print(QWebSocket.__name__, "backend", QSslSocket.activeBackend(), flush=True)
                 env = desktop.host_env()
                 if opener := shutil.which("kde-open", path=env.get("PATH")):
                     probe = subprocess.run(

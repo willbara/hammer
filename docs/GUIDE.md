@@ -40,8 +40,6 @@ A **sort order file** such as `english_sort_order.txt` ranks mods by folder name
 
 Open **Nexus Mods → Open Nexus login**. Copy your [personal API key](https://www.nexusmods.com/settings/api-keys), paste it into Hammer and select **Log in**. Hammer keeps the key in memory unless you choose the desktop keyring, which requires `secret-tool`.
 
-**Log in with Nexus Mods** also appears when `HAMMER_NEXUS_APP` contains an application reference issued to Hammer by Nexus. This optional browser login uses the system's GSSAPI and OpenSSL libraries.
-
 ### Update mods
 
 1. Open [Updates](screenshots/updates.png) and select **Check updates**. Hammer also checks the [Darktide Mod Loader](https://www.nexusmods.com/warhammer40kdarktide/mods/19) and [Darktide Mod Framework](https://www.nexusmods.com/warhammer40kdarktide/mods/8).
