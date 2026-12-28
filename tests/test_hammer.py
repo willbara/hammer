@@ -18,7 +18,7 @@ from unittest.mock import patch
 SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -92,6 +92,10 @@ class Fixture(unittest.TestCase):
             },
         )
         self.l = Library(self.cfg)
+        # The screen that Qt makes up without a display is smaller than any real one.
+        screen = patch("PySide6.QtGui.QScreen.availableSize", lambda _: QSize(1920, 1080))
+        screen.start()
+        self.addCleanup(screen.stop)
         # "running", "starting" or "" as Linux would report it.
         closed = patch("desktop.game_session", return_value=("", 0))
         self.session = closed.start()
@@ -6115,3 +6119,26 @@ class Fixture(unittest.TestCase):
             QTimer.singleShot(100, look)
             ask()
         self.assertEqual(fits, [True, True])
+
+    def test_the_window_fits_a_small_screen(self):
+        """At 150 % a 1280 x 800 screen has room for 853 x 533."""
+        for size in ((853, 533), (853, 480), (960, 540)):
+            with (
+                self.subTest(size),
+                patch("PySide6.QtGui.QScreen.availableSize", lambda _, s=size: QSize(*s)),
+            ):
+                w = self.window()
+                w.lib.config.pop("window", None)
+                w.resize(w.minimumSize())
+                self.assertLessEqual(w.width(), size[0])
+                self.assertLess(w.height(), size[1], "the title bar needs room as well")
+                self.assertEqual(w.small, size[0] < 930)
+                self.assertFalse(w.lib.pref("collapsed"), "the setting itself stays as it was")
+                for page in ("Installed", "Load order", "Profiles", "Settings"):
+                    w.go(page)
+                    for _ in range(5):
+                        self.app.processEvents()
+                    self.assertLessEqual(w.main.minimumSizeHint().width(), w.main.width(), page)
+                    if w.small:
+                        self.assertLessEqual(w.sidebar.minimumSizeHint().height(), w.sidebar.height())
+        self.assertEqual(self.window().minimumSize(), QSize(930, 610))

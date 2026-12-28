@@ -105,7 +105,9 @@ class Hammer(
         self.setWindowTitle("Hammer")
         self.setWindowIcon(QIcon(str(d.ASSETS / "hammer.svg")))
         self.setAcceptDrops(True)
-        self.setMinimumSize(930, 610)
+        # A small screen, or a larger scale on it, can be smaller than that. The title bar needs room as well.
+        screen = self.screen().availableSize()
+        self.setMinimumSize(min(930, screen.width()), min(610, screen.height() - 40))
         self.lib = Library(root)
         self.log_timer = QTimer(self)
         self.log_timer.setSingleShot(True)
@@ -113,11 +115,10 @@ class Hammer(
         self.log_kind = ""
         self.log_shown = LOG_PAGE
         self.lib.listener = self.logged
-        self.resize(1280, 800)
         size = self.lib.config.get("window")
-        if isinstance(size, list) and len(size) == 2 and all(type(v) is int for v in size):
-            screen = self.screen().availableSize()
-            self.resize(min(size[0], screen.width()), min(size[1], screen.height()))
+        if not (isinstance(size, list) and len(size) == 2 and all(type(v) is int for v in size)):
+            size = 1280, 800
+        self.resize(min(size[0], screen.width()), min(size[1], screen.height()))
         if self.lib.config.get("maximized"):
             self.setWindowState(Qt.WindowMaximized)
         self.thumbs = Thumbnails(self.lib)
@@ -144,7 +145,8 @@ class Hammer(
         self.notice_timer = QTimer(self)
         self.notice_timer.setSingleShot(True)
         self.notice_timer.timeout.connect(self.end_notice)
-        self.small = self.lib.pref("collapsed")
+        # Without its names, the sidebar leaves the pages enough room on a small screen.
+        self.small = self.lib.pref("collapsed") or self.minimumWidth() < 930
         self.pref_tab = "General"
         self.username = ""
         self.auth_state = "Logged out"
@@ -565,8 +567,10 @@ class Hammer(
         for w in self.rail_gaps:
             w.setFixedHeight(18 if h >= 690 else 6)
         self.rail.setSpacing(4 if h >= 690 else 2)
+        # All of them have to fit a small screen, the launch button included.
+        least = max(26, min(34, (h - 64) // len(self.rail_buttons))) if self.small else 34
         for b in self.rail_buttons:
-            b.setFixedHeight(40 if h >= (760 if self.small else 690) else 34)
+            b.setFixedHeight(40 if h >= (760 if self.small else 690) else least)
             if self.small:
                 b.setFixedWidth(44)
         if not self.small:
