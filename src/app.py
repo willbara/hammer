@@ -1665,11 +1665,14 @@ class Hammer(
         self.go("Installed")
         if cleared:
             self.log("Mods", f"Moved {cleared} installed archive{'s' * (cleared > 1)} to the trash")
+        what = [self.lib.title(n) for n in plan.mods]
+        if plan.files:
+            what.append(f"{len(plan.files)} game file{'s' * (len(plan.files) != 1)}")
+        if plan.sorting:
+            what.append("the sort order " + plan.sorting.name)
         self.hint(
             "Installed "
-            + ", ".join(list(plan.mods) + list(plan.files) + ([plan.sorting.name] if plan.sorting else []))[
-                :130
-            ]
+            + journal.names(what, 4)
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else ""),
             # Loader files and sort orders are not part of this, so an installation with them has no Undo.
             (lambda: self.take_back(saved, before, new))
@@ -1708,9 +1711,12 @@ class Hammer(
             if saved
             else f"Permanently delete {these}? Automatic backups before removing are off."
         )
-        listed = sorted(names)[:25]
-        if len(names) > len(listed):
-            listed.append(f"and {len(names) - len(listed)} more")
+        # A broken folder has no mod to name.
+        listed = sorted((n if n in self.lib.broken else self.lib.title(n) for n in names), key=str.casefold)
+        count = len(listed)
+        listed = listed[:25]
+        if count > len(listed):
+            listed.append(f"and {count - len(listed)} more")
         if (
             self.confirm(
                 "Remove mods",
@@ -1728,7 +1734,7 @@ class Hammer(
             self.selecting = False
             self.redraw()
             self.hint(
-                f"Removed {next(iter(names)) if len(names) == 1 else f'{len(names)} mods'}."
+                f"Removed {titles if len(names) == 1 else f'{len(names)} mods'}."
                 + (" The backup is under Backups." if saved else ""),
                 (lambda: self.take_back(snapshot, before)) if snapshot else None,
             )

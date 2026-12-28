@@ -5598,3 +5598,16 @@ class Fixture(unittest.TestCase):
         self.assertIn("Third", w.lib.folders)
         w.undo()  # Only once.
         self.assertEqual(w.status.text(), "No pending change to undo")
+
+    def test_notices_name_mods_by_their_title(self):
+        w = self.window()
+        w.go("Installed")
+        self.assertEqual(w.lib.title("First"), "First Mod")
+        with patch.object(w, "confirm", return_value=True) as confirm:
+            w.remove(["First"])
+        self.assertIn("\n\nFirst Mod", confirm.call_args[0][1])
+        self.assertIn("Removed First Mod.", w.status.text())
+        archive = self.archive({"FpsTool/FpsTool.mod": "return {}", "tools/dtkit-patch": "x"})
+        with patch.object(w, "review_install", return_value=True):
+            w.install([archive])
+        self.assertEqual(w.status.text(), "Installed Fps Tool, 1 game file")
