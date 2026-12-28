@@ -1721,7 +1721,7 @@ class Hammer(
         """Undo an installation or removal: bring back the mods and the load order from just before it.
 
         before holds what Hammer knew about each of those mods. new lists the ones that were not there."""
-        if not self.clean() or not self.game_closed():
+        if self.finder_busy() or not self.clean() or not self.game_closed():
             return
         if not snapshot.is_file():
             return self.fail("The backup of this change is gone, so it cannot be undone.")

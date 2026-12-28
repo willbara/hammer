@@ -504,7 +504,7 @@ class Pages:
         )
 
     def restore(self, path, only=None):
-        if not self.clean():
+        if (not only and self.finder_busy()) or not self.clean():
             return
         # Read these first. The recovery snapshot can push this one over the limit.
         settings = None if only else storage.saved_settings(path)
@@ -550,7 +550,7 @@ class Pages:
             self.restore(self.lib.root / "backups" / name, n)
 
     def restore_order(self):
-        if not self.clean():
+        if self.finder_busy() or not self.clean():
             return
         f = self.pick_path("Restore order", str(self.lib.root / "orders"), "Load order (*.txt)")
         if f:

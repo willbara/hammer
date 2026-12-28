@@ -5068,3 +5068,30 @@ class Fixture(unittest.TestCase):
             w.import_code(shared)
             fetch.assert_called_once()
         self.assertEqual((w.lib.config["profile"], Library(self.cfg).enabled), ("Friends", {"Third"}))
+
+    def test_restores_wait_for_the_problem_finder(self):
+        w = self.window()
+        w.lib.rules = {}
+        path = storage.backup(w.lib, "Manual")
+        with patch.object(w, "confirm", return_value=True), patch.object(w, "fail") as fail:
+            w.start_finder()
+            testing = w.lib.enabled.copy()
+            for action in (
+                lambda: w.restore(path),
+                w.restore_order,
+                lambda: w.take_back(path, {"First": {}}),
+            ):
+                fail.reset_mock()
+                action()
+                fail.assert_called_once()
+            self.assertEqual(w.lib.enabled, testing)
+            fail.reset_mock()
+            # One mod's files do not change which mods are on.
+            with patch.object(w, "decision", return_value=1):
+                w.restore(path, "First")
+            fail.assert_not_called()
+            self.assertEqual(w.lib.enabled, testing)
+            w.stop_finder()
+        with patch.object(w, "decision", return_value=1):
+            w.restore(path)
+        self.assertEqual(w.lib.enabled, {"First", "Third"})
