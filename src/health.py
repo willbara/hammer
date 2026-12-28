@@ -86,7 +86,7 @@ class Health:
                 state = "starting"
             elif self.asked:
                 self.asked, failed = 0, True
-                self.notify("Steam did not start Darktide. Check Steam for a message.", "Problems")
+                self.notify("Darktide has not started yet. Check Steam for a message.", "Problems")
             elif self.game_state == "starting" and not failed:
                 self.handover = self.handover or now
                 if now - self.handover < HANDOVER:
