@@ -5997,3 +5997,16 @@ class Fixture(unittest.TestCase):
             w.share_profile(self.zipped({"readme.txt": "x"}), False)
         fail.assert_called_once()
         dialog.assert_not_called()
+
+    def test_an_empty_broken_folder_comes_back(self):
+        (self.mods / "Hollow").mkdir()
+        self.l.scan()
+        saved = storage.Plan().install(self.l, remove={"Hollow"}, reason="Removal")
+        self.assertFalse((self.mods / "Hollow").exists())
+        storage.restore(self.l, saved, "Hollow")
+        self.assertTrue((self.mods / "Hollow").is_dir())
+        (self.mods / "Hollow").rmdir()
+        self.l.scan()
+        storage.restore(self.l, saved)
+        self.assertTrue((self.mods / "Hollow").is_dir())
+        self.assertEqual(self.l.order, ["First", "Second", "Third"])

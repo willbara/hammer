@@ -795,6 +795,9 @@ def restore(lib, src, only=None, commit=None):
         plan = Plan()
         # Hammer's own backups can hold folders without a matching .mod file, or no mods at all yet.
         own = Path(src).parent == lib.root / "backups"
+        if own:
+            for n in broken_in(src):  # Unpacking leaves out the empty ones.
+                (order.parent / n).mkdir(exist_ok=True)
         for path in order.parent.iterdir():
             if path.is_dir() and valid(path.name) and (own or (path / (path.name + ".mod")).is_file()):
                 plan.mods[path.name] = path
