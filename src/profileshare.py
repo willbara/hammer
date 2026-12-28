@@ -41,7 +41,7 @@ class ProfileShare:
         if local:
             l.addWidget(
                 label(
-                    f"Not on Nexus, so others need them some other way: {', '.join(local[:8])}"
+                    f"Not linked to Nexus, so others need them some other way: {', '.join(local[:8])}"
                     + (f" and {len(local) - 8} more" if len(local) > 8 else ""),
                     "",
                     True,
@@ -121,14 +121,18 @@ class ProfileShare:
                     else f"Installed {mine or '?'}, code has {version}"
                 )
             else:
-                state = "Download" if mid else "Not on Nexus"
+                state = "Download" if mid else "Not linked to Nexus"
             item = QListWidgetItem(l.title(n) if n in l.folders else n, listing)
             item.setData(d.Columns.ROLE, state + ("" if on else ", off"))
             item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
         layout.addWidget(listing, 1)
         if unavailable:
             layout.addWidget(
-                label("Not on Nexus, so Hammer cannot get them: " + ", ".join(unavailable[:8]), "muted", True)
+                label(
+                    "Not linked to Nexus, so Hammer cannot get them: " + ", ".join(unavailable[:8]),
+                    "muted",
+                    True,
+                )
             )
         layout.addLayout(
             row(None, btn("Cancel", dlg.reject), btn("Create profile", dlg.accept, "layers", "primary"))
