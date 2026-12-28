@@ -37,7 +37,7 @@ class Health:
         self.asked = 0  # When Hammer asked Steam to start the game.
         self.handover = 0  # When the launcher disappeared, while the game may still be on its way.
         self.played = False
-        self.restarting = False  # The first copy of the game ended and the second one is on its way.
+        self.second_copy = False  # The first copy of the game ended and the second one is on its way.
         self.watched = False
         self.mods_lost = False
         self.init_crashes()
@@ -93,7 +93,7 @@ class Health:
                     state = "starting"
         elif self.played:
             if time.time() - self.game_since < RESTART:
-                self.restarting = True
+                self.second_copy = True
             else:
                 state = ""  # Steam is still cleaning up after the game.
         before, self.game_state = self.game_state, state
@@ -109,15 +109,15 @@ class Health:
             self.tray.setToolTip("Hammer" + (": Darktide is " + state if state else ""))
         if state == "running":
             # The game was already there when Hammer opened, so its start is not news.
-            if not self.restarting:
+            if not self.second_copy:
                 self.log(
                     "Game",
                     "Darktide " + ("started" if self.watched else "is running") + "   ·   " + self.mode(),
                 )
                 if self.watched:
                     self.record_setup()
-            self.restarting = False
-        elif state == "starting" and self.restarting:
+            self.second_copy = False
+        elif state == "starting" and self.second_copy:
             pass  # The second copy is still starting.
         elif before == "running":
             self.log("Game", "Darktide closed   ·   Played for " + span(time.time() - self.game_since))
@@ -125,8 +125,8 @@ class Health:
             QTimer.singleShot(1500, self.after_game)
         elif before == "starting" and not state and not failed:
             self.handover = 0
-            if self.restarting:
-                self.restarting = False
+            if self.second_copy:
+                self.second_copy = False
                 self.log("Game", "Darktide closed   ·   Played for " + span(time.time() - self.game_since))
                 QTimer.singleShot(1500, self.after_game)
             else:

@@ -5425,3 +5425,10 @@ class Fixture(unittest.TestCase):
         ):
             w.shortcut(True)
         self.assertEqual(ran, ["update-desktop-database", "gio"])
+
+    def test_a_game_that_restarts_itself_does_not_restart_hammer(self):
+        w = self.window()
+        w.follow_game("running", time.time())
+        w.follow_game("starting", time.time())  # The first copy ended after a moment.
+        self.assertTrue(w.second_copy)
+        self.assertFalse(w.restarting)  # Read after closing, to open Hammer again.
