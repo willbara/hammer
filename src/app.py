@@ -1674,9 +1674,9 @@ class Hammer(
             "Installed "
             + journal.names(what, 4)
             + (f"   ·   Moved {cleared} archive{'s' * (cleared > 1)} to the trash" if cleared else ""),
-            # Loader files and sort orders are not part of this, so an installation with them has no Undo.
+            # Loader files and sort orders are not part of this, and Hammer never removes a core component.
             (lambda: self.take_back(saved, before, new))
-            if saved and before and not (plan.files or plan.sorting)
+            if saved and before and not (plan.files or plan.sorting or set(new) & set(SYSTEM))
             else None,
         )
         self.offer_requirements(set(plan.mods), requires)

@@ -108,6 +108,13 @@ class Fixture(unittest.TestCase):
         storage.extract(f, self.root / "dest")
         return self.root / "dest"
 
+    def zipped(self, files):
+        path = self.root / "made.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            for name, text in files.items():
+                z.writestr(name, text)
+        return path
+
     def test_order(self):
         self.assertEqual(self.l.enabled, {"First", "Third"})
         self.assertEqual(self.l.order, ["First", "Second", "Third"])
@@ -5838,3 +5845,20 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.order.read_bytes(), before)
         self.assertEqual(w.lib.config.get("profile", "Default"), "Default")
         self.assertFalse(w.lib.dirty)
+
+    def test_no_undo_for_a_new_framework(self):
+        shutil.rmtree(self.mods / "dmf")
+        w = self.window()
+        for extra in ({}, {"New/New.mod": "return {}"}):
+            with self.subTest(extra), patch.object(w, "review_install", return_value=True):
+                shutil.rmtree(self.mods / "dmf", ignore_errors=True)
+                w.reload()
+                w.install([self.zipped({"dmf/dmf.mod": "return {}", **extra})])
+                self.assertIn("dmf", w.lib.folders)
+                self.assertTrue(w.status.action.isHidden())
+        # Replacing the framework can be undone.
+        with patch.object(w, "review_install", return_value=True):
+            w.install([self.zipped({"dmf/dmf.mod": "return { }"})])
+        self.assertFalse(w.status.action.isHidden())
+        w.undo()
+        self.assertEqual((self.mods / "dmf/dmf.mod").read_text(), "return {}")
