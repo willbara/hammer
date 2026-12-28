@@ -5820,3 +5820,21 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.lib.config["profile"], "Other")
         self.assertIn("value = 1", settings.read_text())
         self.assertIn("1.0", first.read_text())
+
+    def test_code_profile_that_cannot_be_saved(self):
+        """The order must not change under the name of the profile it does not belong to."""
+        w = self.window()
+        before = self.order.read_bytes()
+        mods = [("Third", 0, "", True, 0), ("First", 123, "", False, 0)]
+        real = library.atomic
+
+        def fail(path, data):
+            if path.name == "settings.json":
+                raise OSError("disk full")
+            return real(path, data)
+
+        with patch("library.atomic", fail), self.assertRaisesRegex(OSError, "disk full"):
+            w.apply_code("Shared", mods)
+        self.assertEqual(self.order.read_bytes(), before)
+        self.assertEqual(w.lib.config.get("profile", "Default"), "Default")
+        self.assertFalse(w.lib.dirty)

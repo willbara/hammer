@@ -158,16 +158,18 @@ class ProfileShare:
         return candidate
 
     def apply_code(self, name, mods):
-        """Order and switch mods as the code says. The ones it does not list go to the end, turned off.
-        The profile only becomes the active one when that is saved."""
+        """Order and switch mods as the code says. The ones it does not list go to the end, turned off."""
         l = self.lib
+        before = l.config.get("profile", "Default")
+        # First, as no profile has this name yet. If the order cannot be saved, it changes back.
+        self.config("profile", name)
         listed = [n for n, *_ in mods if n in l.folders and n in l.order]
         l.order = listed + [n for n in l.order if n not in listed]
         l.enabled = {n for n, _, _, on, _ in mods if on and n in listed}
         if l.dirty and not self.apply(True):
             self.discard()
+            self.config("profile", before)
             return False
-        self.config("profile", name)
         self.pack_profile(self.profile_path(name))
         self.redraw()
         return True
