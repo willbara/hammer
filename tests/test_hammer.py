@@ -6238,6 +6238,14 @@ class Fixture(unittest.TestCase):
         self.assertIn("[2] dt = 0.012", report)
         self.assertNotIn("[1]", report.split("Values at the time:")[1])
 
+    def test_report_filters_home_folder_names_with_spaces(self):
+        paths = r"/home/Delta Test/mods/First.lua and C:\Users\River West\AppData\Darktide"
+        self.MOD_CRASH += f"\n<<Script Error>>Failed to load {paths}<</Script Error>>\n"
+        w = self.crash_window()
+        report = w.report_text(w.crash)
+        self.assertIn(r"/home/…/mods/First.lua and C:\Users\…\AppData\Darktide", report)
+        self.assertIn(paths, dict(evidence.technical(w.case(w.crash)[0]))["Error"])
+
     def test_a_shared_crash_report_names_nobody(self):
         account = "0a1b2c3d-1111-2222-3333-444455556666"
         self.MOD_CRASH = (

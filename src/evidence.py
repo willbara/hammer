@@ -637,7 +637,8 @@ def without_player(text, known):
     """The text without the player's own name and IDs, account IDs of others and the names of home folders."""
     for value in known:
         text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "…", text)
-    text = re.sub(r"(?i)([\\/](?:home|users|media)[\\/]+)[^\\/\s\"':;,)]+", r"\1…", text)
+    # A space can be part of the account folder, especially in Windows paths.
+    text = re.sub(r'(?i)([\\/](?:home|users|media)[\\/]+)[^\\/\r\n":;,)]+', r"\1…", text)
     return re.sub(r"(?i)\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|7656119\d{10})\b", "…", text)
 
 
