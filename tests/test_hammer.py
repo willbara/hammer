@@ -5238,3 +5238,47 @@ class Fixture(unittest.TestCase):
         self.assertEqual([m[0] for m in mods], ["Third", "First", "Alpha", "Second", "zeta"])
         self.assertEqual([m[3] for m in mods], [True, True, False, False, False])
         self.assertEqual(mods, profilecode.from_library(self.l))
+
+    def test_odd_values_do_not_stop_hammer_from_opening(self):
+        good = {name: (self.cfg / name).read_text() for name in ("settings.json", "metadata.json")}
+        settings = json.loads(good["settings.json"])
+        for name, value in (
+            ("metadata.json", {"First": None, "Third": {"notes": "mine"}}),
+            (
+                "metadata.json",
+                {"First": {"name": 5, "url": ["x"], "timestamp": "new"}, "Third": {"notes": "mine"}},
+            ),
+            ("settings.json", settings | {"dismissed_crashes": None}),
+            ("settings.json", settings | {"dismissed_crashes": [["a"]], "ignored_issues": 3, "stops": "x"}),
+            ("settings.json", settings | {"last_check": "today", "crash_seen": {}, "last_page": []}),
+            ("settings.json", settings | {"profile": 5, "remember_key": "yes", "start_page": "Last used"}),
+        ):
+            dump(self.cfg / name, value)
+            w = self.window()
+            for page, _ in PAGES:
+                if page != "Browse":
+                    w.go(page)
+            w.switch_preferences("Nexus Mods")
+            self.assertEqual(len(w.lib.errors), 1, value)
+            self.assertIn(name + " had values Hammer cannot use. Kept as ", w.lib.errors[0])
+            kept = next(self.cfg.glob(name.split(".")[0] + " damaged *"))
+            self.assertEqual(json.loads(kept.read_text()), value)
+            kept.unlink()
+            if name == "metadata.json":
+                self.assertEqual(w.lib.info("Third")["notes"], "mine")
+            else:
+                self.assertEqual(w.lib.game, self.game)
+            self.assertEqual(Library(self.cfg).errors, [], "it is only reported once")
+            (self.cfg / name).write_text(good[name])
+        dump(self.cfg / "settings.json", settings | {"game": 5})
+        with patch("library.detect", return_value=str(self.game)):
+            self.assertEqual(self.window().lib.game, self.game)
+        # Update results can be fetched again, so nobody needs to hear about those.
+        dump(
+            self.cfg / "updates.json",
+            {"First": None, "Second": {"version": 5}, "Third": {"version": "2", "uploaded_timestamp": "x"}},
+        )
+        dump(self.cfg / "imported-versions.json", {"First": None})
+        w = self.window()
+        w.go("Updates")
+        self.assertEqual((w.lib.errors, w.lib.latest), ([], {"Third": {"version": "2"}}))

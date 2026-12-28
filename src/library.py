@@ -198,6 +198,48 @@ def detect():
     return next((str(p) for p in candidates if p and (Path(p) / "binaries/Darktide.exe").exists()), "")
 
 
+NUMBER = (int, float)
+# The settings that are not preferences, which options.accepts checks. A list means a list of those.
+SETTINGS = {
+    **dict.fromkeys(
+        ("game", "settings_path", "download_dir", "profile", "last_page", "crash_seen", "sort_name"), str
+    ),
+    "dismissed_crashes": [str],
+    "ignored_issues": [str],
+    "stops": [NUMBER],
+    "last_check": NUMBER,
+    "remember_key": bool,
+}
+RECORD = {
+    **dict.fromkeys(
+        ("name", "author", "category", "description", "notes", "url", "source_code_url", "nexus_picture_url"),
+        str,
+    ),
+    **dict.fromkeys(("file_name", "version_digest", "installed_digest"), str),
+    **dict.fromkeys(("timestamp", "uploaded_timestamp", "installed_at"), NUMBER),
+    **dict.fromkeys(("file_id", "page"), int),
+}
+
+
+def fits(value, kind):
+    if isinstance(kind, list):
+        return isinstance(value, list) and all(isinstance(v, kind[0]) for v in value)
+    return isinstance(value, kind)
+
+
+def usable_settings(data):
+    return {k: v for k, v in data.items() if k not in SETTINGS or fits(v, SETTINGS[k])}
+
+
+def usable_records(data):
+    """What is known about each mod, without entries of a type that Hammer never writes."""
+    return {
+        n: {k: v for k, v in record.items() if v is None or k not in RECORD or fits(v, RECORD[k])}
+        for n, record in data.items()
+        if isinstance(record, dict)
+    }
+
+
 def pretty(name):
     if name == "DragonVox":
         return name
@@ -317,9 +359,13 @@ class Library:
     def __init__(self, root=ROOT, game=None):
         self.root = Path(root)
         self.errors = []
-        self.config = self.own("settings.json")
-        self.meta = self.own("metadata.json")
-        self.latest = load(self.root / "updates.json")
+        self.config = self.own("settings.json", keep=usable_settings)
+        self.meta = self.own("metadata.json", keep=usable_records)
+        self.latest = {
+            n: item
+            for n, item in usable_records(load(self.root / "updates.json")).items()
+            if isinstance(item.get("version"), str | None)
+        }
         self.game = Path(game or self.config.get("game") or detect() or self.root / "unconfigured")
         self.mods = self.game / "mods"
         self.orderfile = self.mods / ORDER
@@ -329,13 +375,13 @@ class Library:
             / "compatdata/1361210/pfx/drive_c/users/steamuser/AppData/Roaming/Fatshark/Darktide/user_settings.config"
         )
         self.rules = self.own(RULES, validate_rules)
-        self.versions = load(self.root / "imported-versions.json")
+        self.versions = usable_records(load(self.root / "imported-versions.json"))
         self.sort_list = sort_names(read(self.root / SORT_FILE))
         self.scan()
 
-    def own(self, name, check=None):
+    def own(self, name, check=None, keep=None):
         """One of the files that only Hammer writes. A damaged one is set aside, because the next save would
-        replace it and everything in it."""
+        replace it and everything in it. keep returns the usable part of one with odd values."""
         path = self.root / name
         try:
             data = json.loads(path.read_text("utf-8-sig", errors="replace"))
@@ -343,17 +389,23 @@ class Library:
                 raise TypeError("Expected a JSON object")
             if check:
                 check(data)
-            return data
+            usable = keep(data) if keep else data
+            if usable == data:
+                return data
+            text = name + " had values Hammer cannot use."
         except FileNotFoundError:
             return {}
         except (OSError, TypeError, ValueError):
+            usable = {}
             text = name + " could not be read."
-            with suppress(OSError):
-                kept = path.rename(path.with_name(f"{path.stem} damaged {stamp()}{path.suffix}"))
-                text += " Kept as " + kept.name
-            self.errors.append(text)
-            self.log("Problems", text)
-            return {}
+        with suppress(OSError):
+            kept = path.rename(path.with_name(f"{path.stem} damaged {stamp()}{path.suffix}"))
+            text += " Kept as " + kept.name
+            if usable:
+                dump(path, usable)
+        self.errors.append(text)
+        self.log("Problems", text)
+        return usable
 
     def remember(self):
         self.adopt_legacy()
