@@ -5443,3 +5443,12 @@ class Fixture(unittest.TestCase):
         self.l.apply()
         self.assertIn(b"\r\nSecond", self.order.read_bytes())
         self.assertTrue((odd / "#old.mod").is_file())
+
+    def test_library_shows_while_a_mod_folder_is_gone(self):
+        w = self.window()
+        w.config("layout", "list")
+        w.go("Installed")
+        shutil.rmtree(self.mods / "Third")  # Deleted in a file manager, before Hammer looks again.
+        w.sort = "Recently modified"
+        w.redraw()
+        self.assertEqual(w.visible[-1], "Third")

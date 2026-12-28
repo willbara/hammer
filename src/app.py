@@ -894,7 +894,7 @@ class Hammer(
         if installed and self.sort == "Name":
             names.sort(key=lambda n: l.title(n).casefold())
         if installed and self.sort == "Recently modified":
-            names.sort(key=lambda n: l.folders[n].stat().st_mtime, reverse=True)
+            names.sort(key=l.modified, reverse=True)
         if installed and self.sort == "Category":
             names.sort(key=l.category)
         q = self.queries.get(self.page, "").casefold().strip()

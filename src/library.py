@@ -766,6 +766,13 @@ class Library:
             return None
         return order, [(n, modified(f"{mods}/{n}/{n}.mod"), modified(f"{mods}/{n}/info.json")) for n in names]
 
+    def modified(self, n):
+        """When a mod's folder last changed. It may have been deleted since the last look."""
+        try:
+            return self.folders[n].stat().st_mtime
+        except OSError:
+            return 0
+
     def changed_outside(self):
         return self.ready and self.disk_state() != self.seen_state
 

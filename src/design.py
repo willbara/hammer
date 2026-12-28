@@ -550,9 +550,8 @@ class Card(QPushButton):
 
             self.author = lib.info(n).get("author") or "Local mod"
             self.note = lib.info(n).get("notes") or n
-            self.date = (
-                datetime.fromtimestamp(lib.folders[n].stat().st_mtime).astimezone().strftime(lib.pref("date"))
-            )
+            when = lib.modified(n)
+            self.date = datetime.fromtimestamp(when).astimezone().strftime(lib.pref("date")) if when else ""
         self.pos = position
         self.mark = "Update" if lib.update(n) else "Issue" if n in ui.problem_names else ""
         self.on = n in lib.enabled
