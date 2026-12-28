@@ -248,7 +248,7 @@ class Online(Account):
 
         def pager(end=False):
             bar = row(label(f"{offset + 1}–{min(offset + 24, len(names))} of {len(names)}", "muted"), None)
-            if self.remote and not end:
+            if self.remote and not end and self.found != len(names):
                 bar.insertWidget(1, label(f"{self.found} on Nexus", "muted"))
                 bar.insertSpacing(1, 14)
             if offset:
