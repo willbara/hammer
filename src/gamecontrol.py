@@ -155,7 +155,7 @@ class GameControl:
         if (
             self.confirm(
                 "Darktide is still running",
-                "It did not close by itself. Ending it at once is safe for your mods and settings.",
+                "It did not close by itself. Ending it now loses anything the game has not saved yet.",
                 "End it now",
                 "danger",
             )
