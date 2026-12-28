@@ -1316,8 +1316,16 @@ class Hammer(
         self.renumber()
 
     def order_enable(self, state):
-        for i in self.orderlist.selectedItems():
+        """Turn the selected mods on or off, as one step for undo."""
+        w = self.orderlist
+        w.blockSignals(True)
+        for i in w.selectedItems():
             i.setCheckState(Qt.Checked if state else Qt.Unchecked)
+        w.blockSignals(False)
+        names = {i.data(Qt.UserRole) for i in w.selectedItems()}
+        self.lib.enabled = self.lib.enabled | names if state else self.lib.enabled - names
+        self.track()
+        self.renumber()
 
     def reordered(self, *args):
         w = self.orderlist

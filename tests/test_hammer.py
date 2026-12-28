@@ -5566,3 +5566,20 @@ class Fixture(unittest.TestCase):
         self.assertEqual(w.pending_feed, "")
         self.assertEqual(w.empty_labels[0].text(), "Nothing loaded yet")
         self.assertIn("No results on Nexus", w.status.text())
+
+    def test_several_mods_in_the_load_order_are_one_undo_step(self):
+        w = self.window()
+        w.go("Load order")
+        for i in range(w.orderlist.count()):
+            w.orderlist.item(i).setSelected(True)
+        w.order_enable(False)
+        self.app.processEvents()
+        self.assertEqual(w.lib.enabled, set())
+        self.assertEqual({w.orderlist.item(i).checkState() for i in range(3)}, {Qt.Unchecked})
+        self.assertTrue(w.bar.isVisible())
+        w.undo()
+        self.assertEqual(w.lib.enabled, {"First", "Third"})
+        self.assertFalse(w.lib.dirty)
+        w.redo()
+        self.assertEqual(w.lib.enabled, set())
+        w.discard()
