@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import desktop
 import problems
-from crashes import CORE, FILE, resolve
+from crashes import CORE, FILE, PROPERTY, log_text, resolve
 from journal import names, span
 
 # Libraries that only pass an error on, then the ones that say what was working.
@@ -601,8 +601,46 @@ def investigate(session, sessions, folders, title, activity=(), system=None):
     )
 
 
-def technical(session):
-    """Everything an author needs, without names or ids of the player."""
+# Names from the game's code, such as extension_name, whose text says nothing about the player.
+CODE_NAME = re.compile(
+    r"(action|anim|callback|circumstance|component|element|error_prefix|event|extension|field|func|level"
+    r"|mission|slot|state|system|template|widget)(_\w+)?|\w+_(func|slot|state|(event|field|profiler|state|template)_name)"
+)
+PLAIN = re.compile(
+    r"nil|true|false|-?\d{1,7}(\.\d+)?(e[+-]?\d+)?|table: [0-9A-F]+|\[\w+\]|\[Unit [^\"\s]+\]|Vector\d\([-\d., e]+\)"
+)
+
+
+def shareable(values):
+    """The variables of one step without text that could name someone: 'x = nil; who = …'."""
+    kept = []
+    for item in re.split(r"; (?=\w+ = )", values):
+        name, _, value = item.partition(" = ")
+        code = CODE_NAME.fullmatch(name) and re.fullmatch(r'"[\w ./()-]{0,80}"', value)
+        kept.append(f"{name} = {value}" if code or PLAIN.fullmatch(value) else f"{name.split()[0]} = …")
+    return "; ".join(kept)
+
+
+def player(log):
+    """The player's own name and IDs, as the game wrote them into its log."""
+    try:
+        found = dict(PROPERTY.findall(log_text(log, log.stat().st_size)))
+    except OSError:
+        return []
+    keys = ("steam_user_name", "steam_id", "account_id", "peer_id", "machine_id")
+    return [v for k in keys if len(v := found.get(k, "").strip()) > 2]
+
+
+def without_player(text, known):
+    """The text without the player's own name and IDs, account IDs of others and the names of home folders."""
+    for value in known:
+        text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "…", text)
+    text = re.sub(r"(?i)([\\/](?:home|users|media)[\\/]+)[^\\/\s\"':;,)]+", r"\1…", text)
+    return re.sub(r"(?i)\b(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|7656119\d{10})\b", "…", text)
+
+
+def technical(session, share=False):
+    """Everything an author needs. The values of variables can name players, so sharing leaves out such text."""
     crash = session.crash
     parts = []
     if crash.cause:
@@ -621,7 +659,9 @@ def technical(session):
             if found and found[1].casefold() not in CORE and (step := re.match(r"\[(\d+)\]", line)):
                 keep.add(int(step[1]))
                 break
-        shown = [f"[{n}] {text[:600]}" for n, text in crash.values if n in keep]
+        shown = [
+            f"[{n}] {(shareable(text) if share else text)[:600]}" for n, text in crash.values if n in keep
+        ]
         parts.append(("Values at the time", "\n".join(shown)))
     if trail := native_trail(crash) if crash.cause else []:
         parts.append(("Engine trail, newest first", "\n".join(f"{n} + 0x{o:x}" for n, o in trail[:16])))

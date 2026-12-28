@@ -306,13 +306,18 @@ def cached(path, modified, size):
     return found
 
 
-def read_log(path, modified, size):
+def log_text(path, size):
+    """The start and the end of a log, which is all of it unless it is very long."""
     with path.open("rb") as f:
         text = f.read(START_LIMIT) if size > READ_LIMIT + START_LIMIT else b""
         if text:
             text = text[: text.rfind(b"\n") + 1]
             f.seek(size - READ_LIMIT)
-        text = (text + f.read(READ_LIMIT + START_LIMIT)).decode(errors="replace").replace("\r\n", "\n")
+        return (text + f.read(READ_LIMIT + START_LIMIT)).decode(errors="replace").replace("\r\n", "\n")
+
+
+def read_log(path, modified, size):
+    text = log_text(path, size)
     return read_session(
         text, path.stem.removeprefix("console-"), path, datetime.fromtimestamp(modified / 1e9).astimezone()
     )

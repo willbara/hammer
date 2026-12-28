@@ -538,19 +538,25 @@ class CrashPage:
         loaded = [n for n in lib.order if (n in session.loaded if session.loaded else n in lib.enabled)]
         missing = sorted(n for n in session.loaded if n not in lib.order)
         mods = [f"{lib.title(n)} {lib.version(n)}".strip() for n in loaded] + missing
+        known = evidence.player(crash.log)
+
+        def clean(text):
+            return evidence.without_player(text, known)
+
         parts = [
             "Darktide crash report from Hammer " + VERSION,
             "Time: " + self.crash_when(crash),
             "Where: " + evidence.place(session) + ", " + evidence.played(session).lower(),
             "Game version: " + (session.version or "unknown"),
             f"{verdict.level}: {verdict.title}" + (f" ({crash.where})" if crash.where else ""),
-            verdict.text,
-            "What broke: " + " ".join(problems.describe(crash)),
+            clean(verdict.text),
+            "What broke: " + clean(" ".join(problems.describe(crash))),
         ]
         for clue in verdict.clues:
-            parts.append(f"- {clue.title}: " + clue.text.replace("\n", "; "))
-        for name, text in evidence.technical(session):
-            parts += ["", name + ":", text]
+            if clue.title != evidence.LAST_MESSAGES:  # Any mod can write names there.
+                parts.append(f"- {clue.title}: " + clean(clue.text.replace("\n", "; ")))
+        for name, text in evidence.technical(session, share=True):
+            parts += ["", name + ":", clean(text)]
         when = "loaded in that session" if session.loaded else "enabled now"
         parts += ["", f"Mods {when} with their current versions ({len(mods)}): " + ", ".join(mods)]
         return "\n".join(parts)

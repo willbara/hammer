@@ -6142,3 +6142,36 @@ class Fixture(unittest.TestCase):
                     if w.small:
                         self.assertLessEqual(w.sidebar.minimumSizeHint().height(), w.sidebar.height())
         self.assertEqual(self.window().minimumSize(), QSize(930, 610))
+
+    def test_a_shared_crash_report_names_nobody(self):
+        account = "0a1b2c3d-1111-2222-3333-444455556666"
+        self.MOD_CRASH = (
+            (
+                "23:30:41.000 [Lua] <<crashify-property>>steam_user_name = Some.Body<</crashify-property>>\n"
+                "23:30:41.000 [Lua] <<crashify-property>>steam_id = 110000abcdef123<</crashify-property>>\n"
+                "23:30:41.000 [Lua] [MOD][First][INFO] hello Friend One\n"
+            )
+            + self.MOD_CRASH
+            + (
+                f"\n23:30:42.000 [Lua] <<Script Error>>no unit for Some.Body in /home/somebody/x or {account}<</Script Error>>\n"
+                '<<Lua Locals>>  [1] nickname = "Friend One; x = 1"; widget = nil; field_name = "cooldown"; '
+                f'target = table: 0000000089F54AF8; dt = 0.0166; owner = "{account}"; own_id = 76561190000000001\n'
+                "  [2] self = [Unit '#ID[f0cbd0f0a0]']; path = \"/home/somebody/mods\"; t = 88.062978383935416\n"
+                "<</Lua Locals>>\n"
+            )
+        )
+        w = self.crash_window()
+        report = w.report_text(w.crash)
+        for private in ("Some.Body", "somebody", "Friend", "110000abcdef123", "444455556666", "7656119"):
+            self.assertNotIn(private, report)
+        for useful in (
+            "nickname = …",
+            "widget = nil",
+            'field_name = "cooldown"',
+            "target = table: 0000000089F54AF8",
+            "dt = 0.0166",
+            "First.lua:88",
+        ):
+            self.assertIn(useful, report)
+        # The details in Hammer itself stay complete.
+        self.assertIn("Friend One", str(evidence.technical(w.case(w.crash)[0])))
