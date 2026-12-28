@@ -1127,10 +1127,13 @@ class Pages:
             "Choose",
             lambda: self.choose_path("game"),
         )
+        incomplete = "base" in l.folders and l.missing_loader_files()
         step(
             "2    Darktide Mod Loader",
-            "Download the loader and its Linux patch tool. Install the archive here.",
-            "base" in l.folders and (l.game / "binaries/mod_loader").exists(),
+            f"Install the archive again. Missing: {', '.join(incomplete)}."
+            if incomplete
+            else "Download the loader and its Linux patch tool. Install the archive here.",
+            l.core_installed("base"),
             "Nexus files",
             lambda: self.web(NEXUS + "19?tab=files"),
         )

@@ -66,7 +66,10 @@ class Fixture(unittest.TestCase):
         self.cfg = self.root / "config"
         (self.game / "binaries").mkdir(parents=True)
         (self.game / "binaries/Darktide.exe").touch()
-        (self.game / "binaries/mod_loader").touch()  # A complete loader install, so no missing-loader banner.
+        # A complete loader install, so no missing-loader banner.
+        (self.game / "bundle").mkdir()
+        for rel in library.LOADER_FILES:
+            (self.game / rel).touch()
         for n in ["base", "dmf", "First", "Second", "Third"]:
             (self.mods / n).mkdir(parents=True)
             (self.mods / n / (n + ".mod")).write_text('return {\n version = "1.0",\n}\n')
@@ -2082,7 +2085,7 @@ class Fixture(unittest.TestCase):
         from library import PATCH
 
         db = self.game / "bundle/bundle_database.data"
-        db.parent.mkdir()
+        db.parent.mkdir(exist_ok=True)
         db.write_bytes(b"data" + PATCH.encode())
         w = self.window()
         self.assertTrue(w.lib.config["modded"])
@@ -5316,3 +5319,34 @@ class Fixture(unittest.TestCase):
         self.assertIn(
             "Hammer could not start. Unexpected error, RuntimeError", (self.cfg / "activity.log").read_text()
         )
+
+    def test_an_incomplete_loader_is_not_ready(self):
+        patch_file = self.game / library.LOADER_FILES[1]
+        patch_file.unlink()
+        w = self.window()
+        w.go("Installed")
+        self.app.processEvents()
+        heads = [x.text() for x in w.banners.findChildren(QLabel)]
+        self.assertIn("Darktide Mod Loader is missing", heads)
+        self.assertEqual(
+            [i.message for i in w.lib.issues() if i.kind == "Core"],
+            [f"No {library.LOADER_FILES[1]}. Install the loader again in Game tools."],
+        )
+        with self.assertRaisesRegex(ValueError, "Missing: bundle/9ba626afa44a3aa3.patch_999"):
+            storage.patch(w.lib, True)
+        seen = []
+
+        def look(sheet):
+            seen.append([x.text().replace("\u200b", "") for x in sheet.inner.findChildren(QLabel)])
+            return 0
+
+        with patch("panels.Sheet.exec", look):
+            w.setup_guide()
+            patch_file.touch()
+            w.setup_guide()
+        self.assertIn(f"Install the archive again. Missing: {library.LOADER_FILES[1]}.", seen[0])
+        self.assertEqual([s[s.index("2    Darktide Mod Loader") + 1] for s in seen], ["Pending", "Ready"])
+        shutil.rmtree(self.mods / "dmf")
+        w.reload()
+        with self.assertRaisesRegex(ValueError, "Missing: Darktide Mod Framework"):
+            storage.patch(w.lib, True)

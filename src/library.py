@@ -49,6 +49,7 @@ GLOBAL = [
 ]
 
 
+LOADER_FILES = GLOBAL[:2]  # The loader cannot start without these.
 PLUGIN_PATHS = tuple(rel for rel in GLOBAL if rel.endswith(".dll"))
 SNAPSHOT_PATHS = [*GLOBAL, *(rel + ".disabled" for rel in PLUGIN_PATHS)]
 
@@ -535,7 +536,10 @@ class Library:
         return name if isinstance(name, str) else ""
 
     def core_installed(self, n):
-        return n in self.folders and (n != "base" or (self.game / "binaries/mod_loader").is_file())
+        return n in self.folders and not (n == "base" and self.missing_loader_files())
+
+    def missing_loader_files(self):
+        return [rel for rel in LOADER_FILES if not (self.game / rel).is_file()]
 
     def version(self, n):
         record = self.meta.get(n, {})
@@ -884,6 +888,9 @@ class Library:
         for n in SYSTEM:
             if n not in self.folders:
                 issues.append(Issue("Core", n, "Install the required component in Game tools."))
+            elif not self.core_installed(n):
+                missing = " and ".join(self.missing_loader_files())
+                issues.append(Issue("Core", n, f"No {missing}. Install the loader again in Game tools."))
         for n in self.rules.get("obsolete_mods", []):
             if n in self.folders:
                 issues.append(

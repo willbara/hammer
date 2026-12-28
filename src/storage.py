@@ -18,6 +18,7 @@ from zlib import crc32
 
 from desktop import host_env
 from library import (
+    CORE,
     GLOBAL,
     NEXUS,
     ORDER,
@@ -718,12 +719,13 @@ def restore(lib, src, only=None):
 
 def patch(lib, enable):
     lib.check()
-    if enable and not (
-        SYSTEM <= set(lib.folders)
-        and (lib.game / "binaries/mod_loader").is_file()
-        and (lib.game / GLOBAL[1]).is_file()
+    if enable and (
+        missing := [name for n, (name, _) in CORE.items() if n not in lib.folders]
+        + lib.missing_loader_files()
     ):
-        raise ValueError("Install the loader and framework in Game tools first.")
+        raise ValueError(
+            f"Install the loader and framework in Game tools first. Missing: {', '.join(missing)}."
+        )
     if lib.patched == enable:
         return
     exe = lib.game / "tools/dtkit-patch"
