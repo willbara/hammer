@@ -505,6 +505,8 @@ class Library:
         dump(self.root / "settings.json", self.config)
 
     listener = None
+    # While a change runs, and whether old backups are waiting to be deleted after it. See storage.keeping.
+    keeping = due = False
 
     def log(self, kind, text):
         journal.record(self.root, kind, text)

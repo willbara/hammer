@@ -395,6 +395,21 @@ def backup(lib, reason="Manual", extras=()):
     return path
 
 
+@contextmanager
+def keeping(lib):
+    """Delete no old backups until everything inside has worked. A change that fails may still need one."""
+    if lib.keeping:
+        yield
+        return
+    lib.keeping, lib.due = True, False
+    try:
+        yield
+    finally:
+        lib.keeping = False
+    if lib.due:
+        prune(lib)
+
+
 def manual(path):
     """Whether someone made or named this snapshot. Those are never deleted automatically."""
     return bool(re.match(r"\S+ \S+ Manual( |$)", path.stem))
@@ -451,13 +466,20 @@ def rename_snapshot(path, name):
 
 def prune(lib):
     """Delete the oldest automatic snapshots beyond the chosen number or size, if any. The newest always stays."""
+    if lib.keeping:
+        lib.due = True
+        return
     files = sorted((lib.root / "backups").glob("*.zip"), reverse=True)
     limit, size = lib.pref("limit") if lib.pref("limit_backups") else 0, lib.pref("backup_size") * 1024**2
     total = 0
     for i, f in enumerate(p for p in files if not manual(p)):
         total += f.stat().st_size
         if i and ((limit and i >= limit) or (size and total > size)):
-            f.unlink()
+            try:
+                f.unlink()
+            except OSError as error:  # The change itself has worked, so this is no reason to stop.
+                lib.log("Problems", f"Could not delete an old backup   ·   {error}")
+                continue
             lib.log("Backups", f"Deleted the old automatic backup “{snapshot_name(f, lib)}”")
 
 
@@ -623,11 +645,12 @@ class Plan:
 
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
         """Put the planned mods and files in place. Returns the snapshot that was made first, if any."""
-        saved = self.place(lib, set(remove), restore, reason, versions, activate)
-        # Last, so an installation that fails leaves the sort order alone too.
-        if self.sorting:
-            lib.set_sort_file(read(self.sorting), self.sorting.name)
-            lib.log("Mods", "Set the sort order file to " + self.sorting.name)
+        with keeping(lib):
+            saved = self.place(lib, set(remove), restore, reason, versions, activate)
+            # Last, so an installation that fails leaves the sort order alone too.
+            if self.sorting:
+                lib.set_sort_file(read(self.sorting), self.sorting.name)
+                lib.log("Mods", "Set the sort order file to " + self.sorting.name)
         return saved
 
     def place(self, lib, remove, restore, reason, versions, activate):

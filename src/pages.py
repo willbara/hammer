@@ -563,7 +563,6 @@ class Pages:
     def restore(self, path, only=None):
         if (not only and self.finder_busy()) or not self.clean():
             return
-        # Read these first. The recovery snapshot can push this one over the limit.
         settings = None if only else storage.saved_settings(path)
         choices = [(1, "Continue", "primary")]
         if settings is not None:
@@ -583,11 +582,12 @@ class Pages:
             choices,
         )
         if answer and self.game_closed():
-            storage.restore(self.lib, path, only)
-            if answer == 2:
-                if self.lib.settings.exists():
-                    self.back_settings()
-                atomic(self.lib.settings, settings)
+            with storage.keeping(self.lib):
+                storage.restore(self.lib, path, only)
+                if answer == 2:
+                    if self.lib.settings.exists():
+                        self.back_settings()
+                    atomic(self.lib.settings, settings)
             self.redraw()
             self.notify(
                 f"Restored {self.lib.title(only) if only else 'mods'} from {title}"
@@ -808,17 +808,18 @@ class Pages:
                 target.read_bytes() if target.exists() else None
             ) != output_before:
                 raise ValueError("File changed outside Hammer.")
-            if target == self.lib.settings and target.exists():
-                self.back_settings()
-            elif target.suffix == ".mod":
-                storage.automatic(self.lib, "Manifest")
-            elif target.exists():
-                atomic(self.lib.root / "rules-history" / (stamp() + " " + target.name), output_before)
             if before and b"\r\n" in before:
                 text = text.replace("\n", "\r\n")
             if before and before.startswith(b"\xef\xbb\xbf"):
                 text = "\ufeff" + text
-            atomic(target, text)
+            with storage.keeping(self.lib):
+                if target == self.lib.settings and target.exists():
+                    self.back_settings()
+                elif target.suffix == ".mod":
+                    storage.automatic(self.lib, "Manifest")
+                elif target.exists():
+                    atomic(self.lib.root / "rules-history" / (stamp() + " " + target.name), output_before)
+                atomic(target, text)
             self.log("Mods" if target.suffix == ".mod" else "Settings", "Edited " + target.name)
             if target.suffix == ".mod":
                 self.lib.keep_version(target.stem)
@@ -881,8 +882,9 @@ class Pages:
                 self.lib.check()
                 if path.read_bytes() != old:
                     raise ValueError("Manifest changed. Reopen the editor.")
-                storage.automatic(self.lib, "Manifest")
-                atomic(path, result)
+                with storage.keeping(self.lib):
+                    storage.automatic(self.lib, "Manifest")
+                    atomic(path, result)
                 self.log("Mods", "Changed the dependency rules of " + self.lib.title(n))
                 self.lib.keep_version(n)
             dlg.accept()

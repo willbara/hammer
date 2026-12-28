@@ -5706,3 +5706,45 @@ class Fixture(unittest.TestCase):
             w.delete_backup(path)
         self.assertEqual(asked.call_args[0][1], f"Permanently delete {title}?")
         self.assertFalse(path.exists())
+
+    def test_failed_restore_keeps_the_chosen_backup(self):
+        w = self.window()
+        real = Path.rename
+        for limits in ({"limit": 3, "limit_backups": True}, {"limit_backups": False, "backup_size": 1}):
+            with self.subTest(limits), patch.dict(options.PREFS, backup_size=(0, (0, 1))):
+                shutil.rmtree(self.cfg / "backups", ignore_errors=True)
+                for key, value in limits.items():
+                    w.config(key, value)
+                (self.mods / "First/data").write_bytes(os.urandom(400_000))
+                w.reload()
+                chosen = storage.backup(w.lib, "Update First")
+                saved = chosen.read_bytes()
+                (self.mods / "First/data").write_bytes(os.urandom(400_000))
+                for _ in range(2 if "limit" in limits else 1):
+                    storage.backup(w.lib, "Update Second")
+                self.assertTrue(chosen.exists())
+
+                def rename(path, target):
+                    if (
+                        Path(target).name == "First"
+                        and path.parent.name.startswith(".hammer-")
+                        and path.name.isdigit()
+                    ):
+                        raise OSError("disk trouble")
+                    return real(path, target)
+
+                with (
+                    patch.object(w, "decision", return_value=1),
+                    patch.object(Path, "rename", rename),
+                    self.assertRaisesRegex(OSError, "disk trouble"),
+                ):
+                    w.restore(chosen)
+                self.assertTrue(chosen.exists(), "the backup is still there for another try")
+                self.assertEqual(chosen.read_bytes(), saved)
+                with patch.object(w, "decision", return_value=1):
+                    w.restore(chosen)
+                left = list((self.cfg / "backups").glob("*.zip"))
+                if "limit" in limits:
+                    self.assertEqual(len(left), 3, "the limit counts again after a success")
+                else:
+                    self.assertLessEqual(sum(p.stat().st_size for p in left), 1024**2)
