@@ -243,8 +243,6 @@ def usable_records(data):
 
 
 def pretty(name):
-    if name == "DragonVox":
-        return name
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.replace("_", " ")).title()
 
 
@@ -523,13 +521,7 @@ class Library:
         return self.info(n).get("name") or pretty(n)
 
     def category(self, n):
-        return self.info(n).get("category") or {
-            "funny_hats": "Cosmetics",
-            "prism_paws": "Visuals",
-            "universal_ambience": "Visuals",
-            "DragonVox": "Audio",
-            "ShockTrooperAllWeapons": "Gameplay",
-        }.get(n, "Other")
+        return self.info(n).get("category") or "Other"
 
     def group(self, n):
         """The person's own group for a mod, or nothing."""
