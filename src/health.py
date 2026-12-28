@@ -727,7 +727,14 @@ class Health:
                 actions.insert(0, d.badge(k))
             self.panel(self.lib.title(n) if n else k, issue.message, actions, key="issues")
         self.section("Checks")
-        if not self.problems:
+        if not self.lib.ready:
+            self.panel(
+                "Game folder not found",
+                "Hammer checks your mods once it knows the folder.",
+                [btn("Choose", lambda: self.choose_path("game"), "folder")],
+                "issues",
+            )
+        elif not self.problems:
             self.panel("No setup problems", f"Checked {len(self.lib.order)} mods.", [], "check")
         if not crashed:
             self.no_crashes()

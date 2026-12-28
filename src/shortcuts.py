@@ -92,7 +92,7 @@ class Shortcuts:
             "select": self.select_mods,
             "updates": self.check_updates,
             "backup": self.manual_backup,
-            "mods_folder": lambda: self.open_path(self.lib.mods),
+            "mods_folder": lambda: self.open_game(self.lib.mods),
             "launch": lambda: self.launch(True),
             "vanilla": lambda: self.launch(False),
             "restart": self.restart_game,

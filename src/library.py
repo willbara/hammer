@@ -50,6 +50,7 @@ GLOBAL = [
 
 
 LOADER_FILES = GLOBAL[:2]  # The loader cannot start without these.
+NO_GAME = "Choose the Darktide game folder in Settings first."
 PLUGIN_PATHS = tuple(rel for rel in GLOBAL if rel.endswith(".dll"))
 SNAPSHOT_PATHS = [*GLOBAL, *(rel + ".disabled" for rel in PLUGIN_PATHS)]
 
@@ -770,7 +771,7 @@ class Library:
 
     def check(self):
         if not self.ready:
-            raise ValueError("Choose the Darktide game folder in Settings first.")
+            raise ValueError(NO_GAME)
         if self.mods.is_symlink() or self.orderfile.is_symlink():
             raise ValueError("Linked mods folder or load order. Choose a regular installation.")
         if (self.orderfile.read_bytes() if self.orderfile.exists() else None) != self.raw:
@@ -885,7 +886,7 @@ class Library:
                     "Auto Mod Loading can override the order. Edit individual .mod files in Installed.",
                 )
             )
-        for n in SYSTEM:
+        for n in SYSTEM if self.ready else ():  # Without a game folder there is nothing to look at.
             if n not in self.folders:
                 issues.append(Issue("Core", n, "Install the required component in Game tools."))
             elif not self.core_installed(n):

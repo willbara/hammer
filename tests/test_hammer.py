@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -5343,3 +5344,54 @@ class Fixture(unittest.TestCase):
         w.reload()
         with self.assertRaisesRegex(ValueError, "Missing: Darktide Mod Framework"):
             storage.patch(w.lib, True)
+
+    def test_without_a_game_folder_that_is_what_hammer_says(self):
+        dump(self.cfg / "settings.json", {"game": str(self.root / "gone"), "thumbnails": False})
+        with patch("library.detect", return_value=""):
+            w = self.window()
+        self.assertFalse(w.lib.ready)
+        # Nothing was looked at, so no component counts as missing.
+        self.assertEqual(w.lib.active_issues(), [])
+        archive = self.archive({"New/New.mod": "return {}"})
+        actions = [
+            lambda: w.launch(True),
+            lambda: w.launch(False),
+            w.manual_backup,
+            w.create_profile,
+            w.sync_profile,
+            w.files,
+            w.folder,
+            lambda: w.install([archive]),
+            lambda: w.get_files("base", 19),
+            lambda: w.batch([("New", 1, 2, {}, {})]),
+            w.shortcut_actions()["mods_folder"],
+        ]
+        asked = ("confirm", "ask_text", "pick_path", "need_key", "dialog")
+        for action in actions:
+            with patch.object(w, "message") as said, patch("desktop.open_target") as opened:
+                with contextlib.ExitStack() as stack:
+                    spies = [stack.enter_context(patch.object(w, name)) for name in asked]
+                    action()
+                said.assert_called_once_with("Hammer", library.NO_GAME)
+                opened.assert_not_called()
+                self.assertFalse(any(s.called for s in spies))
+        grey = {
+            "Game tools": ["Game folder", "Install archive", "Enable", "Install", "Install", "Files"],
+            "Backups": ["Back up mods"],
+            "Profiles": ["New profile", "Sync"],
+        }
+        for page, names in grey.items():
+            w.go(page)
+            self.app.processEvents()
+            off = [
+                b
+                for b in w.findChildren(QPushButton)
+                if b.isVisible() and b.toolTip() == "Choose the game folder first"
+            ]
+            self.assertEqual(sorted(b.text().strip() for b in off), sorted(names))
+            self.assertFalse(any(b.isEnabled() for b in off))
+        w.go("Issues")
+        self.app.processEvents()
+        shown = [x.text() for x in w.findChildren(QLabel) if x.isVisible()]
+        self.assertIn("Game folder not found", shown)
+        self.assertNotIn("No setup problems", shown)

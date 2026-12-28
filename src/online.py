@@ -305,6 +305,8 @@ class Online(Account):
         )
 
     def get_files(self, n, mid=None):
+        if self.no_game():
+            return
         info = self.remote.get(n) or self.lib.info(n)
         mid = mid or nxid(info.get("url")) or {"autopatch": 709}.get(n)
         if not mid:
@@ -372,6 +374,8 @@ class Online(Account):
     def batch(self, items, archives=None, tmp=None):
         """Download files and review them together. Archives that are already here are used as they are. The
         ones from an earlier try are in tmp."""
+        if items and self.no_game():
+            return
         if not items or not self.need_key(
             lambda: self.batch(items, archives, tmp), "continue with the selected files"
         ):
@@ -813,7 +817,7 @@ class Online(Account):
             [
                 btn("Files", lambda: self.get_files(n), "download")
                 if installed
-                else btn("Install", lambda: self.get_files(n, mid), "download", "primary"),
+                else self.with_game(btn("Install", lambda: self.get_files(n, mid), "download", "primary")),
                 btn("", lambda: self.web(NEXUS + str(mid)), "link", "", "Open " + name + " on Nexus"),
             ]
         )

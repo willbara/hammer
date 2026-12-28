@@ -785,7 +785,7 @@ class Hammer(
             [
                 *folded,
                 ("Copy mod list", self.copy_list, "copy"),
-                ("Open mods folder", lambda: self.open_path(self.lib.mods), "folder"),
+                ("Open mods folder", lambda: self.open_game(self.lib.mods), "folder"),
                 ("Refresh library", self.reload, "refresh"),
             ]
         )
@@ -1439,6 +1439,8 @@ class Hammer(
         )
 
     def files(self):
+        if self.no_game():
+            return
         paths = self.pick_path(
             "Install mods",
             str(downloads_dir(self.lib)),
@@ -1449,8 +1451,7 @@ class Hammer(
             self.install(list(map(Path, paths)))
 
     def folder(self):
-        path = self.pick_path("Choose a mod or staging folder", folder=True)
-        if path:
+        if not self.no_game() and (path := self.pick_path("Choose a mod or staging folder", folder=True)):
             self.install([Path(path)])
 
     def dragEnterEvent(self, e):
@@ -1591,7 +1592,7 @@ class Hammer(
 
         sources describes each path that came from Nexus: the mod's name, the record to keep, its changes and
         its requirements. failed lists what could not be downloaded, as (title, reason)."""
-        if not paths:
+        if not paths or self.no_game():
             return
         failed = list(failed)
         with tempfile.TemporaryDirectory() as tmp:

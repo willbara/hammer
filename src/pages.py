@@ -39,6 +39,7 @@ from library import (
     CORE,
     GLOBAL,
     NEXUS,
+    NO_GAME,
     ORDER,
     RULE_KINDS,
     SORT_FILE,
@@ -129,6 +130,23 @@ class Pages:
         w.setContentsMargins(2, 12, 0, 1)
         self.stack.addWidget(w)
 
+    def no_game(self):
+        """Whether the game folder is still missing, which this then says. Nothing about mods works without it."""
+        if not self.lib.ready:
+            self.fail(NO_GAME)
+        return not self.lib.ready
+
+    def with_game(self, button):
+        """The button, greyed out until the game folder is chosen."""
+        if not self.lib.ready:
+            button.setEnabled(False)
+            button.setToolTip("Choose the game folder first")
+        return button
+
+    def open_game(self, path):
+        if not self.no_game():
+            self.open_path(path)
+
     def profile_path(self, name):
         if not valid(name):
             raise ValueError("Choose a simple profile name.")
@@ -137,7 +155,7 @@ class Pages:
     def profiles_page(self):
         l = self.lib
         self.title.addWidget(btn("Import", self.import_menu, "download"))
-        self.title.addWidget(btn("New profile", self.create_profile, "plus", "primary"))
+        self.title.addWidget(self.with_game(btn("New profile", self.create_profile, "plus", "primary")))
         active = l.config.get("profile", "Default")
         path = self.profile_path(active)
         self.section("Active profile")
@@ -145,7 +163,7 @@ class Pages:
             active,
             f"{len(l.enabled)} of {len(l.order)} mods enabled",
             [
-                btn("Sync", self.sync_profile, "refresh"),
+                self.with_game(btn("Sync", self.sync_profile, "refresh")),
                 btn("Share", lambda: self.share_profile(path, True), "link"),
                 btn("", lambda: self.profile_menu(path, True), "more", "", "Profile actions"),
             ],
@@ -208,13 +226,15 @@ class Pages:
             return path
 
     def create_profile(self):
-        if not self.finder_busy() and self.clean() and (p := self.name_dialog("Save a copy")):
+        if self.no_game() or self.finder_busy() or not self.clean():
+            return
+        if p := self.name_dialog("Save a copy"):
             self.pack_profile(p)
             self.redraw()
             self.notify("Saved profile " + p.stem, "Backups")
 
     def sync_profile(self):
-        if self.finder_busy() or not self.clean():
+        if self.no_game() or self.finder_busy() or not self.clean():
             return
         p = self.profile_path(self.lib.config.get("profile", "Default"))
         if p.exists() and not self.confirm(
@@ -374,7 +394,7 @@ class Pages:
 
     def backups_page(self):
         self.title.addWidget(btn("Open folder", lambda: self.open_dir(self.lib.root / "backups"), "folder"))
-        self.title.addWidget(btn("Back up mods", self.manual_backup, "plus", "primary"))
+        self.title.addWidget(self.with_game(btn("Back up mods", self.manual_backup, "plus", "primary")))
         self.section("Mod backups")
         files = sorted((self.lib.root / "backups").glob("*.zip"), reverse=True)
         if not files:
@@ -505,7 +525,7 @@ class Pages:
             self.restore(path, items.currentItem().data(Qt.UserRole))
 
     def manual_backup(self):
-        if not self.clean():
+        if self.no_game() or not self.clean():
             return
         name, ok = self.ask_text("Back up mods", "A name to recognise it by, or leave it empty")
         if not ok:
@@ -1045,6 +1065,8 @@ class Pages:
         self.watch_game()
         if self.game_state:
             return self.hint("Darktide is already " + self.game_state)
+        if self.no_game():
+            return
         if self.lib.pref("sort_launch") and enable:
             self.lib.order = self.lib.sorted_order()
             if self.lib.dirty:
@@ -1111,12 +1133,13 @@ class Pages:
             )
         )
 
-        def step(title, desc, ready, action, fn):
+        def step(title, desc, ready, action, fn, game=False):
             badge = label("Ready" if ready else "Pending", "badge" if ready else "muted")
             badge.setMaximumHeight(23)
             items = [label(title, "head"), badge, None]
             if action:
-                items.append(btn(action, lambda: (dlg.accept(), fn())))
+                button = btn(action, lambda: (dlg.accept(), fn()))
+                items.append(self.with_game(button) if game else button)
             layout.addLayout(row(*items))
             layout.addWidget(label(desc, "muted", True))
 
@@ -1150,6 +1173,7 @@ class Pages:
             (l.game / "tools/dtkit-patch").is_file(),
             "Choose tool",
             self.install_patcher,
+            True,
         )
         step(
             "5    Enable mods",
@@ -1157,10 +1181,13 @@ class Pages:
             l.patched,
             "" if l.patched else "Enable",
             lambda: self.change_patch(True),
+            True,
         )
         layout.addLayout(
             row(
-                btn("Install archive", lambda: (dlg.accept(), self.files()), "plus", "primary"),
+                self.with_game(
+                    btn("Install archive", lambda: (dlg.accept(), self.files()), "plus", "primary")
+                ),
                 None,
                 btn("Done", dlg.accept),
             )
@@ -1189,14 +1216,18 @@ class Pages:
     def tools_page(self):
         l = self.lib
         self.title.addWidget(btn("Set up", self.setup_guide, "settings"))
-        self.title.addWidget(btn("Game folder", lambda: self.open_path(l.game), "folder"))
-        self.title.addWidget(btn("Install archive", self.files, "plus", "primary"))
+        self.title.addWidget(self.with_game(btn("Game folder", lambda: self.open_path(l.game), "folder")))
+        self.title.addWidget(self.with_game(btn("Install archive", self.files, "plus", "primary")))
         patched = l.patched
         self.section("Mod loader")
         self.panel(
             "Mods " + ("enabled" if patched else "disabled"),
             "",
-            [btn("Disable" if patched else "Enable", lambda: self.change_patch(not patched), "bolt")],
+            [
+                self.with_game(
+                    btn("Disable" if patched else "Enable", lambda: self.change_patch(not patched), "bolt")
+                )
+            ],
             "bolt",
         )
         for n in CORE:
@@ -1221,7 +1252,7 @@ class Pages:
             )
         actions.extend(
             [
-                btn("Files", lambda: self.get_files("autopatch"), "download"),
+                self.with_game(btn("Files", lambda: self.get_files("autopatch"), "download")),
                 btn("", lambda: self.web(NEXUS + "709"), "link", "", "Open Autopatcher on Nexus"),
             ]
         )
