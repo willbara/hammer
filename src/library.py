@@ -474,26 +474,34 @@ class Library:
             self.save()
 
     def set_sort_file(self, text, name):
-        """Keep a private copy of a sort order file. The previous one goes to rules-history."""
+        """Keep the saved ranking and its displayed name together, including when clearing it."""
         names = sort_names(text)
-        if not names:
+        if name is not None and not names:
             raise ValueError(name + " lists no mod folders.")
         path = self.root / SORT_FILE
-        if path.is_file():
-            atomic(self.root / "rules-history" / (stamp() + " " + SORT_FILE), path.read_bytes())
-        atomic(path, text)
+        history = self.root / "rules-history" / (stamp() + " " + SORT_FILE) if path.is_file() else None
+        if history:
+            atomic(history, path.read_bytes())
+        before = self.config.copy()
+        if name is None:
+            path.unlink(missing_ok=True)
+            self.config.pop("sort_name", None)
+        else:
+            atomic(path, text)
+            self.config["sort_name"] = name
+        try:
+            self.save()
+        except BaseException:
+            self.config = before
+            if history:
+                history.replace(path)  # Restore without needing room for another copy.
+            else:
+                path.unlink(missing_ok=True)
+            raise
         self.sort_list = names
-        self.config["sort_name"] = name
-        self.save()
 
     def clear_sort_file(self):
-        path = self.root / SORT_FILE
-        if path.is_file():
-            atomic(self.root / "rules-history" / (stamp() + " " + SORT_FILE), path.read_bytes())
-            path.unlink()
-        self.sort_list = []
-        self.config.pop("sort_name", None)
-        self.save()
+        self.set_sort_file("", None)
 
     def save_rules(self, items):
         rules = rules_from(items)

@@ -677,11 +677,16 @@ class Plan:
         """Put the planned mods and files in place. Returns the snapshot that was made first, if any.
 
         commit writes what belongs to the same change, as its last step. When it fails, nothing changes."""
-        with keeping(lib):
-            saved = self.place(lib, set(remove), restore, reason, versions, activate, commit)
-            # Last, so an installation that fails leaves the sort order alone too.
+
+        def finish():
+            if commit:
+                commit()
             if self.sorting:
                 lib.set_sort_file(read(self.sorting), self.sorting.name)
+
+        with keeping(lib):
+            saved = self.place(lib, set(remove), restore, reason, versions, activate, finish)
+            if self.sorting:
                 lib.log("Mods", "Set the sort order file to " + self.sorting.name)
         return saved
 
@@ -741,8 +746,7 @@ class Plan:
                         raise OSError("Failed to verify saved order")
                     self.describe(lib, remove, versions)
                     dump(record, lib.meta)
-                    if commit:
-                        commit()
+                    commit()
             except BaseException:
                 if swapped:
                     lib.meta = meta
@@ -756,6 +760,7 @@ class Plan:
                 titles = journal.names(map(lib.title, moved))
                 lib.log("Mods", f"Moved {titles} in front of the mods that need them")
             return saved
+        commit()  # A standalone sort order has no game files to swap.
         return None
 
     def describe(self, lib, remove, versions):

@@ -5039,6 +5039,35 @@ class Fixture(unittest.TestCase):
         plan.install(self.l)
         self.assertEqual(self.l.sort_list, ["First", "Third"])
 
+    def test_late_sort_save_failure_rolls_back_the_install(self):
+        plan = storage.Plan()
+        plan.add(self.archive({"New/New.mod": "return {}", "english_sort_order.txt": "First\nThird\n"}))
+        old_order = self.order.read_bytes()
+        old_metadata = (self.cfg / "metadata.json").read_bytes()
+        for previous in (False, True):
+            if previous:
+                self.l.set_sort_file("Third\nFirst\n", "mine.txt")
+            with (
+                self.subTest(previous=previous),
+                patch.object(self.l, "save", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                plan.install(self.l)
+            self.assertFalse((self.mods / "New").exists())
+            self.assertEqual(self.order.read_bytes(), old_order)
+            self.assertEqual((self.cfg / "metadata.json").read_bytes(), old_metadata)
+            for lib in (self.l, Library(self.cfg)):
+                self.assertEqual(lib.sort_list, ["Third", "First"] if previous else [])
+                self.assertEqual(lib.config.get("sort_name"), "mine.txt" if previous else None)
+                self.assertNotIn("New", lib.folders)
+        plan.install(self.l)
+        self.assertIn("New", self.l.enabled)
+        self.assertEqual(Library(self.cfg).sort_list, ["First", "Third"])
+        with patch.object(self.l, "save", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.l.clear_sort_file()
+        self.assertEqual(self.l.config["sort_name"], "english_sort_order.txt")
+        self.assertEqual(Library(self.cfg).sort_list, ["First", "Third"])
+
     def test_profile_preview_names_game_files(self):
         w = self.window()
         tool = self.game / "tools/dtkit-patch"
