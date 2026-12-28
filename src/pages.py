@@ -48,6 +48,7 @@ from library import (
     rule_items,
     sort_names,
     stamp,
+    steam_games,
     valid,
 )
 from nexus_downloads import downloads_dir
@@ -1418,9 +1419,11 @@ class Pages:
         if not self.clean():
             return
         if key == "settings_path":
-            s = self.pick_path("Choose user_settings.config")
+            near = next((p for p in self.lib.settings.parents if p.is_dir()), Path.home())
+            s = self.pick_path("Choose user_settings.config", str(near))
         else:
-            s = self.pick_path("Select directory", folder=True)
+            near = str(self.lib.game.parent) if self.lib.ready else steam_games()
+            s = self.pick_path("Choose the Darktide folder", near, folder=True)
         if not s:
             return
         if key == "game":

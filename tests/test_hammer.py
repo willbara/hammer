@@ -5642,3 +5642,18 @@ class Fixture(unittest.TestCase):
         heads = [x.property("plain") for x in w.content.findChildren(QLabel, "label") if x.isVisible()]
         self.assertTrue(heads[0].endswith("Backups"), heads)
         self.assertTrue(heads[-1].endswith("Shortcuts"), heads)
+
+    def test_the_game_is_looked_for_where_steam_keeps_it(self):
+        games = self.root / "Steam/steamapps/common"
+        games.mkdir(parents=True)
+        dump(self.cfg / "settings.json", {"game": str(self.root / "gone"), "thumbnails": False})
+        with patch("library.detect", return_value=""):
+            w = self.window()
+        with (
+            patch("library.STEAM", [self.root / "none", self.root / "Steam"]),
+            patch.object(w, "pick_path", return_value="") as pick,
+        ):
+            w.choose_path("game")
+            self.assertEqual(pick.call_args[0][1], str(games))
+            w.choose_path("settings_path")
+            self.assertTrue(Path(pick.call_args[0][1]).is_dir())

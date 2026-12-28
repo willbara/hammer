@@ -184,13 +184,21 @@ def release_order(version):
     return tuple(parts), stage, int(match[4] or "0"), (match[2] or "").lower()
 
 
+STEAM = [
+    HOME / ".local/share/Steam",
+    HOME / ".steam/steam",
+    HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+]
+
+
+def steam_games():
+    """Where Steam installs games, or nothing when it is not in a usual place. It is in a hidden folder."""
+    return next((str(p) for s in STEAM if (p := s / "steamapps/common").is_dir()), "")
+
+
 def detect():
     candidates = []
-    for steam in [
-        HOME / ".local/share/Steam",
-        HOME / ".steam/steam",
-        HOME / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
-    ]:
+    for steam in STEAM:
         libs = [
             steam,
             *map(Path, re.findall(r'"path"\s+"([^"]+)"', read(steam / "steamapps/libraryfolders.vdf"))),
