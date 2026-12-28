@@ -778,12 +778,14 @@ def restore(lib, src, only=None, commit=None):
         for path in order.parent.iterdir():
             if path.is_dir() and valid(path.name) and (own or (path / (path.name + ".mod")).is_file()):
                 plan.mods[path.name] = path
-        if not plan.mods and not own:
-            raise ValueError("This archive contains no restorable mod folders.")
-        versions = json.loads(read(root / "hammer-versions.json", "{}"))
+        recorded = read(root / "hammer-versions.json")
+        versions = json.loads(recorded or "{}")
         plan.sources = sources(read(root / SOURCES, "{}"))
         if not isinstance(versions, dict) or not all(isinstance(v, str) for v in versions.values()):
             raise ValueError("Invalid version data")
+        # Hammer notes that a profile has no mods. Any other ZIP without mods is damaged or not a profile.
+        if not plan.mods and not own and (versions or not recorded):
+            raise ValueError("This archive contains no restorable mod folders.")
         if only:
             if only not in plan.mods:
                 raise ValueError("This backup does not contain " + only)

@@ -5929,3 +5929,29 @@ class Fixture(unittest.TestCase):
         self.assertIn(
             "Moved Common in front of the mods that need them", (self.cfg / "activity.log").read_text()
         )
+
+    def test_a_profile_without_mods(self):
+        """A fresh setup can be saved and switched to. A ZIP that lost its mods is still refused."""
+        for n in ("base", "dmf"):
+            shutil.rmtree(self.mods / n)
+        w = self.window()
+        for n in ("First", "Second", "Third"):
+            storage.Plan().install(w.lib, remove={n}, reason="Removal")
+        w.pack_profile(w.profile_path("Clean"))
+        plan = storage.Plan()
+        plan.add(self.archive({"New/New.mod": "return {}"}))
+        plan.install(w.lib)
+        with patch.object(w, "approve_switch", return_value=True):
+            w.switch(w.profile_path("Clean"))
+        self.assertEqual((w.lib.order, w.lib.config["profile"]), ([], "Clean"))
+        with patch.object(w, "approve_switch", return_value=True):
+            w.switch(w.profile_path("Default"))
+        self.assertEqual(w.lib.order, ["New"])
+        for files in (
+            {"mods/" + ORDER: "New\n"},
+            {"mods/" + ORDER: "", "hammer-versions.json": '{"New": "1.0"}'},
+            {"mods/" + ORDER: ""},
+        ):
+            with self.subTest(files), self.assertRaisesRegex(ValueError, "no restorable mod folders"):
+                storage.restore(w.lib, self.zipped(files))
+        self.assertEqual(w.lib.order, ["New"])
