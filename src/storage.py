@@ -576,10 +576,14 @@ class Plan:
 
     def install(self, lib, remove=(), restore=None, reason="Install", versions=None, activate=None):
         """Put the planned mods and files in place. Returns the snapshot that was made first, if any."""
+        saved = self.place(lib, set(remove), restore, reason, versions, activate)
+        # Last, so an installation that fails leaves the sort order alone too.
         if self.sorting:
             lib.set_sort_file(read(self.sorting), self.sorting.name)
             lib.log("Mods", "Set the sort order file to " + self.sorting.name)
-        remove = set(remove)
+        return saved
+
+    def place(self, lib, remove, restore, reason, versions, activate):
         if activate is None:
             activate = lib.pref("activate")
         if not remove <= set(lib.folders) | set(lib.broken):

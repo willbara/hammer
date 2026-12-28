@@ -5008,3 +5008,18 @@ class Fixture(unittest.TestCase):
         self.assertIn("Permanently delete these 30 folders?", asked[1])
         self.assertIn("Permanently delete this folder?", asked[2])
         self.assertNotIn("more", asked[2])
+
+    def test_failed_install_leaves_the_sort_order_alone(self):
+        self.l.set_sort_file("Third\nFirst\n", "mine.txt")
+        (self.mods / "Taken").mkdir()
+        self.l.scan()
+        plan = storage.Plan()
+        plan.add(self.archive({"Taken/Taken.mod": "return {}", "english_sort_order.txt": "First\nThird\n"}))
+        with self.assertRaisesRegex(ValueError, "Unmanaged folder"):
+            plan.install(self.l)
+        self.assertEqual((self.l.sort_list, self.l.config["sort_name"]), (["Third", "First"], "mine.txt"))
+        self.assertEqual(Library(self.cfg).sort_list, ["Third", "First"])
+        (self.mods / "Taken").rmdir()
+        self.l.scan()
+        plan.install(self.l)
+        self.assertEqual(self.l.sort_list, ["First", "Third"])
