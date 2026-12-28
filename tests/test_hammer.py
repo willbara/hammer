@@ -5303,7 +5303,7 @@ class Fixture(unittest.TestCase):
         w.details("First")
         w.lib.meta["First"]["url"] = NEXUS + "123"
         self.assertTrue(w.lib.update("First"))
-        # Results from before 1.19.2 do not name their page, so they are for no page until they are checked again.
+        # Results without a page ID need a fresh check before they can be used.
         del w.lib.latest["First"]["page"]
         dump(self.cfg / "updates.json", w.lib.latest)
         w.reload()

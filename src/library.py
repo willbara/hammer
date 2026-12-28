@@ -15,7 +15,7 @@ from pathlib import Path
 import journal
 from options import PREFS, accepts
 
-VERSION = "1.19.2"
+VERSION = "1.20.0"
 HOME = Path.home()
 GAME = "Warhammer 40,000 DARKTIDE"
 ROOT = Path(os.getenv("HAMMER_HOME", HOME / ".local/share/Hammer"))
@@ -562,7 +562,7 @@ class Library:
     def on_nexus(self, n):
         """What the last update check found for a mod on the page it is linked to now.
 
-        Before 1.19.2 the results did not say which page they were for. They count as not checked yet."""
+        Older results without a page ID count as not checked yet."""
         item = self.latest.get(n, {})
         return item if item.get("page") and item["page"] == nxid(self.info(n).get("url")) else {}
 

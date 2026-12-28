@@ -142,7 +142,7 @@ class Account:
             self.check_updates(automatic=True)
         else:
             # Retry transient failures at the next half-hour tick without polling healthy pages again.
-            # Results from before 1.19.2 do not say which page they are for, so those are checked again too.
+            # Check older results again if they do not say which Nexus page they came from.
             lib = self.lib
             retry = [
                 n
