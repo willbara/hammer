@@ -4886,3 +4886,39 @@ class Fixture(unittest.TestCase):
         self.assertEqual(say("", {"version": "1.0"}), "Installed version unknown. Nexus has 1.0.")
         self.assertIn("last check failed", say("1.0", {"version": "1.0", "failed": True}))
         self.assertIn("several files", say("1.0", {"version": "2.0", "ambiguous": True}))
+
+    def test_repair_asks_before_it_replaces_another_mod(self):
+        w = self.window()
+        w.config("backup_remove", False)
+        (self.mods / "First/mine.lua").write_text("my edits")
+        (self.mods / "bad").mkdir()
+        (self.mods / "bad/First.mod").write_text('return {\n version = "9",\n}\n')
+        w.reload()
+        with patch.object(w, "confirm", return_value=False) as confirm:
+            w.repair("bad", "First")
+        self.assertIn("First Mod is already installed", confirm.call_args[0][1])
+        self.assertTrue((self.mods / "First/mine.lua").exists() and (self.mods / "bad").exists())
+        with (
+            patch.object(w, "confirm", return_value=True),
+            patch.object(w, "game_closed", return_value=False),
+        ):
+            w.repair("bad", "First")
+        self.assertTrue((self.mods / "First/mine.lua").exists(), "the game was running")
+        with patch.object(w, "confirm", return_value=True):
+            w.repair("bad", "First")
+        self.assertEqual((w.lib.version("First"), (self.mods / "bad").exists()), ("9", False))
+        with zipfile.ZipFile(next((self.cfg / "backups").glob("*.zip"))) as z:
+            self.assertEqual(z.read("mods/First/mine.lua"), b"my edits")
+            self.assertIn("mods/bad/First.mod", z.namelist())
+
+    def test_repair_without_a_second_mod_keeps_the_backup_setting(self):
+        w = self.window()
+        w.config("backup_remove", False)
+        (self.mods / "bad").mkdir()
+        (self.mods / "bad/Fresh.mod").write_text("return {}")
+        w.reload()
+        with patch.object(w, "confirm", return_value=True) as confirm:
+            w.repair("bad", "Fresh")
+        self.assertEqual(confirm.call_args[0][1], "Replace bad and reinstall as Fresh?")
+        self.assertIn("Fresh", w.lib.folders)
+        self.assertEqual(self.snapshots(), [])

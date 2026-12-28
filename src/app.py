@@ -1744,9 +1744,21 @@ class Hammer(
         plan.add(self.lib.mods / n)
         if set(plan.mods) != {t}:
             raise ValueError("Multiple mods found. Use Install folder.")
-        action = "Back up" if storage.wanted(self.lib, "Repair") else "Replace"
-        if self.confirm("Repair folder", f"{action} {n} and reinstall as {t}?"):
-            plan.install(self.lib, remove=[n], reason="Repair")
+        taken = t in self.lib.folders
+        if taken:
+            title = self.lib.title(t)
+            question = (
+                f"{title} is already installed. Replace it with the copy in {n}? Hammer backs up both first."
+            )
+            if self.lib.edited(t):
+                question += f"\n\nYou changed files in {title} since installing it."
+            answer = self.confirm("Repair folder", question, "Replace", "danger")
+        else:
+            action = "Back up" if storage.wanted(self.lib, "Repair") else "Replace"
+            answer = self.confirm("Repair folder", f"{action} {n} and reinstall as {t}?")
+        if answer and self.game_closed():
+            # Replacing a second mod always saves a backup, also when those before a repair are off.
+            plan.install(self.lib, remove=[n], reason="Replacement" if taken else "Repair")
             self.redraw()
             self.notify(f"Repaired {n} as {t}", "Mods")
 
